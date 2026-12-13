@@ -6,7 +6,7 @@ Pagini: 5-18
 Profil: banescu2015-c1-profil
 Părți: feluri
 Dosar: ~/Desktop/Medicina/Cognito
-Depinde de: 265, 266
+Depinde de: 272, 266
 
 # Sarcina 267: producția capitolului 1 din Bănescu 2015 (Structura ADN, pp. 5–18)
 
