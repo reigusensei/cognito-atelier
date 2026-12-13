@@ -60,6 +60,8 @@ class Optiune:
     estimari: dict
     grup: Optional[str] = None
     model: Optional[str] = None
+    # Sarcina 257: limita consemnată a agentului sau fereastra modelului la 0%; opțiunea nu poate fi aleasă.
+    piedica: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -121,6 +123,8 @@ def interval(estimare):
 def evalueaza(optiune, ferestre, acum, nesigure):
     aplicabile = [f for f in ferestre if f.grup is None or f.grup == optiune.grup]
     e = Evaluare(optiune, aplicabile, {}, [], [], [])
+    if optiune.piedica:
+        e.piedici.append(optiune.piedica)
     if not aplicabile or (optiune.grup and not any(f.grup == optiune.grup for f in aplicabile)):
         e.lipsuri.append("lipsește cota pentru acest model")
     bugete, reseturi = [], []

@@ -3976,6 +3976,20 @@ class Dirijor:
             return None
         return st.st_mtime_ns
 
+    def improspateaza_tabloul(self, acum=None):
+        """Sarcina 257: alegerea automată a agentului cere tabloul de cel mult 30 de minute. Cu panoul închis,
+        nimeni nu-l rescria, deci veghea îl rescrie (prin `stare`) înainte să planifice. True dacă l-a rescris."""
+        acum = time.time() if acum is None else acum
+        try:
+            actualizat = estimari.moment(obiect_sigur(
+                (self.stari / "tablou.json").read_text(encoding="utf-8")).get("actualizat"))
+        except OSError:
+            actualizat = None
+        if actualizat is not None and 0 <= acum - actualizat <= impartire.VECHIME_MAXIMA:
+            return False
+        self.stare()
+        return True
+
     def veghe(self):
         """Verificarea periodică: ia sarcinile noi și pe cele ieșite din limită, cât e pornit modul automat.
         Când dirijor.py se schimbă pe disc, veghea se repornește pe loc pe codul nou (exec, același job Pueue).
@@ -4003,6 +4017,10 @@ class Dirijor:
                             self.roteste_la_veghe()
                         except Exception as e:
                             print(f"Veghe (jurnal): {type(e).__name__}: {e}", flush=True)
+                    try:
+                        self.improspateaza_tabloul()
+                    except Exception as e:           # planificarea merge mai departe, pe tabloul care este
+                        print(f"Veghe (tablou): {type(e).__name__}: {e}", flush=True)
                     self.planifica()
                     if self.config.is_file():
                         self.urmareste_repausul(self.stare_daemon())
@@ -5268,13 +5286,30 @@ class Dirijor:
             return self.profil_estimare(s, {"model": f"gemini-4-neon-{s.efort}"})
         return self.profil_estimare(s)
 
-    def lucrare_de_atribuit(self, s, rulari, autori, acum):
+    def piedica_agent(self, agent, model, acum, limite, cote=None):
+        """Sarcina 257: de ce agentul nu poate primi acum lucrarea (limita consemnată în `limite.json` sau
+        fereastra modelului cerut la 0%, din cotele tabloului ori din `agenti.json`), sau None."""
+        comuna = estimari.numar((limite.get(agent) or {}).get("reluare")) or 0
+        if comuna > acum:
+            return f"limită consemnată până la {ora_scurta(comuna, acum)}"
+        cheie = cheie_model_limita(agent, model)
+        if not cheie:
+            return None
+        termen = max(self.limite_modele(agent, limite, acum, cote).get(cheie, 0),
+                     self.limite_modele(agent, limite, acum).get(cheie, 0) if cote is not None else 0)
+        return text_limita(agent, cheie, termen, acum) if termen > acum else None
+
+    def lucrare_de_atribuit(self, s, rulari, autori, acum, cote=None):
         optiuni = []
+        limite = self.limite()
         for optiune in s.optiuni_agent:
             profil = self.profil_atribuire(optiune)
             furnizor, grup = impartire.furnizor_si_grup(profil.lucrator, profil.model)
+            piedica = self.piedica_agent(profil.lucrator, profil.model, acum, limite,
+                                         (cote or {}).get(profil.lucrator))
             optiuni.append(impartire.Optiune(profil.lucrator, furnizor,
-                                            estimari.estimeaza(rulari, profil, acum), grup, profil.model))
+                                            estimari.estimeaza(rulari, profil, acum), grup, profil.model,
+                                            piedica))
         tinte = s.verifica or (estimari.tinte_verificare(s.fisier.stem) if s.fel == "cod" else "")
         furnizori = set()
         for nr in filter(None, tinte.split(",")):
@@ -8808,6 +8843,8 @@ class Dirijor:
                 for f, p in proiectii[agent].items():
                     p["abatere"] = grupe["agent"].get(agent, {}).get(f)
         autori = impartire.furnizori_lucrari(rulari, acum)
+        cote_tablou = {a["agent"]: a["cote"] for a in date.get("agenti", [])
+                       if isinstance(a, dict) and a.get("agent") and isinstance(a.get("cote"), dict)}
         for job in sorted(joburi, key=lambda j: (j["stare"] != "Running", j["id"])):
             stare = job["stare"]
             if stare in ("Failed", "Killed", "Success", "DependencyFailed") or stare.startswith(("oprită", "Failed")):
@@ -8855,7 +8892,7 @@ class Dirijor:
             if s.asteapta_agent:
                 # Un job dintr-un tablou vechi nu mai poate rula până la confirmare.
                 if not candidati:
-                    repartitie.append(self.lucrare_de_atribuit(s, rulari, autori, acum))
+                    repartitie.append(self.lucrare_de_atribuit(s, rulari, autori, acum, cote_tablou))
                 continue
             if campuri.get("lucrător") or stare == "Running" or not s.text_liber or s.optiuni_agent:
                 campuri.update({"lucrător": profil.lucrator, "eligibili": profil.lucrator,
@@ -8870,7 +8907,7 @@ class Dirijor:
                                efort=p.efort or din_tabel.get("efort") or "medium")
 
             repartitie.append(impartire.lucrare_din_antet(eticheta, campuri, rulari, autori, acum, profil_agent))
-        repartitie.extend(self.lucrare_de_atribuit(s, rulari, autori, acum) for s in candidati)
+        repartitie.extend(self.lucrare_de_atribuit(s, rulari, autori, acum, cote_tablou) for s in candidati)
         atribuiri = {}
         cote_plan = {
             a: [impartire.Fereastra(f, p.get("ramas") if p.get("stare") in

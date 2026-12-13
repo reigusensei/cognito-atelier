@@ -30,7 +30,7 @@ class Echilibrare(unittest.TestCase):
         (self.d.coada / f"{nr}-{nume}.md").write_text(
             f"Dosar: {self.d.radacina}\nFel: cod\n{antet}\n# Lucrare de probă\n", encoding="utf-8")
 
-    def pregateste(self, cote, istoric=True, sarcina="8-cod"):
+    def pregateste(self, cote, istoric=True, sarcina="8-cod", model="implicit"):
         """`cote`: {agent: (reset de 5 ore față de acum, rămas 5 ore, rămas săptămână)}. Cu `istoric`, cinci
         rulări reușite pe agent, fiecare cu 4 pp din fiecare fereastră, dau estimarea de durată și de cost."""
         joburi = [{"id": 1, "stare": "Running", "eticheta": "1-lucrare", "sarcina": "1"}]
@@ -54,7 +54,7 @@ class Echilibrare(unittest.TestCase):
                     start = self.acum - (7 - i) * 1800
                     scriitor.writerow({"data": datetime.fromtimestamp(start, estimari.ZONA).isoformat(),
                                         "sarcina": sarcina, "lucrator": agent, "efort": "medium",
-                                        "model": "implicit", "minute": 5 + i, "incercare": f"{agent}-{i}",
+                                        "model": model, "minute": 5 + i, "incercare": f"{agent}-{i}",
                                         "tokeni": 100 + i, "cache": 80, "rezultat": "produs"})
                     for la, delta in ((start - 60, 0), (start + (7 + i) * 60, 4)):
                         self.d.noteaza_cotele({agent: citire(la, 96 - delta, 95 - delta)}, la)
@@ -170,6 +170,97 @@ class Echilibrare(unittest.TestCase):
         self.d.salveaza("3", {"faza": "publicat", "lucrator": "codex"})
         (self.d.echipa / "Consum.tsv").unlink()
         self.assertEqual(self.d.atribuie_automat(), [])
+
+    # --- 1b. Sarcina 257: agentul fără cotă și tabloul vechi -----------------------------------------
+    def planifica_proba(self):
+        (self.d.stari / "automat").touch()
+        with patch.object(self.d, "scoate_joburi_moarte"), patch.object(self.d, "adauga") as adauga, \
+                patch.object(self.d, "noteaza_asteptarile_planului"):
+            self.d.planifica()
+        return adauga.call_args.args[0] if adauga.called else []
+
+    def test_257_agentul_cu_limita_consemnata_nu_e_ales(self):
+        # Claude are resetul mai apropiat (ar fi ales), dar limita lui e consemnată: lucrarea merge la Codex.
+        self.pregateste({"claude": (2400, 90, 70), "codex": (6000, 90, 70)})
+        self.d.noteaza_limita("claude", self.acum + 3600, "9")
+        self.lucrare(2, "Eligibili: claude, codex")
+        self.assertIn("2", self.planifica_proba())
+        alegere = self.d.citeste_stare("2")["atribuire"]
+        self.assertEqual(alegere["agent"], "codex")
+        # Cu ambii agenți la limită, lucrarea rămâne la „De decis”, cu motivul.
+        self.d.sterge_limita("claude")
+        self.d.salveaza("2", {})
+        self.d.noteaza_limita("claude", self.acum + 3600, "9")
+        self.d.noteaza_limita("codex", self.acum + 3600, "9")
+        self.assertNotIn("2", self.planifica_proba())
+        self.assertNotIn("atribuire", self.d.citeste_stare("2"))
+        self.d._tablou = json.loads((self.d.stari / "tablou.json").read_text())
+        with patch.object(self.d, "urmareste_agentii_liberi", return_value=[]), \
+                patch.object(self.d, "anunta_decizii"):
+            randuri = "\n".join(self.d.de_decis())
+        self.assertIn("2-lucrare` așteaptă alegerea agentului", randuri)
+        self.assertIn("limită consemnată până la", randuri)
+
+    def test_257_fereastra_modelului_la_zero_nu_e_aleasa(self):
+        # Cota comună a lui Codex e pozitivă, dar fereastra Spark (modelul cerut) e la 0%.
+        spark = "gpt-5.3-codex-spark"
+        date = self.pregateste({"codex": (6000, 90, 70)}, model=spark)
+        cota = date["agenti"][0]["cote"]
+        cota["modele"] = {dirijor.cheie_model_limita("codex", spark): [{"ramas": 0, "reset": self.acum + 3600}]}
+        (self.d.stari / "tablou.json").write_text(json.dumps(date))
+        (self.d.stari / "agenti.json").write_text(json.dumps({"ora": self.acum, "tokeni": {},
+                                                               "cote": {"codex": cota}}))
+        self.lucrare(2, f"Eligibili: codex\nModel: {spark}")
+        self.assertNotIn("2", self.planifica_proba())
+        self.assertNotIn("atribuire", self.d.citeste_stare("2"))
+        self.assertTrue(self.d.sarcina("2").asteapta_agent)
+        date = json.loads((self.d.stari / "tablou.json").read_text())
+        fisa = self.d.sfat_panou(date, self.acum, self.d.sarcini_de_atribuit())["atribuiri"]["2-lucrare"]
+        self.assertEqual(fisa["stare"], "asteapta")
+        self.assertIn("la limită până la", fisa["motiv"])
+        # Cu Claude eligibil și cotă, lucrarea merge la Claude.
+        self.pregateste({"codex": (6000, 90, 70), "claude": (7000, 90, 70)}, model=spark)
+        date = json.loads((self.d.stari / "tablou.json").read_text())
+        date["agenti"][0]["cote"]["modele"] = cota["modele"]
+        (self.d.stari / "tablou.json").write_text(json.dumps(date))
+        self.lucrare(3, f"Eligibili: codex, claude\nModel: {spark}")
+        self.assertIn("3", self.planifica_proba())
+        self.assertEqual(self.d.citeste_stare("3")["atribuire"]["agent"], "claude")
+
+    def test_257_veghea_reimprospateaza_tabloul_vechi(self):
+        # Tabloul are 31 de minute și panoul e închis: veghea îl rescrie înainte să planifice.
+        date = self.pregateste({"claude": (6000, 90, 70), "codex": (6000, 90, 20)})
+        date["actualizat"] = datetime.fromtimestamp(self.acum - 31 * 60).astimezone().isoformat()
+        (self.d.stari / "tablou.json").write_text(json.dumps(date))
+        (self.d.stari / "agenti.json").write_text(json.dumps({
+            "ora": self.acum, "tokeni": {}, "cote": {a["agent"]: a["cote"] for a in date["agenti"]}}))
+        self.lucrare(2, "Eligibili: claude, codex")
+        (self.d.stari / "automat").touch()
+        treceri, planificate = [], []
+        planifica = self.d.planifica
+
+        def trecere():
+            planificate.extend(planifica())
+            treceri.append(1)
+            if len(treceri) == 2:
+                (self.d.stari / "automat").unlink()
+            return []
+
+        pueue = ({"tasks": {"1": {"id": 1, "label": "1-lucrare", "group": "codex",
+                                  "status": {"Running": {"start": "2026-12-13T21:39:00+02:00"}}}},
+                  "groups": {"codex": {"status": "Running", "parallel_tasks": 1}}}, "acum", True, None)
+        with patch.object(dirijor, "VEGHE", 0), patch.object(self.d, "planifica", side_effect=trecere), \
+                patch.object(self.d, "recupereaza_importul_intrerupt", return_value=False), \
+                patch.object(self.d, "urmareste_agentii_liberi"), patch.object(self.d, "asigura_panou"), \
+                patch.object(self.d, "citeste_pueue", return_value=pueue), \
+                patch.object(self.d, "scoate_joburi_moarte"), patch.object(self.d, "noteaza_asteptarile_planului"), \
+                patch.object(self.d, "adauga", side_effect=lambda plan, *a, **k: planificate.extend(plan)):
+            self.d.veghe()
+        self.assertEqual(len(treceri), 2)
+        self.assertEqual(self.d.citeste_stare("2")["atribuire"]["agent"], "claude")
+        self.assertIn("2", planificate)
+        actualizat = estimari.moment(json.loads((self.d.stari / "tablou.json").read_text())["actualizat"])
+        self.assertLessEqual(self.acum - actualizat, 60)
 
     # --- 2. Resetul lui Claude ---------------------------------------------------------------------
     def cote_claude(self, citita, sesiune, saptamana):
