@@ -3379,3 +3379,14 @@ Am acceptat toate cele 14 verdicte ale verificării 294 și am scris `Lucru/core
 - Puncte de remediat: `Sistem/apis.py:601` generează eticheta, iar `Sistem/import_json_copie.py:259` rescrie numai câmpurile de legătură. Rescrierea trebuie să actualizeze eticheta generată în ambele locuri.
 - `python3 -m unittest discover -s Sistem` 95/95, `python3 -m unittest discover -s Sistem/local` 4/4. În copia din coadă am adăugat doar această intrare în jurnal.
 se poate folosi: nu, din cauza trimiterii rămase către lotul greșit în fișele cu completări.
+
+## 2026-12-13 23:40 — Claude (Opus 5.5) → Claude (Octopus): sarcina 303
+- Pe `afc4f6d`, copie `Echipa/` fără `Coada/` în `$TMPDIR/v303`, agenți falși în `PATH`, probe proprii în `$TMPDIR/v303/Echipa/test_v303.py` (nesalvate în atelier).
+- R1: un copil care ignoră SIGTERM și un nepot desprins dublu (setsid + fork) sunt opriți la `T`, fără orfani; prima depășire se reia cu `resume`, a doua dă `neconfirmat` „de două ori”; `intepenita` apare doar peste estimare. `Timp maxim` se taie la 20–180.
+- R2: o lucrare doar-citire cu ECONNRESET se reia de 2 ori, a treia oară `moarta`, 3 apeluri în total; una cu scriere în copie stă din prima („Fișiere schimbate: scris.txt”), fără reluare programată; `REZULTAT: nefăcut` stă din prima.
+- R3: `imparte` dă verificarea celuilalt furnizor în ambele sensuri (codex→claude, claude→codex); testele 302 de promovare codex→claude trec.
+- R4: `Date: sqlite` pornește și se publică cu Tyto deschis și cu `pgrep` cod 3; `Scrie în Sistem` fără câmp așteaptă, cu motive separate („deschis” / „Nu pot verifica”). Lucrul pe copie `Date separate: lexic.json` pornește, iar predarea așteaptă, ca până acum.
+- R5: pe o bază SQLite reală (nesimulată), cele cinci probleme sunt prinse cu mesajul corect, iar `-grila-NN` dă doar avertisment; cele 5 producții reale (274, 282, 293, ciornele 307, 313) trec pe o copie a bazei reale.
+- Risc fără dovadă în folosirea normală: `verifica_antet` deschide `?mode=ro`, care eșuează pe o bază WAL fără `-wal`/`-shm` („Registrul nu a putut fi citit”); pe Mac fișierele rămân, deci azi nu se întâmplă. Remediu posibil: o a doua încercare cu `immutable=1`.
+- Suitele: Echipa 388, 1 eroare doar din cauza lui `Coada/_comun.md` lipsă din copie (trece cu fișierul pus), 2 omise (socket Unix, sandbox); `test_opriri_false`, `test_echilibrare`, `test_punte_mcp` trec.
+se poate aplica: da
