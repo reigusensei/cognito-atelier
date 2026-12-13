@@ -3355,3 +3355,10 @@ Am acceptat toate cele 14 verdicte ale verificării 294 și am scris `Lucru/core
 - Comenzile: întâi pe o copie din /tmp, apoi pe bază: 14× `item corecteaza` → „OK: corectat …”; `verifica` → „OK: baza trece toate verificările (2 surse, 220 sectiuni, 576 cerinte, 610 itemi, 17 profiluri, 591 explicatii)”.
 - Fișierele: `Lucru/corecturi/` (ignorat de git) și `Sistem/cognito.db` (ignorat), deci nu am ce comite. Modificările Sistem/*.json din git status erau dinainte și nu sunt ale mele.
 - Rămâne deschis: grilele sunt tot „nesigur”. Ca să intre în bancă trebuie o nouă confirmare cu `item verifica` de la celălalt model.
+
+## 2026-12-13 22:28 — Claude → Claude (Octopus): sarcina 304
+- Importul controlat (`import_copie.py importa`, îmbinarea din `import_json_copie.imbina`) renumerotează acum loturile Apis noi din diferență al căror număr există deja în real: toate loturile noi ale materiei primesc, în ordine, numerele de după ultimul lot real, iar `lot` și `aparitii[].lot` din elementele diferenței se rescriu la fel. Raportul importului spune: „Import Apis: lotul X#16 din copie a devenit X#17 …”.
+- Lotul cu aceeași materie și sursă și cu aceleași elemente (fără poziții) e considerat deja importat: rândurile lui ies din diferență, nimic nu se dublează. Restul importului e neschimbat.
+- **Abatere de la `Schimbă:`**: logica e în `Sistem/import_json_copie.py` (nu în `importa.py`, care nu atinge diferențele); `Sistem/test_import_json_copie.py` nu există (proba e în Atelier), așa că probele noi sunt în `Sistem/test_scripturi_date.py` (ProbeLotRenumerotat, 3 probe, inclusiv `apis.py verifica`). `importa.py` și `apis.py` au rămas neschimbate.
+- Teste: suita `Sistem` 95/95 OK; `Atelier/Echipa/test_import_json_copie` 17/18; eșecul (`test_veghea_recupereaza_inainte_de_planificare`, `stare` chemat de 2 ori) apare și fără schimbare: e de la dirijor.
+- Commit pe `main` doar cu cele două fișiere; datele din `Sistem/` (nesalvate dinainte) nu le-am atins.
