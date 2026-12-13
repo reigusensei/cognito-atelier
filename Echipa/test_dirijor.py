@@ -3060,7 +3060,9 @@ Path(tinta, "1-start.png").write_bytes(b"png")
         (self.dosar / "lucru.py").write_text(
             "from datetime import datetime\n"
             "nr = Path.cwd().joinpath('nr').read_text().strip()\n"
-            "ora = '2020-01-01 03:10' if nr == '1' else datetime.now().strftime('%Y-%m-%d %H:%M')\n"
+            "from zoneinfo import ZoneInfo\n"
+            "ora = ('2020-01-01 03:10' if nr == '1' else\n"
+            "       datetime.now(ZoneInfo('Europe/Bucharest')).strftime('%Y-%m-%d %H:%M'))\n"
             "with open('Echipa/Jurnal.md', 'a') as f:\n"
             "    f.write(f'\\n## {ora} — Claude → Claude (Octopus): sarcina {nr}\\n\\nraport\\n')\n")
         os.environ["COGNITO_PROBA_LUCRU"] = str(self.dosar / "lucru.py")
@@ -3073,7 +3075,7 @@ Path(tinta, "1-start.png").write_bytes(b"png")
         text = jurnal.read_text()
         st = self.d.citeste_stare("1")
         inc = st["incercari"][-1]
-        sfarsit = datetime.fromtimestamp(inc["inceput"] + inc["durata"]).strftime("%Y-%m-%d %H:%M")
+        sfarsit = dirijor.ora_locala(inc["inceput"] + inc["durata"]).strftime("%Y-%m-%d %H:%M")
         # Doar ultima intrare a sarcinii 1 se schimbă; cea veche și cea a sarcinii 10 rămân.
         self.assertNotIn("2020-01-01 03:10", text)
         self.assertIn(f"## {sfarsit} — Claude → Claude (Octopus): sarcina 1\n", text)
@@ -3580,7 +3582,7 @@ Path(tinta, "1-start.png").write_bytes(b"png")
                                   rand("2026-12-01 10:00", "codex", "vechi", 9, 1, 0)]) + "\n")
 
         def ts(ora):
-            return datetime.fromisoformat(f"2026-12-12 {ora}").timestamp()
+            return datetime.fromisoformat(f"2026-12-12 {ora}").replace(tzinfo=dirijor.FUS).timestamp()
 
         def citire(agent, ora, sesiune, saptamana, reset=None):
             return json.dumps({"agent": agent, "citita": ts(ora), "sesiune": {"ramas": sesiune, "reset": reset},

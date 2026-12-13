@@ -8895,7 +8895,8 @@ class Dirijor:
                 rulari.append({"lucrator": r.get("lucrator") or "?",
                                "model": model if model and model != "?" else "necunoscut",
                                "tokeni": numar("tokeni"), "cache": numar("cache"), "minute": minute,
-                               "interval": (inceput.timestamp(), inceput.timestamp() + 60 * (minute or 0))})
+                               "interval": (inceput.replace(tzinfo=FUS).timestamp(),
+                                            inceput.replace(tzinfo=FUS).timestamp() + 60 * (minute or 0))})
         citiri = self.citiri_cote()
         grupuri = {}
         for r in rulari:
@@ -9378,7 +9379,7 @@ class Dirijor:
                         str(j.get("titlu") or j.get("eticheta") or "?") for j in joburi[:4]
                     ) + ".")
         randuri[:0] = ["# Stare Cognito", "", *self.de_decis(pueue=date_pueue if pueue_viu else None), ""]
-        randuri += self.rezumat_asteptari(acum.timestamp())
+        randuri += self.rezumat_asteptari(time.time())
         randuri += self.rezumat_alegeri()
         tsv = self.echipa / "Consum.tsv"
         tokeni = Counter()
