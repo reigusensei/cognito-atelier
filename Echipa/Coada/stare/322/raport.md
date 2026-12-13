@@ -1,0 +1,9 @@
+- Schema din `atelier_db.py` folosește WAL, așteptare la scriere de 5 s și tranzacții scurte pentru sarcini, încercări, așteptări, cote, limite, rapoarte, decizii și evenimente.
+- Comanda nouă este `python3 -B Echipa/atelier_db.py importa --din Echipa/Coada/stare --consum Echipa/Consum.tsv`. Comutatorul este `COGNITO_ATELIER_DB=1`.
+- Pe copia stărilor reale am importat 309 antete, 299 stări, 394 rânduri de consum, 23 așteptări, 621 citiri de cotă, 191 evenimente de estimare și 2 rânduri de raport. A doua rulare a avut zero scrieri și aceeași amprentă a bazei.
+- Am comparat toate stările, așteptările și rândurile de consum cu sursa. Sunt 13 stări fără fișier în coadă, 15 ID-uri rămase doar în consum și 2 stări încă în lucru la momentul copierii. Importul le-a păstrat.
+- Ziua simulată a dat aceleași faze, așteptări și consum în ambele moduri, cu agenți falși, limită, amânare, supraîncărcare și oprire. Probele cu SIGKILL au trecut `integrity_check` și `foreign_key_check`.
+- Dirijorul a generat tabloul și Stare.md pe copie. Probele MCP și ale paginii Statistici au trecut. Executorul nativ rămâne de verificat pe un Mac unde este permis socketul Unix.
+- Cele 8 probe noi au trecut. În suita de 412 teste, toate cele 15 eșecuri s-au reprodus pe versiunea de referință. Două probe de socket au fost sărite din cauza sandboxului.
+- Fișiere atinse în `Echipa/` — `atelier_db.py`, `dirijor.py`, `mcp_cognito.py`, `panou.html`, `Atelier.md` și testele celor trei module.
+- Octopus trece după verificarea 323 și cu acordul lui Andrei, după oprire, salvarea și migrarea unui instantaneu final și proba unui executor gol. Pașii și controlul cititoarelor independente sunt în [Atelier.md](../../../Atelier.md#trecerea-după-verificare). Livrarea a fost probată pe copii.
