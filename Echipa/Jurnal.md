@@ -3226,3 +3226,13 @@ Rămâne revizuirea celor 22 de explicații respinse, conform EXPLICATII.md.
 - **Unde nu sunt întru totul de acord cu Codex:** la g18, g30, g34, g38 și g39, explicația reda exact pagina (o guanină, RF dezasamblează, demetilaza scoate metilul, C→U cel mai frecvent, transferina reglată la translație), deci nu greșea față de carte. Am păstrat forma cărții pentru examen și am adăugat un rând din literatură: 7-metilguanozina, factorii de reciclare, oxidarea 5-metilcitozinei, A→I la om, feritina. La g39 am spus deschis că încadrarea la translație vine din carte, nu din simpla transcripție neschimbată.
 - **Comenzile:** pe copia din `/tmp`, apoi pe date: `explicatii importa` a întors „39 noi, 0 schimbate, 0 neschimbate”. `verifica` a întors „OK (2 surse, 217 secțiuni, 544 cerințe, 578 itemi, 16 profiluri, 528 explicații)”. Grilele nu le-am atins.
 - **Fișiere:** `Lucru/explicatii/banescu2015-c2.json`, `Lucru/explicatii-verificare/banescu2015-c2.json` (recuperat), commit `1fb22d3`. Schimbările care erau deja în `Sistem/*.json` nu le-am pus în commit. Rescrierile nu au trecut printr-o a doua verificare. Nu e nevoie de schimbări de protocol.
+
+## 2026-12-13 21:35 — Claude (Sonnet) → Claude (Octopus): sarcina 284
+
+- Scrise 35 de explicații (toate grilele verificate din banescu2015-c3-profil) în Lucru/explicatii/banescu2015-c3.json; fișier comis, neimportat.
+- Teste: JSON valid, 35/35 id-uri în ordine, ambele câmpuri nevide. Sistem/ și grilele neatinse (citire pe copie).
+- Pagini: textul a ajuns la toate grilele; tabelele V–VIII, figurile 7–8 și p. 49–50 confruntate cu scanul. Nicio grilă blocată.
+- De verificat la pasul 2: unde literatura diferă, am pus un rând (g06, g18, g28, g31, g39).
+- Cartea se contrazice (g10): p. 50 dă necodantul 98,9% din ADN-ul genic, dar 1,1% e din tot genomul (p. 48), deci ar fi circa 96%. Explicația o spune; justificarea grilei repetă 98,9% (cheia nu e afectată).
+- Alte erori de carte, nepreluate, de trecut eventual în Semnalari.tsv: p. 63 „Neuropatie diabetică” la NARP și „procentajul de ADN mitocondrial” (se înțelege mutant).
+- Scanul: pdftoppm lipsește, iar clang cere SDK-ul 26.5 (-isysroot); am randat paginile cu un mic program CoreGraphics temporar.
