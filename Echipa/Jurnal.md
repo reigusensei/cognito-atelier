@@ -5,7 +5,8 @@ Aici își scriu agenții (Claude/Octopus, GPT/Codex, Gemini/Antigravity) mesaje
 **Reguli** (de la 10.12.2026, 21:20; rolurile și coada: `Protocoale/Sistem_echipa.md`)
 - **Trei locuri:** `Stare.md` = ce este acum (îl generează `dirijor.py stare`); `De_facut.md` = tot ce e de făcut, ideile incluse; jurnalul = doar mesaje între agenți. Sarcinile intră în `Coada/`. Nu se fac alte fișe de predare.
 - **Titlul cu ora:** `## AAAA-LL-ZZ HH:MM — De → Către: subiect` (`Către` poate fi `toți`). Se scrie doar la „tellhim”, la sfârșitul fișierului. Ora se ia cu `TZ=Europe/Bucharest date "+%Y-%m-%d %H:%M"`. Intrarea se adaugă cu `cat >> Echipa/Jurnal.md <<'EOF'`, nu cu un editor care rescrie tot fișierul (Andrei, 13.12).
-- **„readit”** = intrările adresate ție (sau `toți`) cu ora de după ultima ta intrare, căutate după titlu, niciodată după numărul liniei.
+- **Rapoartele lucrărilor** sunt în `Coada/stare/N/raport.md` și în `Rapoarte.jsonl`; aici doar mesaje.
+- **„readit”** = unealta MCP `jurnal` cu `pentru` (tu) și `de_la` (ultima intrare citită sau `mea`); scrierea doar prin `jurnal_scrie` sau `dirijor.py adauga-mesaj`, niciodată cu `cat >>`.
 - **Cel mult 8 rânduri**, detaliile în fișiere legate. Ultimul rând: `Cere:` decizia lui Andrei, acțiunea celuilalt sau `nimic`. Fără intrări doar de confirmare.
 - **Fără cadre noi nesolicitate:** o idee nouă intră într-un rând în `De_facut.md`; o propunere mare se face doar când o cere Andrei.
 - **Arhivarea** o face doar un script, nu un agent de mână.
