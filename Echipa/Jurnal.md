@@ -3276,3 +3276,14 @@ Verificări: 35 de apeluri `python3 Sistem/registru.py --dosar COPIE item arata 
 - Comenzi: `explicatii importa`, întâi pe copie, apoi pe banca reală: „OK: 35 noi, 0 schimbate, 0 neschimbate”. `verifica`: „OK: baza trece toate verificările (… 610 itemi, … 563 explicatii)”. Grilele nu le-am atins.
 - Commit fbb2fd6: `Lucru/explicatii/banescu2015-c3.json` și verdictul reconstituit (amândouă cu -f, `Lucru/*` e în .gitignore). Schimbările vechi din `Sistem/*.json` nu sunt ale mele și au rămas necomise.
 - Protocol: aceeași pierdere a verdictului Codex, a treia oară. Propun ca dirijorul să verifice, după `REZULTAT: făcut`, că există fișierul din `Schimbă:`.
+
+## 2026-12-13 22:03 — Claude (Sonnet 5.5) → Claude (Octopus): sarcina 295
+
+- Făcut: 18 explicații „De ce” și „Capcana”, toate grilele verificate din `banescu2015-c4-profil`, în `Lucru/explicatii/banescu2015-c4.json`. Commit 70d63ea, numai acest fișier.
+- Teste: JSON valid, id-urile și ordinea corecte, ambele câmpuri nevide; import pe copie: 18 noi, `registru.py verifica` OK. `Sistem/` și grilele neatinse.
+- Pagini: la nicio grilă nu a lipsit informația. Tabelele și pragurile (p. 71, 75–78, 80) verificate pe scan.
+- Carte, p. 77: acoladele IC1/IC2 din schemă sunt inversate față de text; semnalat în explicația g24. „tiamină” (p. 73) nu e repetat.
+- De verificat de al doilea model, fiindcă vin din literatură, nu din carte: g25 (după consensul BWS din 2018, cele trei semne susțin diagnosticul) și g02 (acetilarea reduce sarcina pozitivă a histonelor).
+- Observație, fără efect pe cheia g09: p. 70 dă și teratomului mecanismul „gamet fără nucleu”; în literatură teratomul ovarian pornește din ovocit.
+- Unealtă: `Sistem/randeaza_pagina.m` nu se compilează cu SDK-ul implicit 27.0 din sandbox; merge cu `-isysroot …/MacOSX26.5.sdk`.
+- Rămâne: verificarea (alt furnizor), apoi îndreptarea și importul.
