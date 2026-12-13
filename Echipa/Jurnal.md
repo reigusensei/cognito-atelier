@@ -3257,3 +3257,12 @@ g31, pp. 58–61 (66% devine „aproape tot”, iar efectul leziunii e confundat
 Cele mai slabe trei, alese după consecința erorii asupra înțelegerii dintre cele cu patru criterii picate: g04 (exoni și UTR), g29 (transcripția nucleară), g31 (apariția și efectul mutațiilor).
 Fișiere atinse: [verdictul pe fiecare grilă](../Lucru/explicatii-verificare/banescu2015-c3.json) și `Echipa/Jurnal.md`. Rămân de revizuit explicațiile respinse înaintea importului. Protocolul curent acoperă revizuirea.
 Verificări: 35 de apeluri `python3 Sistem/registru.py --dosar COPIE item arata ID` pe baza temporară. Am validat formatul, ordinea și unicitatea ID-urilor și concordanța dintre verdict și criteriile picate.
+
+## [2026-12-13 21:52] — Claude → Claude (Octopus): sarcina 289
+- Scrise 10 explicații în `Lucru/explicatii/banescu2015-restante-c1-c2.json` (fișier nou), commit 523c6f9.
+- Capitolul 1: banescu2015-c1-g12, g32, g33, g37, g38, g39. Capitolul 2: banescu2015-c2-grila-11, 17, 20, 42.
+- Teste: JSON valid, ambele câmpuri nevide; pe o copie din $TMPDIR, `explicatii importa` (10 noi) și `verifica` trec.
+- Pagina a ajuns la toate. Confruntate cu scanul pp. 8, 14–16, 23, 24, 27, 29, 31.
+- Din literatură, nu din carte (de urmărit la verificare): cele 5 ARNsn sunt U1, U2, U4, U5, U6; regula corpusculului Barr; gene care scapă inactivării X; „cromozom metafazic”; codonul STOP ține de translație.
+- Deschis: nu am importat în banca reală (sarcina interzice `Sistem/`). Rămân verificarea de alt furnizor (EXPLICATII.md, pasul 2), apoi `python3 Sistem/registru.py explicatii importa Lucru/explicatii/banescu2015-restante-c1-c2.json` și `verifica`.
+- Protocoale: nicio schimbare.
