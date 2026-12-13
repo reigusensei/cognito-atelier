@@ -3,6 +3,7 @@
 import json
 import os
 from contextlib import nullcontext
+from datetime import datetime
 from pathlib import Path
 import shutil
 import sqlite3
@@ -578,7 +579,7 @@ class ProbeComunicare(unittest.TestCase):
         self.assertFalse(eroare, r)
         self.assertRegex(r["titlu"], r"^\d{4}-\d\d-\d\d \d\d:\d\d — codex → octopus: o întrebare$")
         self.assertEqual(r["intrare"], 2)
-        self.assertTrue(self.jurnal.read_text().endswith(f"\n\n## {r['titlu']}\n\nRândul unu.\n"))
+        self.assertTrue(self.jurnal.read_text().endswith(f"\n\n## {r['titlu']}\n<!-- id: 2 -->\n\nRândul unu.\n"))
         inainte = self.jurnal.read_bytes()
         for argumente, motiv in (({"text": "\n".join(map(str, range(9)))}, "9 rânduri"),
                                  ({"text": "## 2026-12-13 — x → y\nz"}, "titluri"),
@@ -627,6 +628,49 @@ class ProbeComunicare(unittest.TestCase):
         raport = self.c.sarcina("40")["raport"]
         self.assertEqual((raport["text"], raport["pentru_andrei"], raport["cale"]),
                          ("Raportul lui 40.\n", "nimic nou", "Echipa/Coada/stare/40/raport.md"))
+
+    def test_336_readit_prin_unealta_dupa_rotire(self):
+        """Proba din 319, prin unealtă: citește 3, rotește doar intrarea 1, un mesaj nou, citește de la 3."""
+        self.jurnal.write_text("# Jurnal\n\n## 2026-12-01 10:00 — octopus → codex: veche\n\nv\n\n"
+                               "## 2026-12-13 10:05 — octopus → agy: altcuiva\n\nx\n\n"
+                               "## 2026-12-13 10:10 — octopus → codex: citită\n\ny\n", encoding="utf-8")
+        eroare, r = self.apel("jurnal", pentru="codex", de_la=2)
+        self.assertEqual(([x["intrare"] for x in r["intrari"]], r["urmatorul_de_la"]), ([3], 3))
+        os.utime(self.jurnal, (time.time() - 3600, time.time() - 3600))
+        with patch.object(self.m.dirijor, "JURNAL_URMARIRE", 0):
+            rotire = self.c.d.roteste_jurnalul(datetime(2026, 12, 13, 12, 0))
+        self.assertEqual((rotire["rezultat"], rotire["mutate"]), ("rotit", 1), rotire)
+        self.server.client = "agy"
+        eroare, scris = self.apel("jurnal_scrie", catre="codex", subiect="nou", text="z")
+        self.assertEqual(scris["intrare"], 4)
+        eroare, r = self.apel("jurnal", pentru="codex", de_la=3)
+        self.assertFalse(eroare, r)
+        self.assertEqual([x["intrare"] for x in r["intrari"]], [4])
+        self.assertIn("agy → codex: nou", r["intrari"][0]["text"])
+        self.assertNotIn("<!-- id:", r["intrari"][0]["text"])
+        eroare, lista = self.apel("jurnal", n=5)
+        self.assertEqual([x["intrare"] for x in lista["intrari"]], [2, 3, 4])
+        self.assertEqual(self.apel("jurnal", intrare=4)[1]["text"].split("\n")[-1], "z")
+        eroare, text = self.apel("jurnal", intrare=1)
+        self.assertTrue(eroare)
+        self.assertIn("Jurnal_arhiva", text)
+
+    def test_336_octopus_scrie_in_jurnal_doar_cu_lacatul(self):
+        def scrie(sesiune, subiect):
+            return self.apel("jurnal_scrie", {"sesiune": sesiune, "octopus": True, "client": "claude-ai"},
+                             catre="codex", subiect=subiect, text="t")
+        self.assertFalse(scrie("a", "de la a")[0])                 # lacătul liber: prima sesiune îl ia
+        self.assertEqual(json.loads((self.coada / "stare/octopus.lock").read_text())["sesiune"], "a")
+        inainte = self.jurnal.read_bytes()
+        eroare, text = scrie("b", "de la b")
+        self.assertTrue(eroare)
+        self.assertIn("Altă sesiune Octopus e activă", text)
+        self.assertIn("Nu am scris nimic", text)
+        self.assertEqual(self.jurnal.read_bytes(), inainte)          # nici sub alt nume
+        self.assertEqual(self.c.d.ia_octopus("b", "claude-ai", preia=True)[0], True)
+        self.assertFalse(scrie("b", "de la b")[0])
+        self.assertTrue(scrie("a", "iar de la a")[0])
+        self.assertNotIn("iar de la a", self.jurnal.read_text())
 
     def test_un_singur_octopus_prin_punte(self):
         cod = "c" * 40

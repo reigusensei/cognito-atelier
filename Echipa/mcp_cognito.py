@@ -200,8 +200,9 @@ UNELTE = [
             "din Echipa/Coada/ sau din ciorne; spune și dacă dirijorul o poate citi.",
             {"numar": NR}, ("numar",), idempotenta=True),
     unealta("jurnal", "Jurnalul echipei",
-            "Titlurile ultimelor N intrări din Echipa/Jurnal.md, cu numărul fiecăreia; cu `intrare`, textul întreg "
-            "al intrării cu acel număr. „readit”: cu `pentru` (tu) și `de_la` (numărul ultimei intrări citite sau "
+            "Titlurile ultimelor N intrări din Echipa/Jurnal.md, cu numărul fiecăreia (identificatorul stabil, "
+            "„<!-- id: N -->” sub titlu, care nu se schimbă la arhivare); cu `intrare`, textul întreg al intrării "
+            "cu acel număr. „readit”: cu `pentru` (tu) și `de_la` (numărul ultimei intrări citite sau "
             "„mea”, implicit: după ultima ta intrare), doar intrările noi adresate ție sau tuturor, întregi. "
             "Intrările mai vechi de 7 zile sunt în Echipa/Jurnal_arhiva/ (se spune câte).",
             {"n": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Câte titluri (implicit 10)."},
@@ -209,7 +210,8 @@ UNELTE = [
              "pentru": {"type": "string", "enum": list(dirijor.DESTINATARI),
                         "description": "Destinatarul: intrările noi pentru el și pentru toți (toti)."},
              "de_la": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "string", "enum": ["mea"]}],
-                       "description": "Numărul ultimei intrări citite, sau „mea” (după ultima intrare scrisă de tine)."}},
+                       "description": "Numărul ultimei intrări citite (`urmatorul_de_la` din răspunsul trecut), "
+                                      "sau „mea” (după ultima intrare scrisă de tine)."}},
             idempotenta=True),
     {**unealta("jurnal_scrie", "Scrie în jurnal",
                "Adaugă un mesaj („tellhim”) la sfârșitul Echipa/Jurnal.md, sub lacătul jurnalului. Titlul îl pune "
@@ -478,11 +480,11 @@ class Cognito:
         return raport
 
     def intrari_jurnal(self):
+        """[(id, intrare)]: identificatorul stabil, care nu se schimbă la rotire (sarcina 336)."""
         try:
-            text = (self.d.echipa / "Jurnal.md").read_text(encoding="utf-8")
+            return self.d.intrari_numerotate()
         except OSError as e:
             raise EroareUnealta(f"Jurnalul nu se poate citi: {e}") from None
-        return dirijor.intrari_simple(text)
 
     def jurnal_pentru(self, pentru, de_la=None):
         try:
@@ -511,6 +513,16 @@ class Cognito:
         de = din_client or de
         if not de:
             raise EroareUnealta("Nu știu cine scrie: dă `de` (codex, agy sau claude-code). Nu am scris nimic.")
+        if de == "octopus":
+            # Sarcina 336: ca octopus scrie doar sesiunea care ține lacătul lui (îl ia dacă e liber), nu alta.
+            sesiune = str(context.get("sesiune") or "fara-sesiune")[:80]
+            client = str(context["client"])[:80] if context.get("client") else None
+            ok, date = self.d.ia_octopus(sesiune, client)
+            if not ok:
+                cine = f"{date['client']}, " if date.get("client") else ""
+                raise EroareUnealta(f"Altă sesiune Octopus e activă ({cine}din {dirijor.ora_scurta(date['de_la'])}): "
+                                    "doar ea scrie în jurnal ca octopus; preia cu `preia_octopus` (cu acordul lui "
+                                    "Andrei). Nu am scris nimic.")
         try:
             r = self.d.scrie_mesaj(de, argumente["catre"], argumente["subiect"], argumente["text"])
         except ValueError as e:
@@ -542,9 +554,13 @@ class Cognito:
     def jurnal(self, n=10, intrare=None):
         intrari = self.intrari_jurnal()
         if intrare is not None:
-            if not 1 <= intrare <= len(intrari):
-                raise EroareUnealta(f"Jurnalul are {len(intrari)} intrări; nu există intrarea {intrare}.")
-            text = intrari[intrare - 1]
+            gasita = next((x for n, x in intrari if n == intrare), None)
+            if gasita is None:
+                ids = [n for n, _ in intrari]
+                interval = f" (aici sunt {min(ids)}–{max(ids)})" if ids else ""
+                raise EroareUnealta(f"Nu există intrarea {intrare} în Jurnal.md{interval}; una mai veche poate fi "
+                                    "în Echipa/Jurnal_arhiva/.")
+            text = dirijor.text_afisat(gasita)
             return {"intrare": intrare, "din": len(intrari), "text": text[:LIMITA_INTRARE],
                     **({"trunchiata": True} if len(text) > LIMITA_INTRARE else {})}
         if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= 50:
@@ -558,8 +574,8 @@ class Cognito:
                       if fisiere else "Nicio intrare arhivată încă (Echipa/Jurnal_arhiva/).")
         except OSError as e:
             arhiva = f"Arhiva jurnalului nu se poate citi: {e}"
-        return {"din": len(intrari), "intrari": [{"intrare": i + 1, "titlu": intrari[i].splitlines()[0][3:].strip()}
-                                                 for i in range(inceput, len(intrari))], "arhiva": arhiva}
+        return {"din": len(intrari), "intrari": [{"intrare": n, "titlu": dirijor.text_afisat(x).split("\n", 1)[0][3:].strip()}
+                                                 for n, x in intrari[inceput:]], "arhiva": arhiva}
 
     # --- acțiuni -----------------------------------------------------------------------------
     def actiune(self, nume, argumente):

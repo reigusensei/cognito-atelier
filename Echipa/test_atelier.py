@@ -259,7 +259,9 @@ class ProbeCopiiBaza(unittest.TestCase):
                 faza.result()
         self.assertNotEqual((self.tmp / "claude").read_text(), (self.tmp / "codex").read_text())
         self.assertTrue((echipa / "proba.py").is_file())
-        self.assertEqual(git(atelier, "log", "-1", "--format=%s"), "Probă cod (sarcina 1)")
+        # Sarcina 318: commitul raportului vine după cel al lucrării.
+        self.assertEqual(git(atelier, "log", "-2", "--format=%s").splitlines(),
+                         ["Raportul lucrării 1 (Probă cod)", "Probă cod (sarcina 1)"])
         self.assertEqual(self.citeste("SELECT id FROM surse"), [("test",)])
         self.progres_tyto()
         executa(*comenzi[2], cwd=self.cognito, env=mediu)

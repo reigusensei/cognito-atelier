@@ -949,18 +949,92 @@ def intrari_simple(text):
     return ["\n".join(x).strip() for x in intrari]
 
 
-def intrari_pentru(intrari, pentru, de_la=None, limita=20):
-    """„readit”: intrările de după `de_la` (numărul ultimei intrări citite; None sau „mea”: ultima intrare scrisă
-    de `pentru`) adresate lui `pentru` sau tuturor, fără cele scrise de el. (de_la, [(numar, text)], mai_sunt)."""
+def intrari_pentru(numerotate, pentru, de_la=None, limita=20):
+    """„readit”: din [(id, intrare)], intrările cu identificatorul mai mare decât `de_la` (al ultimei intrări
+    citite; None sau „mea”: al ultimei intrări scrise de `pentru`) adresate lui `pentru` sau tuturor, fără cele
+    scrise de el. (de_la, [(id, text)], mai_sunt). Identificatorul nu se schimbă la rotire (sarcina 336)."""
     if de_la is None or de_la == "mea":
-        de_la = max((i + 1 for i, x in enumerate(intrari)
+        de_la = max((n for n, x in numerotate
                      if (p := parti_titlu(x.split("\n", 1)[0])) and p["de"] == pentru), default=0)
     gasite = []
-    for i in range(max(0, de_la), len(intrari)):
-        p = parti_titlu(intrari[i].split("\n", 1)[0])
-        if p and p["de"] != pentru and (pentru in p["catre"] or "toti" in p["catre"]):
-            gasite.append((i + 1, intrari[i]))
+    for n, x in numerotate:
+        p = parti_titlu(x.split("\n", 1)[0])
+        if n > de_la and p and p["de"] != pentru and (pentru in p["catre"] or "toti" in p["catre"]):
+            gasite.append((n, x))
     return de_la, gasite[:limita], max(0, len(gasite) - limita)
+
+
+# Sarcina 336: identificatorul stabil al unei intrări, pe rândul de sub titlu. Îl pune scrierea sub lacăt
+# (`jurnal_scrie`, `adauga-mesaj`) din contorul din Coada/stare/jurnal.json; rândul pleacă odată cu intrarea în
+# arhivă, deci numărul nu se mai schimbă la rotire. Intrările vechi îl primesc o singură dată (numerotarea).
+MARCAJ_ID = "<!-- id: {} -->"
+RE_ID = re.compile(r"<!-- id: ([0-9]{1,12}) -->[ \t]*")
+
+
+def id_intrare(intrare):
+    """Identificatorul de pe rândul de sub titlu, sau None."""
+    parti = intrare.split("\n", 2)
+    m = RE_ID.fullmatch(parti[1].rstrip("\r")) if len(parti) > 1 else None
+    return int(m[1]) if m else None
+
+
+def cu_id(intrare, n):
+    """Intrarea cu rândul identificatorului `n` sub titlu (unul pus de altcineva se înlocuiește)."""
+    titlu, _, rest = intrare.partition("\n")
+    if id_intrare(intrare) is not None:
+        rest = rest.partition("\n")[2]
+    return f"{titlu}\n{MARCAJ_ID.format(n)}\n{rest}"
+
+
+def fara_id(intrare):
+    """Textul intrării fără rândul identificatorului (identificatorul se dă separat)."""
+    if id_intrare(intrare) is None:
+        return intrare
+    titlu, _, rest = intrare.partition("\n")
+    return titlu + "\n" + rest.partition("\n")[2]
+
+
+def amprenta_mesaj(intrare):
+    """Amprenta unei intrări pentru „scrisă sub lacăt sau direct” (sarcina 318), fără rândul identificatorului:
+    numerotarea unei intrări scrise direct nu o face „scrisă sub lacăt”, iar una deja știută rămâne știută."""
+    return amprenta_text(cheie_intrare(fara_id(intrare)).encode("utf-8", errors="surrogateescape"))
+
+
+def text_afisat(intrare):
+    """Intrarea cum o primește cititorul: fără rândul identificatorului, UTF-8 valid, fără spațiile de la capete."""
+    return fara_id(intrare).encode("utf-8", errors="surrogateescape").decode("utf-8", errors="replace").strip()
+
+
+def amprenta_scurta(intrare):
+    return amprenta_mesaj(intrare)[:16]
+
+
+def numeroteaza(text, contor=None, harta_veche=None):
+    """(intrări, identificatori, contor, hartă) pentru Jurnal.md. Textul nu se schimbă: o intrare fără rândul
+    identificatorului (una veche sau una scrisă direct) își ia numărul din harta salvată (amprenta ei → numerele,
+    în ordine, pentru textele identice); altfel primește unul acum. Prima dată (fără contor, fără hartă și fără
+    niciun identificator) fiecare intrare primește numărul pe care îl avea până acum în unealta `jurnal` (al
+    câtelea rând „## ” e titlul ei), ca un `de_la` vechi să rămână bun; apoi câte unul după cel mai mare dat
+    vreodată. Harta întoarsă are doar intrările fără identificator de acum."""
+    cap, intrari = bucati_jurnal(text)
+    ids = [id_intrare(x) for x in intrari]
+    harta_veche = harta_veche or {}
+    pana_acum = max([contor or 0, *(i for i in ids if i is not None)])
+    vechi = contor is None and not harta_veche and all(i is None for i in ids)
+    titluri = sum(x.startswith("## ") for x in randuri(cap))
+    folosite, harta, rezultat = Counter(), {}, []
+    for x, i in zip(intrari, ids):
+        if i is None:
+            cheie = amprenta_scurta(x)
+            stiute = harta_veche.get(cheie) or []
+            k = folosite[cheie]
+            folosite[cheie] += 1
+            i = stiute[k] if k < len(stiute) else titluri + 1 if vechi else pana_acum + 1
+            pana_acum = max(pana_acum, i)
+            harta.setdefault(cheie, []).append(i)
+        titluri += sum(y.startswith("## ") for y in randuri(x))
+        rezultat.append(i)
+    return intrari, rezultat, pana_acum, harta
 
 
 def destinatari_mesaj(catre):
@@ -4785,9 +4859,67 @@ class Dirijor:
         except OSError:
             return {}
 
-    def salveaza_stare_jurnal(self, st):
+    def salveaza_stare_jurnal(self, st, harta=None):
+        """Sarcina 336: contorul identificatorilor nu scade (rotirea salvează o stare citită poate înaintea unei
+        scrieri), iar harta intrărilor fără identificator (`fara_id`) o schimbă doar numerotarea."""
         self.stari.mkdir(mode=0o700, parents=True, exist_ok=True)
-        scrie(self.stari / "jurnal.json", json.dumps(st, ensure_ascii=False, indent=1) + "\n")
+        with lacat(self.stari / "jurnal-stare.lock"):
+            pe_disc = self.stare_jurnal()
+            contor = max(self.contor_salvat(pe_disc) or 0, self.contor_salvat(st) or 0)
+            harta = pe_disc.get("fara_id") if harta is None else harta
+            st = {k: v for k, v in st.items() if k not in ("contor", "fara_id")}
+            st.update({**({"contor": contor} if contor else {}), **({"fara_id": harta} if harta else {})})
+            scrie(self.stari / "jurnal.json", json.dumps(st, ensure_ascii=False, indent=1) + "\n")
+
+    @staticmethod
+    def contor_salvat(st):
+        c = st.get("contor")
+        return c if isinstance(c, int) and not isinstance(c, bool) and c >= 0 else None
+
+    def contor_jurnal(self):
+        """Cel mai mare identificator dat vreodată: din jurnal.json; dacă lipsește, din arhive (None: niciunul)."""
+        c = self.contor_salvat(self.stare_jurnal())
+        if c is not None:
+            return c
+        dosar = self.echipa / JURNAL_ARHIVA
+        gasite = []
+        if dosar.is_dir():
+            for cale in dosar.iterdir():
+                if ARHIVA_LUNA.fullmatch(cale.name) and cale.is_file():
+                    try:
+                        gasite += [i for x in citeste_arhiva(cale.read_bytes())[1] if (i := id_intrare(x))]
+                    except (OSError, ArhivaStricata):
+                        pass
+        return max(gasite, default=None)
+
+    def harta_fara_id(self):
+        h = self.stare_jurnal().get("fara_id")
+        if not isinstance(h, dict):
+            return {}
+        return {k: v for k, v in h.items() if isinstance(v, list)
+                and all(isinstance(n, int) and not isinstance(n, bool) for n in v)}
+
+    def _numeroteaza_jurnalul(self):
+        """Sarcina 336, cu lacătul jurnalului ținut: intrările fără identificator își primesc numărul, o singură
+        dată, în harta din Coada/stare/jurnal.json; Jurnal.md rămâne octet cu octet (rotirea mută intrările exact
+        și recunoaște dublurile după text). Întoarce ([(id, intrare)], contorul)."""
+        try:
+            text = (self.echipa / "Jurnal.md").read_bytes().decode("utf-8", errors="surrogateescape")
+        except FileNotFoundError:
+            text = ""
+        contor, harta = self.contor_jurnal(), self.harta_fara_id()
+        intrari, ids, contor_nou, harta_noua = numeroteaza(text, contor, harta)
+        if harta_noua != harta or contor_nou > (self.contor_salvat(self.stare_jurnal()) or 0):
+            self.salveaza_stare_jurnal({**self.stare_jurnal(), "contor": contor_nou}, harta=harta_noua)
+        return list(zip(ids, intrari)), contor_nou
+
+    def intrari_numerotate(self):
+        """[(id, intrare)] din Jurnal.md, cu identificatorul stabil (sarcina 336). Citirea nu scrie nimic (și
+        legătura doar pentru citire o folosește): o intrare încă nenumerotată primește aici, în memorie, exact
+        numărul pe care i-l salvează prima scriere sub lacăt sau prima rotire (amândouă numerotează întâi)."""
+        text = (self.echipa / "Jurnal.md").read_bytes().decode("utf-8", errors="surrogateescape")
+        intrari, ids, _, _ = numeroteaza(text, self.contor_jurnal(), self.harta_fara_id())
+        return list(zip(ids, intrari))
 
     def ocupat_pentru_jurnal(self):
         """De ce nu se rotește jurnalul acum (o sarcină rulează sau e gata să pornească), sau None.
@@ -4838,7 +4970,12 @@ class Dirijor:
             recuperate = []
             self._reia_adaugarea_in_jurnal()
             problema = self._recupereaza_jurnalele_vechi(recuperate)
-            r = self._roteste_jurnalul(acum, False, recuperate)
+            try:
+                self._numeroteaza_jurnalul()         # sarcina 336: identificatorii, înainte să plece ceva în arhivă
+            except OSError as e:
+                r = {"rezultat": "esuat", "motiv": f"intrările jurnalului nu s-au putut numerota ({e})"}
+            else:
+                r = self._roteste_jurnalul(acum, False, recuperate)
             r["recuperate"] = recuperate
             if r["rezultat"] == "rotit":
                 self._noteaza_jurnalul()
@@ -4950,8 +5087,7 @@ class Dirijor:
     def _noteaza_jurnalul(self, intrari=()):
         """Se cheamă cu lacătul jurnalului ținut, după o scriere în Jurnal.md."""
         date = self.scrieri_sub_lacat()
-        amprente = (date.get("amprente") or []) + [amprenta_text(cheie_intrare(x).encode(
-            "utf-8", errors="surrogateescape")) for x in intrari]
+        amprente = (date.get("amprente") or []) + [amprenta_mesaj(x) for x in intrari]
         try:
             st = (self.echipa / "Jurnal.md").stat()
             date["stat"] = [st.st_mtime_ns, st.st_size, st.st_ino]
@@ -4966,35 +5102,41 @@ class Dirijor:
         cap, intrari = bucati_jurnal(text)
         if len(intrari) != 1 or cap.strip() or moment_titlu(intrari[0].split("\n", 1)[0]) is None:
             raise ValueError("Trimite un singur raport complet, cu titlul «## AAAA-LL-ZZ HH:MM — De → Către» pe primul rând.")
-        self.stari.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with lacat(self.stari / "jurnal.lock"):
-            self._adauga_in_jurnal(intrari)
+        return self._adauga_cu_id(intrari[0])
 
     adauga_raport = adauga_mesaj                  # numele vechi, pentru sesiunile deja pornite
 
+    def _adauga_cu_id(self, intrare):
+        """Sub lacăt: numerotează ce nu are identificator, apoi adaugă intrarea cu următorul (sarcina 336).
+        Contorul se salvează înaintea scrierii: un număr nu se dă de două ori nici după o întrerupere."""
+        self.stari.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with lacat(self.stari / "jurnal.lock"):
+            self._reia_adaugarea_in_jurnal()
+            _, contor = self._numeroteaza_jurnalul()
+            numar = contor + 1
+            self.salveaza_stare_jurnal({**self.stare_jurnal(), "contor": numar})
+            self._adauga_in_jurnal([cu_id(intrare, numar)])
+        return numar
+
     def scrie_mesaj(self, de, catre, subiect, text, acum=None):
         """Unealta `jurnal_scrie`: titlul îl pune ea (ora Bucureștiului, identitatea canonică); sub lacăt.
-        Întoarce titlul și numărul intrării (ca în unealta `jurnal`)."""
+        Întoarce titlul și identificatorul intrării (ca în unealta `jurnal`)."""
         intrare = text_mesaj(de, catre, subiect, text, acum)
-        self.stari.mkdir(mode=0o700, parents=True, exist_ok=True)
-        jurnal = self.echipa / "Jurnal.md"
-        with lacat(self.stari / "jurnal.lock"):
-            self._adauga_in_jurnal([intrare])
-            numar = len(intrari_simple(jurnal.read_text(encoding="utf-8", errors="replace")))
-        return {"titlu": intrare.split("\n", 1)[0][3:], "intrare": numar}
+        return {"titlu": intrare.split("\n", 1)[0][3:], "intrare": self._adauga_cu_id(intrare)}
 
     def jurnal_pentru(self, pentru, de_la=None, limita=20):
-        """„readit”: intrările noi pentru `pentru` (și pentru toți), întregi."""
+        """„readit”: intrările noi pentru `pentru` (și pentru toți), întregi, după identificatorul stabil."""
         if pentru not in DESTINATARI:
             raise ValueError(f"pentru: unul dintre {', '.join(DESTINATARI)}.")
         if not (de_la is None or de_la == "mea" or (isinstance(de_la, int) and not isinstance(de_la, bool)
                                                        and de_la >= 0)):
-            raise ValueError("de_la: numărul ultimei intrări citite (0 sau mai mare) sau „mea”.")
-        intrari = intrari_simple((self.echipa / "Jurnal.md").read_text(encoding="utf-8", errors="replace"))
-        inceput, gasite, mai_sunt = intrari_pentru(intrari, pentru, de_la, limita)
-        return {"pentru": pentru, "de_la": inceput, "din": len(intrari),
-                "intrari": [{"intrare": n, "text": t} for n, t in gasite], "mai_sunt": mai_sunt,
-                "urmatorul_de_la": gasite[-1][0] if mai_sunt else len(intrari)}
+            raise ValueError("de_la: identificatorul ultimei intrări citite (0 sau mai mare) sau „mea”.")
+        numerotate = self.intrari_numerotate()
+        inceput, gasite, mai_sunt = intrari_pentru(numerotate, pentru, de_la, limita)
+        ultimul = max((n for n, _ in numerotate), default=0)
+        return {"pentru": pentru, "de_la": inceput, "din": len(numerotate),
+                "intrari": [{"intrare": n, "text": text_afisat(t)} for n, t in gasite], "mai_sunt": mai_sunt,
+                "urmatorul_de_la": gasite[-1][0] if mai_sunt else max(ultimul, inceput)}
 
     def pune_capul_jurnalului(self):
         """O singură dată: rândurile despre rapoarte și „readit” din capul jurnalului (sarcina 318), sub lacăt.
@@ -7071,8 +7213,7 @@ class Dirijor:
             text = (self.echipa / "Jurnal.md").read_bytes().decode("utf-8", errors="surrogateescape")
         except OSError:
             return []
-        return sorted({amprenta_text(cheie_intrare(x).encode("utf-8", errors="surrogateescape"))
-                       for x in bucati_jurnal(text)[1] if nr in sarcinile_intrarii(x)})
+        return sorted({amprenta_mesaj(x) for x in bucati_jurnal(text)[1] if nr in sarcinile_intrarii(x)})
 
     def scrieri_directe_in_jurnal(self, s, stare):
         """Titlurile intrărilor scrise de lucrare direct în jurnalul echipei (nu prin lacăt): intrările noi care o
@@ -7083,7 +7224,7 @@ class Dirijor:
             return []
         stiute = set(stare.get("jurnal_la_pornire") or ()) | set(self.scrieri_sub_lacat().get("amprente") or ())
         return [x.split("\n", 1)[0][:200] for x in bucati_jurnal(text)[1] if s.nr in sarcinile_intrarii(x)
-                and amprenta_text(cheie_intrare(x).encode("utf-8", errors="surrogateescape")) not in stiute]
+                and amprenta_mesaj(x) not in stiute]
 
     def rapoarte(self):
         """Rândurile rapoartelor, în ordine; în fișierul vechi rândurile stricate se sar."""
@@ -11347,8 +11488,8 @@ def main():
         elif a.comanda == "_panou" and not a.numere:
             return d.panou()
         elif a.comanda in ("adauga-mesaj", "adauga-raport") and not a.numere:
-            d.adauga_mesaj(sys.stdin.buffer.read().decode("utf-8"))
-            print("Mesajul a intrat în jurnal.")
+            n = d.adauga_mesaj(sys.stdin.buffer.read().decode("utf-8"))
+            print(f"Mesajul a intrat în jurnal (intrarea {n}).")
         elif a.comanda == "jurnal" and not a.numere and a.pentru:
             de_la = None if a.de_la in (None, "mea") else int(a.de_la) if a.de_la.isdigit() else a.de_la
             r = d.jurnal_pentru(a.pentru, de_la)

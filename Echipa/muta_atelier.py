@@ -785,8 +785,21 @@ class Mutare:
         self.cli(self.echipa, "predare.py", "lista")
         raspuns = self.verifica_mcp(self.echipa / "mcp_cognito.py",
                                      "--dosar", self.cognito, "--doar-citire", doar_citire=True)
-        cere({u["name"] for u in raspuns["tools"]} == {"stare", "sarcina", "jurnal"}, "MCP nu este doar pentru citire.")
+        citire, actiuni = self.unelte_mcp(self.echipa)
+        oferite = {u["name"] for u in raspuns["tools"]}
+        cere(citire and actiuni and oferite == citire and not oferite & actiuni,
+             f"MCP nu este doar pentru citire (oferă {', '.join(sorted(oferite))}; "
+             f"așteptat {', '.join(sorted(citire))}).")
         self.panou(self.echipa)
+
+    def unelte_mcp(self, echipa):
+        """Sarcina 336: uneltele legăturii doar pentru citire și cele de acțiune, luate chiar din mcp_cognito.py
+        al echipei (nu dintr-o listă fixă, care rămâne în urmă când apare o unealtă nouă, ca jurnal_scrie)."""
+        cod = ("import json, sys; sys.path.insert(0, sys.argv[1]); import mcp_cognito as m; "
+               "print(json.dumps([[u['name'] for u in m.UNELTE_CITIRE], [u['name'] for u in m.UNELTE]]))")
+        r = comanda(sys.executable, "-B", "-c", cod, echipa, env=self.mediu(), timeout=20)
+        citire, toate = json.loads(r.stdout.decode().strip().splitlines()[-1])
+        return set(citire), set(toate) - set(citire)
 
     def verifica_mcp(self, script, *args, doar_citire=False):
         cereri = [{"jsonrpc": "2.0", "id": 1, "method": "tools/call",

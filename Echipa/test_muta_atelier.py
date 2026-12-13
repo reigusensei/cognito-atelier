@@ -413,5 +413,15 @@ with patch.object(d, "pueue", simuleaza), patch.object(d, "porneste_daemon", p.s
                 self.migrare("revino")
 
 
+class ProbeUnelteMcp(unittest.TestCase):
+    def test_336_lista_uneltelor_vine_din_mcp_cognito(self):
+        """Sarcina 336: verificarea mutării ia uneltele din mcp_cognito.py, nu dintr-o listă fixă."""
+        mutare = type("M", (), {"mediu": lambda self: dict(os.environ, PYTHONDONTWRITEBYTECODE="1")})()
+        citire, actiuni = muta_atelier.Mutare.unelte_mcp(mutare, ECHIPA_SURSA)
+        self.assertEqual(citire, {"stare", "sarcina", "jurnal", "jurnal_scrie"})
+        self.assertLessEqual({"porneste_coada", "preia_octopus", "sarcina_noua", "roteste_jurnalul"}, actiuni)
+        self.assertFalse(citire & actiuni)
+
+
 if __name__ == "__main__":
     unittest.main()

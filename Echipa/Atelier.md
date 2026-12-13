@@ -85,7 +85,7 @@ Păstrează celelalte setări și aliasul folosit de client. Exemplul folosește
 [mcp_servers.cognito]
 command = "/usr/bin/python3"
 args = ["-B", "/Users/andrei/Desktop/Medicina/Atelier/Echipa/mcp_cognito.py", "--doar-citire"]
-enabled_tools = ["stare", "sarcina", "jurnal"]
+enabled_tools = ["stare", "sarcina", "jurnal", "jurnal_scrie"]
 
 [mcp_servers.cognito.env]
 COGNITO_ROOT = "/Users/andrei/Desktop/Medicina/Cognito"
@@ -132,7 +132,8 @@ personalizată pentru revenire.
 1. Închide clienții și termină sesiunile care folosesc vechile intrări. Salvează valorile intrărilor
    existente în planul de mutare. Aplică planul după ce codul a ajuns în atelier și pornește panoul,
    ca să instaleze copia punții.
-2. Redeschide clienții. În legăturile directe verifică lista cu cele trei unelte și citește
+2. Redeschide clienții. În legăturile directe verifică lista cu cele patru unelte (`stare`, `sarcina`,
+   `jurnal`, `jurnal_scrie`; `muta_atelier.py` o ia din `mcp_cognito.py`) și citește
    `stare`. În Claude Desktop verifică lista completă și citește `stare` prin panou.
 3. Pentru revenirea întregii mutări, închide clienții și folosește `muta_atelier.py revino`
    conform secțiunii de mai sus. Pentru revenirea unei singure configurări, pune înapoi intrarea
@@ -159,6 +160,16 @@ identitatea le pune ea) sau pe intrarea standard a comenzii de mai jos (`adauga-
 `dirijor.py jurnal --pentru codex --de-la N`. O lucrare care scrie direct în jurnal se oprește la „De decis”;
 după control, `reia N --forteaza` o publică.
 
+Numărul unei intrări e un identificator stabil (sarcina 336), care nu se schimbă la rotire. Un mesaj nou îl
+primește pe rândul `<!-- id: N -->` de sub titlu, pus de `jurnal_scrie` sau `adauga-mesaj` din `contor`
+(`Coada/stare/jurnal.json`); rândul pleacă odată cu intrarea în arhivă. Textul intrărilor fără rând (cele
+vechi, una scrisă direct) nu se atinge, pentru că rotirea mută intrările octet cu octet și recunoaște dublurile
+după text. Numărul lor se salvează o singură dată, la prima scriere sub lacăt sau la prima rotire, în
+`fara_id` din același fișier (amprenta intrării → numărul). La prima numerotare, fiecare intrare veche
+primește numărul pe care îl avea deja în unealta `jurnal`, ca un `de_la` ținut minte să rămână bun.
+Citirea dă aceleași numere fără să scrie nimic. Răspunsul uneltei nu arată rândul `<!-- id -->`. O intrare
+fără rând schimbată de mână primește un număr nou.
+
 ```sh
 export COGNITO_ROOT=/Users/andrei/Desktop/Medicina/Cognito
 /usr/bin/python3 -B /Users/andrei/Desktop/Medicina/Atelier/Echipa/dirijor.py adauga-mesaj <<'MESAJ'
@@ -184,7 +195,9 @@ din care pornește veghea și repornește-o.
 La prima acțiune a unei sesiuni Octopus (puntea cu `--octopus`), panoul ia `Coada/stare/octopus.lock`
 (sesiunea, clientul, ora). O altă sesiune primește doar citirea și mesajul „altă sesiune Octopus e activă
 din HH:MM”; unealta `preia_octopus`, cu acordul lui Andrei, mută lacătul. Lacătul expiră după 30 de minute
-fără nicio acțiune. Panoul și `Stare.md` arată sesiunea activă.
+fără nicio acțiune. Panoul și `Stare.md` arată sesiunea activă. Tot lacătul hotărăște cine scrie în jurnal ca
+`octopus` (sarcina 336): `jurnal_scrie` din puntea lui Octopus îl ia dacă e liber, iar unei alte sesiuni îi
+răspunde „Altă sesiune Octopus e activă” și nu scrie nimic, nici sub alt nume.
 
 ### Împărțirea și estimările
 

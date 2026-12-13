@@ -5431,8 +5431,8 @@ class ProbeJurnal(unittest.TestCase):
 
     def chei(self, c):
         """Multisetul cheilor (fără rândurile noi de la sfârșit: un agent care scrie după ultima intrare îi
-        adaugă unul)."""
-        return dirijor.Counter(dirijor.cheie_intrare(x) for x in c.elements())
+        adaugă unul) și fără rândul identificatorului, pus de `adauga-mesaj` (sarcina 336)."""
+        return dirijor.Counter(dirijor.cheie_intrare(dirijor.fara_id(x)) for x in c.elements())
 
     def git(self, *args):
         return subprocess.run(["git", "-C", str(self.dosar), *args], capture_output=True, text=True, check=True,
@@ -5878,9 +5878,10 @@ DirijorIntrerupt(Path(sys.argv[1])).adauga_raport(sys.argv[2])
             noua = self.NOUA.replace("2026-12-08", "2026-11-25")
             self.d.adauga_raport(noua)
             self.d.roteste_la_veghe(self.ACUM)
-            self.assertEqual(noua, self.intrari(self.jurnal)[-1])
+            scrisa = self.intrari(self.jurnal)[-1]
+            self.assertEqual(noua, dirijor.fara_id(scrisa))           # sarcina 336: plus rândul identificatorului
             self.d.roteste_la_veghe(self.ACUM + dirijor.timedelta(days=1))
-            self.assertIn(noua, self.intrari(self.arhiva / "2026-11.md"))
+            self.assertIn(scrisa, self.intrari(self.arhiva / "2026-11.md"))
 
     def test_208_subtitlul_datat_ramane_in_intrarea_recenta(self):
         recenta = self.INTRARI[-1] + "\n## 2026-11-12 — Subtitlu din corp\nTextul rămâne aici.\n"
@@ -6295,9 +6296,9 @@ class ProbeComunicare(unittest.TestCase):
         jurnal.write_text("# Jurnal\n\nCap.\n")
         acum = datetime(2026, 12, 13, 22, 5, tzinfo=dirijor.FUS)
         r = self.d.scrie_mesaj("codex", "Octopus", "o întrebare", "Rândul unu.\nRândul doi.", acum=acum)
-        self.assertEqual(r["titlu"], "2026-12-13 22:05 — codex → octopus: o întrebare")
+        self.assertEqual((r["titlu"], r["intrare"]), ("2026-12-13 22:05 — codex → octopus: o întrebare", 1))
         self.assertTrue(jurnal.read_text().endswith(
-            "\n\n## 2026-12-13 22:05 — codex → octopus: o întrebare\n\nRândul unu.\nRândul doi.\n"))
+            "\n\n## 2026-12-13 22:05 — codex → octopus: o întrebare\n<!-- id: 1 -->\n\nRândul unu.\nRândul doi.\n"))
         inainte = jurnal.read_bytes()
         for text, motiv in (("\n".join(f"r{i}" for i in range(9)), "9 rânduri"),
                             ("## 2026-12-13 22:00 — codex → octopus: titlu de mână\nx", "Corpul nu are titluri"),
@@ -6322,6 +6323,100 @@ class ProbeComunicare(unittest.TestCase):
             self.assertEqual(sorted(i for i in range(20) if any(x.split("\n")[0].endswith(f": {cine} {i}") and
                                                                 x.endswith(f"text {i}") for x in intrari)),
                              list(range(20)))
+        # Sarcina 336: fiecare intrare are identificatorul ei, dat o singură dată, în ordinea scrierii.
+        self.assertEqual([dirijor.id_intrare(x) for x in dirijor.bucati_jurnal(jurnal.read_text())[1]],
+                         list(range(1, 43)))
+        self.assertEqual(self.d.stare_jurnal()["contor"], 42)
+
+    def numere(self):
+        return [n for n, _ in self.d.intrari_numerotate()]
+
+    def test_336_readit_dupa_rotire_cu_identificatorul_stabil(self):
+        """Proba lui Codex din 319: citește 3, rotește doar intrarea 1, scrie un mesaj nou, citește de la 3."""
+        jurnal = self.d.echipa / "Jurnal.md"
+        vechi = ("## 2026-12-01 10:00 — octopus → codex: veche\n\nveche\n\n")                # 1, de rotit
+        jurnal.write_text("# Jurnal\n\n" + vechi +
+                          "## 2026-12-13 10:05 — octopus → agy: altcuiva\n\nx\n\n"             # 2
+                          "## 2026-12-13 10:10 — octopus → codex: citită\n\ny\n")              # 3
+        inainte = jurnal.read_bytes()
+        r = self.d.jurnal_pentru("codex", 2)
+        self.assertEqual(([x["intrare"] for x in r["intrari"]], r["urmatorul_de_la"]), ([3], 3))
+        self.assertEqual(jurnal.read_bytes(), inainte)                       # citirea nu scrie nimic
+        self.assertFalse((self.d.stari / "jurnal.json").exists())
+
+        def roteste(acum):
+            os.utime(jurnal, (time.time() - 3600, time.time() - 3600))
+            with patch.object(dirijor, "JURNAL_URMARIRE", 0):
+                return self.d.roteste_jurnalul(acum)
+        rotire = roteste(datetime(2026, 12, 13, 12, 0))
+        self.assertEqual((rotire["rezultat"], rotire["mutate"]), ("rotit", 1), rotire)
+        # Intrarea veche a plecat în arhivă octet cu octet; cele rămase își păstrează numerele.
+        self.assertEqual(dirijor.citeste_arhiva((self.d.echipa / "Jurnal_arhiva/2026-12.md").read_bytes())[1], [vechi])
+        self.assertEqual(self.numere(), [2, 3])
+        ora = datetime(2026, 12, 13, 11, 0, tzinfo=dirijor.FUS)
+        self.assertEqual(self.d.scrie_mesaj("agy", "codex", "nou", "z", acum=ora)["intrare"], 4)
+        r = self.d.jurnal_pentru("codex", 3)
+        self.assertEqual(([x["intrare"] for x in r["intrari"]], r["urmatorul_de_la"]), ([4], 4))
+        self.assertEqual(r["intrari"][0]["text"].split("\n")[1:], ["", "z"])        # fără rândul identificatorului
+        self.assertEqual([x["intrare"] for x in self.d.jurnal_pentru("codex", 0)["intrari"]], [3, 4])
+        cli = subprocess.run([sys.executable, str(dirijor.SCRIPT), "--dosar", str(self.dosar), "jurnal",
+                              "--pentru", "codex", "--de-la", "3"], capture_output=True, text=True)
+        self.assertEqual(cli.returncode, 0, cli.stderr)
+        self.assertIn("<!-- intrarea 4 -->", cli.stdout)
+        self.assertNotIn("citită", cli.stdout)
+        self.assertIn("Data viitoare: --de-la 4.", cli.stderr)
+        # A doua rotire mută și mesajul nou: identificatorul lui pleacă odată cu el în arhivă.
+        rotire = roteste(datetime(2026, 12, 25, 12, 0))
+        self.assertEqual((rotire["rezultat"], rotire["mutate"]), ("rotit", 3), rotire)
+        self.assertIn("<!-- id: 4 -->", (self.d.echipa / "Jurnal_arhiva/2026-12.md").read_text())
+        self.assertEqual(self.d.scrie_mesaj("octopus", "codex", "după", "w")["intrare"], 5)
+        self.assertEqual([x["intrare"] for x in self.d.jurnal_pentru("codex", 4)["intrari"]], [5])
+
+    def test_336_numerotarea_intrarilor_vechi_o_singura_data(self):
+        jurnal = self.d.echipa / "Jurnal.md"
+        # Numărul vechi al uneltei `jurnal`: al câtelea rând „## ” e titlul (și cele din cap sau din cod se numără).
+        jurnal.write_text("# Jurnal\n\n## Reguli fără săgeată\n\nx\n\n"
+                          "## 2026-12-13 10:00 — codex → octopus: unu\n\n```\n## în cod\n```\n\n"
+                          "## 2026-12-13 10:01 — octopus → codex: doi\n\ny\n")
+        self.assertEqual(self.numere(), [2, 4])
+        self.assertEqual([x["intrare"] for x in self.d.jurnal_pentru("codex", 2)["intrari"]], [4])
+        self.assertFalse((self.d.stari / "jurnal.json").exists())               # citirea n-a scris nimic
+        # Prima scriere sub lacăt le salvează așa (în jurnal.json, textul rămâne), apoi continuă după cel mai mare.
+        inainte = jurnal.read_text()
+        self.assertEqual(self.d.scrie_mesaj("agy", "toți", "trei", "z")["intrare"], 5)
+        self.assertTrue(jurnal.read_text().startswith(inainte))
+        self.assertEqual(self.numere(), [2, 4, 5])
+        stare = self.d.stare_jurnal()
+        self.assertEqual((stare["contor"], sorted(sum(stare["fara_id"].values(), []))), (5, [2, 4]))
+        # O intrare scrisă direct (fără identificator) primește următorul număr, la fel la citire și la scriere.
+        with jurnal.open("a") as f:
+            f.write("\n## 2026-12-13 10:03 — codex → octopus: direct\n\nw\n")
+        self.assertEqual(self.numere(), [2, 4, 5, 6])
+        self.assertEqual(self.d.scrie_mesaj("octopus", "codex", "patru", "v")["intrare"], 7)
+        self.assertEqual(self.numere(), [2, 4, 5, 6, 7])
+        # Două intrări identice, scrise direct, primesc numere diferite, în ordine.
+        dubla = "## 2026-12-13 10:04 — codex → octopus: la fel\n\nt\n"
+        with jurnal.open("a") as f:
+            f.write("\n" + dubla + "\n" + dubla)
+        self.assertEqual(self.d.scrie_mesaj("agy", "toți", "după dublă", "u")["intrare"], 10)
+        self.assertEqual(self.numere(), [2, 4, 5, 6, 7, 8, 9, 10])
+        # Un identificator scris de mână în `adauga-mesaj` se înlocuiește cu cel din contor.
+        self.assertEqual(self.d.adauga_mesaj("## 2026-12-13 10:05 — agy → toți: fals\n<!-- id: 1 -->\n\nu\n"), 11)
+        self.assertIn("agy → toți: fals\n<!-- id: 11 -->\n\nu\n", jurnal.read_text())
+        # O scriere directă care numește o lucrare rămâne scriere directă și după ce primește numărul.
+        with jurnal.open("a") as f:
+            f.write("\n## 2026-12-13 10:06 — octopus → codex: sarcina 5 veche\n\nx\n")
+        stare = {"jurnal_la_pornire": self.d.amprente_intrarilor("5")}
+        with jurnal.open("a") as f:
+            f.write("\n## 2026-12-13 10:07 — codex → octopus: sarcina 5 direct\n\ny\n")
+        self.assertEqual(self.d.scrie_mesaj("agy", "toți", "altceva", "z")["intrare"], 14)
+        self.assertEqual(self.d.scrieri_directe_in_jurnal(SimpleNamespace(nr="5"), stare),
+                         ["## 2026-12-13 10:07 — codex → octopus: sarcina 5 direct"])
+        # O rotire care salvează o stare citită înaintea unei scrieri nu coboară contorul și nu pierde harta.
+        harta = self.d.stare_jurnal()["fara_id"]
+        self.d.salveaza_stare_jurnal({"zi": "2026-12-13", "contor": 3})
+        self.assertEqual(self.d.stare_jurnal(), {"zi": "2026-12-13", "contor": 14, "fara_id": harta})
+        self.assertEqual(self.d.scrie_mesaj("agy", "toți", "nouă", "t")["intrare"], 15)
 
     def test_318_readit_intoarce_doar_intrarile_noi_pentru_destinatar(self):
         jurnal = self.d.echipa / "Jurnal.md"
