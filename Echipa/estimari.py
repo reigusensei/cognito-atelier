@@ -41,7 +41,8 @@ ZONA = ZoneInfo("Europe/Bucharest")
 FERESTRE = {"sesiune": "5 ore", "saptamana": "săptămână"}
 MARIMI = {
     "minute": ("Durată", "min"),
-    "tokeni": ("Tokeni", "tokeni"),
+    "tokeni": ("Tokeni cu cache", "tokeni"),
+    "tokeni_fara_cache": ("Tokeni fără cache", "tokeni"),
     "sesiune": ("Cotă 5 ore", "pp"),
     "saptamana": ("Cotă săptămânală", "pp"),
 }
@@ -49,14 +50,18 @@ REUSITE = {"produs", "chei_fixate", "gata"}
 DISTANTA_COTA = 30 * 60  # ca în dirijor: distanța maximă până la o citire
 RITM_RECENT = 2 * 3600
 PRAG_MEDIANA = 5
+PRECIZIE_COTA = 1  # ±1 pp per citire; diferența dintre două citiri are ±2 pp
 LUNI = "jan feb mar apr may jun jul aug sep oct nov dec".split()
 RESET = re.compile(
     r"Resets (?:(?P<luna>[a-z]{3}) (?P<zi>\d{1,2}) at )?"
     r"(?P<ora>\d{1,2})(?::(?P<minut>\d{2}))?\s*(?P<jumatate>am|pm)"
     r"\s*\((?P<zona>[\w/+_-]+)\)(?:\s*·.*)?", re.IGNORECASE
 )
+VERIFICA_NUMERE = re.compile(r"^verific(?:are|area)-(\d+[a-z]?(?:-si-\d+[a-z]?)*)(?:-|$)", re.I)
 FEL_DIN_NUME = (
-    (r"^verific(?:are|area)(?:-|$)", "verificare"),
+    (r"^verific(?:are|area)-(?:rest-)?(?:c\d+|gril\w*|capitol\w*)(?:-|$)", "verificare-grile"),
+    (r"^(?:re)?verific(?:are|area)-.*\b(?:cod|script\w*|sqlite|panou\w*|cozii|atelier\w*|jurnal\w*|punte\w*|reparati\w*)(?:-|$)", "verificare-cod"),
+    (r"^(?:re)?verific(?:are|area)(?:-|$)", "verificare"),
     (r"^explicatii(?:-|$)", "explicatii"),
     (r"^comparati(?:e|a)(?:-|$)", "comparatie"),
     (r"^apis-local(?:-|$)", "apis-local"),
@@ -113,14 +118,37 @@ def reset_din_text(text, citita):
             date = [local.date(), local.date() + timedelta(days=1)]
         for d in date:
             ceas = datetime(d.year, d.month, d.day, ora, minut)
-            for fold in (0, 1):
-                ts = ceas.replace(tzinfo=tz, fold=fold).timestamp()
-                # O oră inexistentă la schimbarea orei nu este o oră de reset.
-                if ts > citita and datetime.fromtimestamp(ts, tz).replace(tzinfo=None) == ceas:
+            momente = sorted({ceas.replace(tzinfo=tz, fold=fold).timestamp() for fold in (0, 1)})
+            valide = [ts for ts in momente if datetime.fromtimestamp(ts, tz).replace(tzinfo=None) == ceas]
+            if not valide:
+                return None
+            for ts in valide:
+                # Fără dată, textul descrie fereastra de 5 ore. Trecerea peste
+                # miezul nopții încape în fereastră, reciclarea de ieri nu.
+                if 0 < ts - citita <= (8 * 86400 if luna else 5 * 3600):
                     return ts
     except (ValueError, TypeError, ZoneInfoNotFoundError, OverflowError, OSError):
         pass
     return None
+
+
+def reset_citire(info, la):
+    for cheie in ("reset", "resetsAt"):
+        reset = moment(info.get(cheie))
+        if reset is not None:
+            return reset
+    return reset_din_text(info.get("resetDescription"), la)
+
+
+def tokeni_fara_cache(total, cache):
+    total, cache = numar(total, int), numar(cache, int)
+    return total - cache if total is not None and cache is not None and cache <= total else None
+
+
+def tinte_verificare(eticheta):
+    nume = re.sub(r"^\d+[a-z]?-", "", eticheta, flags=re.I)
+    m = VERIFICA_NUMERE.match(nume)
+    return m[1].lower().replace("-si-", ",") if m else ""
 
 
 @dataclass(frozen=True)
@@ -133,8 +161,12 @@ class Profil:
     @classmethod
     def din_rand(cls, rand):
         fel = camp(rand.get("fel")) or camp(rand.get("tip"))
+        if fel == "verificare" or (fel is None and rand.get("rezultat") == "chei_fixate"):
+            fel = "verificare-grile"
+        if fel == "cod" and tinte_verificare(camp(rand.get("sarcina")) or ""):
+            fel = "verificare-cod"
         if fel is None:
-            nume = re.sub(r"^\d+[a-z]?-", "", camp(rand.get("sarcina")) or "")
+            nume = re.sub(r"^\d+[a-z]?-", "", camp(rand.get("sarcina")) or "").lower()
             fel = next((f for tipar, f in FEL_DIN_NUME if re.match(tipar, nume)), None)
         return cls(camp(rand.get("lucrator")), camp(rand.get("model")), fel, camp(rand.get("efort")))
 
@@ -149,15 +181,25 @@ class Rulare:
     veche: bool
     valori: dict
     disponibile: dict
+    id: Optional[str] = None
 
     @property
     def reusita(self):
         return self.veche or self.rezultat in REUSITE
 
 
-def citeste_rulari(cale):
+def citeste_rulari(cale, jurnal=None):
     if not cale.is_file():
         return []
+    feluri = {}
+    if jurnal is not None:
+        # Antetul Consum.tsv rămâne citibil și de dirijorul anterior după revenire.
+        for eveniment in obiecte_jsonl(jurnal):
+            profil = eveniment.get("profil")
+            ident = camp(eveniment.get("id"))
+            if (eveniment.get("v") == 1 and eveniment.get("tip") == "estimare" and ident
+                    and isinstance(profil, dict)):
+                feluri.setdefault(ident, camp(profil.get("fel")))
     rulari = []
     with cale.open(encoding="utf-8", newline="") as fisier:
         for rand in csv.DictReader(fisier, delimiter="\t"):
@@ -168,14 +210,18 @@ def citeste_rulari(cale):
                 continue
             minute = numar(rand.get("minute"))
             durata = minute * 60 if minute is not None else math.inf
-            veche = not (rand.get("rezultat") or camp(rand.get("incercare")))
+            ident = camp(rand.get("incercare"))
+            if not camp(rand.get("fel")) and ident in feluri:
+                rand["fel"] = feluri[ident]
+            veche = not (rand.get("rezultat") or ident)
             inceput = data - durata if veche and minute is not None else data
             sfarsit = data + 60 + durata
             rulari.append(Rulare(
                 camp(rand.get("sarcina")) or "?", Profil.din_rand(rand), inceput, sfarsit,
                 camp(rand.get("rezultat")), veche,
-                {"minute": minute, "tokeni": numar(rand.get("tokeni"), int)},
-                dict.fromkeys(("minute", "tokeni"), sfarsit),
+                {"minute": minute, "tokeni": numar(rand.get("tokeni"), int),
+                 "tokeni_fara_cache": tokeni_fara_cache(rand.get("tokeni"), rand.get("cache"))},
+                dict.fromkeys(("minute", "tokeni", "tokeni_fara_cache"), sfarsit), ident,
             ))
     return sorted(rulari, key=lambda r: r.inceput)
 
@@ -205,26 +251,26 @@ class Citire:
     ferestre: dict
 
 
+def citire_cota(rand):
+    la = moment(rand.get("citita"))
+    if la is None:
+        return None
+    ferestre = {}
+    for nume in FERESTRE:
+        info = rand.get(nume)
+        ramas = numar(info.get("ramas")) if isinstance(info, dict) else None
+        if ramas is not None and ramas <= 100:
+            ferestre[nume] = Fereastra(ramas, reset_citire(info, la))
+    return Citire(la, camp(rand.get("sursa")), ferestre)
+
+
 def citeste_cote(cale):
     citiri = defaultdict(dict)
     for rand in obiecte_jsonl(cale):
         agent = camp(rand.get("agent"))
-        la = moment(rand.get("citita"))
-        if not agent or la is None:
-            continue
-        ferestre = {}
-        for nume in FERESTRE:
-            info = rand.get(nume)
-            ramas = numar(info.get("ramas")) if isinstance(info, dict) else None
-            if ramas is None or ramas > 100:
-                continue
-            reset = moment(info.get("reset"))
-            if reset is None:
-                reset = moment(info.get("resetsAt"))
-            if reset is None:
-                reset = reset_din_text(info.get("resetDescription"), la)
-            ferestre[nume] = Fereastra(ramas, reset)
-        citiri[agent][la] = Citire(la, camp(rand.get("sursa")), ferestre)
+        citire = citire_cota(rand)
+        if agent and citire is not None:
+            citiri[agent][citire.la] = citire
     return {agent: [citiri[agent][la] for la in sorted(citiri[agent])] for agent in citiri}
 
 
@@ -248,8 +294,8 @@ def interval_cota(citiri, fereastra):
 
 def adauga_masuratori(rulari, cote):
     """Întoarce rulările îmbogățite cu scăderi atribuibile din cotele primite."""
-    rulari = [replace(r, valori={k: r.valori.get(k) for k in ("minute", "tokeni")},
-                      disponibile={k: r.disponibile[k] for k in ("minute", "tokeni")})
+    rulari = [replace(r, valori={k: v for k, v in r.valori.items() if k not in FERESTRE},
+                      disponibile={k: v for k, v in r.disponibile.items() if k not in FERESTRE})
               for r in rulari]
     pe_agent = defaultdict(list)
     for r in rulari:
@@ -286,11 +332,16 @@ GRUPURI = (
 
 def estimeaza(rulari, profil, la, minute_trecute=0):
     """Estimări pe mărime; la o lucrare în curs, durata este cea rămasă."""
+    verificare = (profil.fel or "").startswith("verificare")
     grupuri = list(dict.fromkeys(
         tuple(k for k in ("lucrator", *grup) if getattr(profil, k) is not None)
         for grup in GRUPURI
     ))
-    istoric = [r for r in rulari if profil.lucrator and r.profil.lucrator == profil.lucrator and r.reusita]
+    istoric = [
+        r for r in rulari if profil.lucrator and r.profil.lucrator == profil.lucrator and r.reusita
+        and profil.fel != "verificare"
+        and (r.profil.fel == profil.fel if verificare else not (r.profil.fel or "").startswith("verificare"))
+    ]
     estimari = {}
     for marime in MARIMI:
         valori = [(r, r.valori[marime]) for r in istoric
@@ -328,7 +379,7 @@ def proiecteaza_agent(citiri, acum):
         reset = cot.reset
         rezultat = {
             "ramas": cot.ramas, "citita": ultima.la, "reset": reset, "ritm_pp_ora": None,
-            "buget_pp_ora": None, "zero_la": None, "ajunge_la_reset": None, "citiri_ritm": 0,
+            "buget_pp_ora": None, "zero_la": None, "citiri_ritm": 0,
         }
         proiectii[f] = rezultat
         if reset is not None and reset <= acum:
@@ -351,19 +402,18 @@ def proiecteaza_agent(citiri, acum):
             delta = candidat
         secunde = ultima.la - probe[0].la
         rezultat["citiri_ritm"] = len(probe)
-        if len(probe) >= 3 and secunde >= 20 * 60:
-            ritm = delta * 3600 / secunde
-            rezultat.update(stare="estimat" if ritm > 0 else "fara_scadere", ritm_pp_ora=ritm)
-        else:
-            ritm = None
-            rezultat["stare"] = "prea_putine_citiri"
+        rezultat["stare"] = "prea_putine_date"
         if cot.ramas == 0:
             rezultat.update(stare="epuizat", zero_la=ultima.la)
-        elif ritm:
-            rezultat["zero_la"] = ultima.la + cot.ramas * 3600 / ritm
-        zero = rezultat["zero_la"]
-        if reset is not None and (zero is not None or ritm == 0):
-            rezultat["ajunge_la_reset"] = zero is None or zero >= reset
+            continue
+        if secunde <= 0:
+            continue
+        incertitudine = 2 * PRECIZIE_COTA
+        mic, mare = (max(0, d) * 3600 / secunde for d in (delta - incertitudine, delta + incertitudine))
+        rezultat["ritm_interval"] = [mic, mare]
+        # Rotunjirea dă un interval pentru ritmul observat. Ritmul viitor poate fi diferit.
+        if len(probe) >= 3 and secunde >= 20 * 60 and mic > 0:
+            rezultat.update(stare="estimat", ritm_pp_ora=delta * 3600 / secunde)
     return proiectii
 
 
@@ -480,7 +530,7 @@ def raport(rulari, cote, lucrari, acum, jurnal=None):
 
 STARI_COTA = {
     "fara_citire": "fără citire", "citire_veche": "citire veche", "reset_trecut": "reset trecut",
-    "prea_putine_citiri": "prea puține citiri", "fara_scadere": "fără scădere observată",
+    "prea_putine_date": "prea puține date",
     "epuizat": "epuizată la citire", "estimat": "estimat",
 }
 
@@ -507,14 +557,12 @@ def arata_text(date):
     randuri = []
     for agent, ferestre in date["agenti"].items():
         for f, p in ferestre.items():
-            ajunge = p.get("ajunge_la_reset")
             ramas = numeric(p.get("ramas"))
             randuri.append((agent, FERESTRE[f], ramas + ("%" if ramas != "—" else ""),
-                            ora(p.get("citita")), numeric(p.get("ritm_pp_ora")), ora(p.get("zero_la")),
-                            ora(p.get("reset")), {True: "da", False: "nu", None: "—"}[ajunge],
-                            STARI_COTA[p["stare"]]))
-    print(tabel(("Agent", "Cotă", "Rămas", "Citită", "pp/oră", "La 0%", "Reset", "Ajunge", "Date"), randuri))
-    print("Orele sunt în fusul Bucureștiului. pp = puncte procentuale. Verdictul urmează ritmul observat.")
+                            ora(p.get("citita")), interval_text(p["ritm_interval"], numeric) if "ritm_interval" in p else "—",
+                            ora(p.get("zero_la")), ora(p.get("reset")), STARI_COTA[p["stare"]]))
+    print(tabel(("Agent", "Cotă", "Rămas", "Citită", "pp/oră", "0% observat", "Reset", "Date"), randuri))
+    print("Orele sunt în fusul Bucureștiului. pp = puncte procentuale.")
     print(f"\nRulări în istoric {date['istoric']['rulari']}. Abaterile folosesc doar date cunoscute înainte de pornire.")
     for titlu, erori in (("Probă pe istoric", date["istoric"]["abateri"]),
                          ("Estimări înregistrate", date["abateri_jurnal"])):
@@ -571,7 +619,7 @@ def main(argv=None):
             lucrari = json.loads(opt.coada.read_text(encoding="utf-8"))
             if not isinstance(lucrari, list) or any(not isinstance(x, dict) for x in lucrari):
                 raise ValueError("--coada cere o listă JSON de obiecte cu lucrări.")
-        date = raport(citeste_rulari(opt.consum), citeste_cote(opt.cote), lucrari, acum, opt.jurnal)
+        date = raport(citeste_rulari(opt.consum, opt.jurnal), citeste_cote(opt.cote), lucrari, acum, opt.jurnal)
     except (OSError, ValueError) as eroare:
         parser.error(str(eroare))
     if opt.json:

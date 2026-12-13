@@ -9,22 +9,11 @@ Server MCP prin stdio (JSON-RPC 2.0, un mesaj JSON pe linie), doar cu biblioteca
   Echipa/Coada/ciorne/, numai dacă dirijorul o poate citi ca sarcină, fără suprascriere; nu o pornește.
 Nicio unealtă nu rulează comenzi libere și nu atinge Sistem/.
 
-Modul „doar citire” (sarcina 160, regula „Pornirile”: doar Octopus pornește și oprește lucrări): cu `--doar-citire`
-sau cu variabila COGNITO_MCP_DOAR_CITIRE=1, serverul oferă doar `stare`, `sarcina`, `jurnal` și refuză orice altă
-unealtă, chiar chemată. Sesiunile Codex din coadă îl primesc așa de la dirijor (`-c`, dacă Codex are serverul
-legat); Codex de mână se leagă cu `--doar-citire` în ~/.codex/config.toml. Sesiunile Claude Code din coadă pornesc
-fără niciun server MCP (`--strict-mcp-config`). Întregi rămân puntea (Octopus, din Claude Desktop) și panoul.
+Legătura stdio oferă doar `stare`, `sarcina` și `jurnal`. Puntea pentru Octopus (Claude Desktop) și panoul
+pentru Andrei au și acțiunile. Configurările și pașii de schimbare sunt în Echipa/Atelier.md.
 
     COGNITO_ROOT=$HOME/Desktop/Medicina/Cognito python3 $HOME/Desktop/Medicina/Atelier/Echipa/mcp_cognito.py [--dosar CALE_COGNITO] [--doar-citire]
 
-Legarea (merge din Claude Desktop și Claude Code de pe Mac; din browser, claude.ai, nu: acolo nu există stdio).
-Claude Code, o dată, pentru toate proiectele:
-    claude mcp add -s user cognito -e PATH=/opt/homebrew/bin:/Users/andrei/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin \
-        -- /usr/bin/python3 /Users/andrei/Desktop/Medicina/Cognito/Echipa/mcp_cognito.py
-Claude Desktop nu poate porni acest fișier (macOS îi refuză Desktopul): folosește puntea (sarcina 60),
-`~/.cognito/punte_mcp.py`, pusă și ținută la zi de panou, care trimite apelurile panoului printr-un socket Unix;
-panoul le execută cu acest cod (`porneste_punte`). Legarea, o dată, apoi repornirea aplicației:
-    /usr/bin/python3 ~/.cognito/punte_mcp.py --leaga
 Versiunea de protocol: se întoarce cea cerută de client dacă e una din VERSIUNI, altfel 2025-11-25. Claude Code
 2.1.345 sondează întâi cu `server/discover` (revizia 2026-07-28); la „metodă necunoscută” trece pe `initialize`.
 """
@@ -59,15 +48,16 @@ def completeaza_path():
 
 
 completeaza_path()
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dirijor  # noqa: E402
-from punte_mcp import dosar_configurat  # noqa: E402
+from punte_mcp import UNELTE_CITIRE_NUME, dosar_configurat  # noqa: E402
 
 VERSIUNI = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")   # prima: cea propusă când clientul cere alta
-VECHIME_MAXIMA = 30                       # secunde; ca panoul: tablou.json mai vechi se rescrie înainte de citire
+VECHIME_MAXIMA = 30                       # după acest prag se semnalează vechimea tabloului
 LIMITA_INTRARE = 30000                    # caractere dintr-o intrare de jurnal
 LIMITA_TEXT_CIORNA = 100000
-CAMPURI_ANTET = ("Lucrător", "Efort", "Dosar", "Depinde de", "Tip", "Profil", "Număr", "Text OCR", "Pagini",
+CAMPURI_ANTET = ("Lucrător", "Eligibili", "Verifică", dirijor.CAMP_FEL, "Efort", "Dosar", "Depinde de", "Tip", "Profil", "Număr", "Text OCR", "Pagini",
                  "Producător", "Sursa", "Părți", dirijor.CAMP_SCRIERI, dirijor.CAMP_PRIORITATE,
                  dirijor.CAMP_CONSTRUIRE, dirijor.CAMP_MODEL, dirijor.CAMP_FISIERE, dirijor.CAMP_BAZA_SEPARATA)   # ca în Dirijor.sarcina
 NUME_CIORNA = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -75,11 +65,10 @@ CHEI_ORA = ("inceput", "terminat", "publicat_la", "reluare", "la", "de_la")
 ACTIUNE = "ACȚIUNE (schimbă starea cozii; cere acordul lui Andrei la fiecare apel). "
 SERVER_INFO = {"name": "cognito", "title": "MCP Cognito", "version": "1.0"}
 INSTRUCTIUNI = ("Coada Cognito: citești cu stare, sarcina, jurnal; acțiunile (porneste_coada, opreste_coada, "
-                "porneste_ciorna, reia, reia_dupa_control, inchide, aproba, opreste_sarcina, roteste_jurnalul, "
+                "porneste_ciorna, confirma_agent, reia, reia_dupa_control, inchide, aproba, opreste_sarcina, roteste_jurnalul, "
                 "sarcina_noua) schimbă starea și cer acordul lui Andrei.")
 INSTRUCTIUNI_CITIRE = ("Coada Cognito, doar citire: stare, sarcina, jurnal. Pornirile, opririle, reluările și ciornele "
                        "le face doar Octopus (regula „Pornirile”); cere-i-le lui sau lui Andrei.")
-VARIABILA_CITIRE = "COGNITO_MCP_DOAR_CITIRE"
 # Puntea pentru Claude Desktop (sarcina 60): folderul ei, în afara Desktopului, doar pentru utilizator.
 PUNTE = Path(__file__).resolve().with_name("punte_mcp.py")
 DOSAR_PUNTE = "~/.cognito"                  # sau COGNITO_PUNTE, citit la fiecare apel (dosar_punte_implicit)
@@ -198,9 +187,9 @@ def unealta(nume, titlu, descriere, proprietati=None, obligatorii=(), citire=Tru
 UNELTE = [
     unealta("stare", "Starea cozii",
             "Tabloul cozii Cognito (tablou.json): agenții și cotele lor, coada, ce așteaptă decizia lui Andrei, "
-            "ultimele lucrări, ciornele. Dacă tabloul e mai vechi de 30 s, îl rescrie întâi prin `dirijor.py stare` "
-            "(cum face și panoul); răspunsul spune vechimea datelor.",
-            {"reimprospateaza": {"type": "boolean", "description": "Implicit true; false citește tabloul așa cum e."}},
+            "ultimele lucrări și ciornele. Răspunsul arată vechimea tabloului salvat.",
+            {"reimprospateaza": {"type": "boolean", "description": "Acceptată pentru compatibilitate. "
+                                                                "Unealta citește tabloul salvat."}},
             idempotenta=True),
     unealta("sarcina", "O sarcină",
             "Antetul, titlul, starea (faza, lucrătorul, orele, încercările) și rândul pentru Andrei ale unei sarcini "
@@ -221,6 +210,12 @@ UNELTE = [
     unealta("porneste_ciorna", "Pornește o ciornă",
             "Trece ciorna N din Echipa/Coada/ciorne/ în coadă (`dirijor.py ciorna N`); cu coada pornită, intră la rând.",
             {"sarcina": NR}, ("sarcina",), citire=False),
+    unealta("confirma_agent", "Confirmă agentul unei lucrări",
+            "Alege agentul unei sarcini cu Eligibili din «De decis», în coadă sau în ciorne. "
+            "Vezi propunerea cu stare sau sarcina. Dacă e ciornă, o trece în coadă, unde așteaptă să-i vină rândul.",
+            {"sarcina": NR, "agent": {"type": "string", "enum": list(dirijor.FURNIZORI)},
+             "motiv": {"type": "string", "maxLength": dirijor.LIMITA_MOTIV}},
+            ("sarcina", "agent"), citire=False),
     unealta("reia", "Reia",
             "Reia o sarcină care așteaptă „reia” sau construirea (`dirijor.py reia N`).",
             {"sarcina": NR}, ("sarcina",), citire=False),
@@ -249,7 +244,8 @@ UNELTE = [
     unealta("sarcina_noua", "Ciornă nouă",
             "Scrie o ciornă nouă, Echipa/Coada/ciorne/<numar>-<nume>.md, din antet și text, doar dacă dirijorul o "
             "poate citi ca sarcină; nu suprascrie nimic și nu o pornește (pentru asta: porneste_ciorna). Antetul "
-            f"primește doar câmpurile: {', '.join(CAMPURI_ANTET)}; Lucrător e obligatoriu.",
+            f"primește doar câmpurile: {', '.join(CAMPURI_ANTET)}. Dă Lucrător sau Eligibili. "
+            "O ciornă cu Eligibili așteaptă alegerea prin confirma_agent.",
             {"numar": NR,
              "nume": {"type": "string", "pattern": NUME_CIORNA.pattern, "maxLength": 60,
                       "description": "Partea din numele fișierului, cu litere mici, cifre și cratime."},
@@ -261,9 +257,9 @@ UNELTE = [
 ]
 DUPA_NUME = {u["name"]: u for u in UNELTE}
 ACTIUNI = {"porneste_coada": "porneste", "opreste_coada": "opreste", "porneste_ciorna": "ciorna",
-           "reia": "reia", "reia_dupa_control": "reia_forteaza", "inchide": "inchide", "aproba": "aproba",
+           "confirma_agent": "confirma_agent", "reia": "reia", "reia_dupa_control": "reia_forteaza", "inchide": "inchide", "aproba": "aproba",
            "opreste_sarcina": "opreste_lucrarea", "roteste_jurnalul": "roteste_jurnalul"}
-CITIRI = tuple(dirijor.UNELTE_MCP_CITIRE)          # singurele unelte ale modului „doar citire” (sarcina 160)
+CITIRI = UNELTE_CITIRE_NUME
 UNELTE_CITIRE = [u for u in UNELTE if u["name"] in CITIRI]
 assert all(u["annotations"]["readOnlyHint"] == (u["name"] in CITIRI) for u in UNELTE)
 TIPURI = {"string": str, "boolean": bool, "object": dict}
@@ -291,13 +287,13 @@ def verifica_argumente(schema, argumente):
 class Cognito:
     """Uneltele, fără protocol (ca să se poată proba direct)."""
 
-    def __init__(self, radacina, panou=None, doar_citire=False):
+    def __init__(self, radacina, panou=None, *, doar_citire=None):
         """`panou`: în procesul panoului, chiar obiectul lui (același lacăt pentru acțiuni ca pagina).
         `doar_citire` (sarcina 160): doar uneltele care nu schimbă nimic; restul se refuză."""
         self.d = panou.d if panou is not None else dirijor.Dirijor(radacina)
         self.panou = panou if panou is not None else dirijor.Panou(self.d, "", 0)
         self.reimprospatare = threading.Lock()
-        self.doar_citire = bool(doar_citire)
+        self.doar_citire = panou is None if doar_citire is None else doar_citire
 
     def unelte(self):
         return UNELTE_CITIRE if self.doar_citire else UNELTE
@@ -315,14 +311,14 @@ class Cognito:
         except OSError:
             return None
 
-    def reimprospateaza(self):
+    def reimprospateaza(self, forteaza=False):
         """Rescrie tablou.json prin `dirijor.py stare` dacă e mai vechi de 30 s. Întoarce o notă la eșec."""
         vechime = self.vechime_tablou()
-        if vechime is not None and vechime < VECHIME_MAXIMA:
+        if not forteaza and vechime is not None and vechime < VECHIME_MAXIMA:
             return getattr(self.panou, "nota_stare", None)
         with self.reimprospatare:
             vechime = self.vechime_tablou()
-            if vechime is not None and vechime < VECHIME_MAXIMA:
+            if not forteaza and vechime is not None and vechime < VECHIME_MAXIMA:
                 return getattr(self.panou, "nota_stare", None)
             try:
                 r = dirijor.comanda(*self.d.cli, "stare", timeout=180, stdin=subprocess.DEVNULL)
@@ -334,14 +330,17 @@ class Cognito:
                 return r.stderr.strip()[:1200]
         return getattr(self.panou, "nota_stare", None)
 
-    def stare(self, reimprospateaza=True):
-        nota = self.reimprospateaza() if reimprospateaza else getattr(self.panou, "nota_stare", None)
+    def stare(self):
+        nota = getattr(self.panou, "nota_stare", None)
         date = self.panou.tablou()
         if not date:
-            raise EroareUnealta("Nu există încă Echipa/Coada/stare/tablou.json (rulează o dată `dirijor.py stare`).")
+            raise EroareUnealta("Nu există încă un tablou salvat. Cere-i lui Octopus sau lui Andrei să-l "
+                                "actualizeze din panou sau cu `dirijor.py stare`.")
         date["ciorne"] = self.d.ciorne()
         vechime = self.vechime_tablou()
-        date["vechime_secunde"] = None if vechime is None else round(vechime)
+        date["vechime_secunde"] = None if vechime is None else max(0, round(vechime))
+        if not nota and vechime is not None and vechime >= VECHIME_MAXIMA:
+            nota = "Tabloul salvat e vechi. Panoul sau dirijorul îl actualizează."
         if nota:
             date["nota"] = nota
             if dirijor.acces_pueue_refuzat(nota):
@@ -361,16 +360,11 @@ class Cognito:
         return None, []
 
     def citibila(self, cale, nr):
-        """None dacă dirijorul poate citi fișierul ca sarcina `nr`, altfel motivul. Citirea se face pe o copie
-        într-un dosar temporar, cu aceeași rădăcină (căile relative din Dosar se socotesc la fel)."""
-        proba = dirijor.Dirijor(self.d.radacina)
-        with tempfile.TemporaryDirectory(prefix="cognito-mcp-") as tmp:
-            proba.coada = Path(tmp)
-            (proba.coada / cale.name).write_bytes(cale.read_bytes())
-            try:
-                proba.sarcina(nr)
-            except ValueError as e:
-                return str(e)
+        """None dacă dirijorul poate citi fișierul ca sarcina `nr`, altfel motivul."""
+        try:
+            self.d.sarcina_din_fisier(nr, cale)
+        except ValueError as e:
+            return str(e)
         return None
 
     def sarcina(self, numar_):
@@ -394,6 +388,8 @@ class Cognito:
             if isinstance(valoare, (str, int, float, bool)) or valoare is None:
                 stare[cheie] = ora(valoare) if cheie in CHEI_ORA else (
                     valoare[:500] if isinstance(valoare, str) else valoare)
+        if st.get("atribuire"):
+            stare["atribuire"] = {**st["atribuire"], "la": ora(st["atribuire"].get("la"))}
         incercari = st.get("incercari") or []
         if incercari:
             ultima = {k: (ora(v) if k in CHEI_ORA else v) for k, v in incercari[-1].items()
@@ -452,6 +448,8 @@ class Cognito:
             cerere["sarcina"] = numar(argumente["sarcina"])
         if "motiv" in argumente:
             cerere["motiv"] = argumente["motiv"]
+        if nume == "confirma_agent":
+            cerere["agent"] = argumente["agent"]
         if nume == "roteste_jurnalul":
             cerere["proba"] = argumente.get("proba", True)
         if nume in ("reia", "reia_dupa_control", "inchide", "aproba"):
@@ -476,8 +474,8 @@ class Cognito:
                     or any(ord(c) < 32 for c in valoare):
                 raise EroareUnealta(f"Valoarea câmpului {camp} trebuie să fie un singur rând, nevid.")
             linii.append(f"{camp}: {valoare.strip()}")
-        if "Lucrător" not in antet:
-            raise EroareUnealta("Antetul cere câmpul Lucrător.")
+        if "Lucrător" not in antet and "Eligibili" not in antet:
+            raise EroareUnealta("Antetul cere câmpul Lucrător sau Eligibili.")
         if "Dosar" in antet:
             dosar = Path(antet["Dosar"].strip()).expanduser()
             if not dosar.is_absolute():
@@ -529,8 +527,12 @@ class Cognito:
                     pass
         finally:
             os.close(fd)
+        actiune = "porneste_ciorna"
+        if "Eligibili" in antet:
+            actiune = "confirma_agent"
+            self.reimprospateaza(forteaza=True)
         return {"ok": True, "ciorna": self.d.cale_echipa(tinta),
-                "text": f"Ciorna {nr} e scrisă și nepornită; o pornește porneste_ciorna sau butonul din panou."}
+                "text": f"Ciorna {nr} e scrisă și nepornită; o pornește {actiune} sau butonul din panou."}
 
     def dosar_ciorne(self):
         """Descriptorul dosarului Echipa/Coada/ciorne/ (creat, dacă lipsește), deschis componentă cu componentă
@@ -568,7 +570,7 @@ class Cognito:
                                 "pornirile, opririle și reluările le face doar Octopus (regula „Pornirile”). "
                                 "Nu am făcut nimic.")
         if nume == "stare":
-            return self.stare(argumente.get("reimprospateaza", True))
+            return self.stare()
         if nume == "sarcina":
             return self.sarcina(argumente["numar"])
         if nume == "jurnal":
@@ -948,17 +950,7 @@ def porneste_punte(panou, dosar=None, inlocuieste=False):
     return opreste
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--dosar", type=Path, default=dirijor.COGNITO)
-    parser.add_argument("--doar-citire", action="store_true",
-                        help="doar stare, sarcina, jurnal; restul uneltelor se refuză (sarcina 160)")
-    a = parser.parse_args()
-    doar_citire = a.doar_citire or os.environ.get(VARIABILA_CITIRE, "").strip().lower() in ("1", "da", "true", "yes")
-    radacina = a.dosar.expanduser().resolve()
-    cognito = Cognito(radacina, doar_citire=doar_citire)
-    if not radacina.is_dir() or not cognito.d.echipa.is_dir():
-        parser.error(f"Nu găsesc Cognito sau Echipa: {radacina}, {cognito.d.echipa}.")
+def serveste_stdio(cognito):
     intrare = os.fdopen(os.dup(0), "rb")
     iesire = os.fdopen(os.dup(1), "wb")
     nul = os.open(os.devnull, os.O_RDONLY)
@@ -968,6 +960,18 @@ def main():
     sys.stdout = sys.stderr
     Server(cognito, intrare, iesire).ruleaza()
     return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dosar", type=Path, default=dirijor.COGNITO)
+    parser.add_argument("--doar-citire", action="store_true", help="opțiune păstrată pentru clienții existenți")
+    a = parser.parse_args()
+    radacina = a.dosar.expanduser().resolve()
+    cognito = Cognito(radacina, doar_citire=True)
+    if not radacina.is_dir() or not cognito.d.echipa.is_dir():
+        parser.error(f"Nu găsesc Cognito sau Echipa: {radacina}, {cognito.d.echipa}.")
+    return serveste_stdio(cognito)
 
 
 if __name__ == "__main__":

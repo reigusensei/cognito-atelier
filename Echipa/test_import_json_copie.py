@@ -354,9 +354,7 @@ import_copie.importa(dosar, Path(sys.argv[3]))
         executa(sys.executable, "-B", "-c", script, str(SISTEM), str(self.cognito), str(cale),
                 punct, ok=-signal.SIGKILL)
 
-    def test_termenul_nou_nu_apare_inainte_de_confirmare(self):
-        id_ = "t:proba-191"
-
+    def import_cu_termen_nou(self, id_):
         def lucreaza(lucru):
             def adauga(doc):
                 doc["elemente"].append({"id": id_, "element": "Probă 191", "tip": "termen",
@@ -365,8 +363,72 @@ import_copie.importa(dosar, Path(sys.argv[3]))
             self.schimba(lucru / "Sistem", LEXIC, lambda doc: doc["elemente"].update({id_: {"element": "Probă 191"}}))
             self.sursa_noua(lucru)
 
+        return self.lucreaza((DB, APIS, LEXIC), lucreaza)
+
+    def test_200_importul_asteapta_si_conflictul_lasa_lucrul_fara_date_sa_mearga(self):
+        id_ = "t:proba-200"
+        cale = self.import_cu_termen_nou(id_)
+        ulterior = self.lucreaza((DB,), lambda lucru: None)
+        d, s = self.dirijor_proba((DB,))
+        for nr, antet in ((2, "Scrie în Sistem: da\n"), (3, "Doar citire: da\n")):
+            (d.coada / f"{nr}-proba.md").write_text(f"Lucrător: codex\n{antet}\n# Probă\n")
+        init_git(self.cognito)
+        self.opreste_importul(cale, "dupa registru")
+        self.schimba(self.sistem, LEXIC, lambda lex: lex["elemente"].update({
+            id_: {"element": "Altă etichetă din Tyto", "treapta": 2},
+        }))
+        stare = {"faza": "produs"}
+        d.salveaza(s.nr, stare)
+        with patch.object(d, "preda_copia_bazei", return_value=ulterior), \
+                patch.object(d, "publica", return_value=0) as publica:
+            self.assertEqual(d.importa_copia_bazei(s, stare), 0)
+            publica.assert_not_called()
+        asteapta = d.citeste_stare(s.nr)
+        self.assertEqual(asteapta["faza"], "produs")
+        self.assertIn("recuperarea importului întrerupt", asteapta["amanare"])
+
+        automat = d.stari / "automat"
+        automat.touch()
+        plan = []
+        planifica = d.planifica
+
+        def o_trecere():
+            try:
+                plan.extend(planifica())
+            finally:
+                automat.unlink(missing_ok=True)
+
+        def urmatoarea_trecere(*_):
+            automat.unlink(missing_ok=True)
+            return 0
+
+        with patch.object(dirijor, "VEGHE", 1), patch.object(dirijor, "tyto_deschis", return_value=False), \
+             patch.object(d, "stare"), patch.object(d, "roteste_la_veghe"), patch.object(d, "adauga"), \
+             patch.object(d, "planifica", side_effect=o_trecere), patch.object(d, "urmareste_agentii_liberi"), \
+             patch.object(d, "asigura_panou"), patch.object(dirijor.time, "sleep", side_effect=urmatoarea_trecere):
+            d.veghe()
+        self.assertEqual(plan, ["3"])
+        decizie = "\n".join(d.de_decis())
+        self.assertIn("Conflict de recuperare", decizie)
+        self.assertIn(id_, decizie)
+        self.assertIn("eticheta din Tyto", decizie)
+        self.assertIn("eticheta din import", decizie)
+        self.assertTrue(importa.pendinte(self.sistem))
+
+        self.schimba(self.sistem, LEXIC, lambda lex: lex["elemente"][id_].update(element="Probă 191"))
+        with patch.object(dirijor, "tyto_deschis", return_value=False), patch.object(d, "stare"):
+            self.assertTrue(d.recupereaza_importul_intrerupt())
+        self.assertEqual(importa.citeste(self.sistem / LEXIC)["elemente"][id_]["treapta"], 2)
+        self.assertNotIn("Conflict de recuperare", "\n".join(d.de_decis()))
+        with patch.object(d, "preda_copia_bazei", return_value=ulterior), \
+                patch.object(d, "publica", return_value=0) as publica:
+            self.assertEqual(d.importa_copia_bazei(s, stare), 0)
+            publica.assert_called_once()
+
+    def test_termenul_nou_nu_apare_inainte_de_confirmare(self):
+        id_ = "t:proba-191"
+        cale = self.import_cu_termen_nou(id_)
         initial = [(self.sistem / n).read_bytes() for n in (APIS, LEXIC)]
-        cale = self.lucreaza((DB, APIS, LEXIC), lucreaza)
         self.opreste_importul(cale)
         self.assertEqual([(self.sistem / n).read_bytes() for n in (APIS, LEXIC)], initial)
         self.assertFalse(self.exista_sursa())

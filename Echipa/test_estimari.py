@@ -36,13 +36,18 @@ class Reset(unittest.TestCase):
         cazuri = (
             ("12am", "12T21:40", "13T00:00"),
             ("12pm", "12T11:00", "12T12:00"),
-            ("10:20pm", "12T22:21", "13T22:20"),
-            ("12pm", "12T12:00", "13T12:00"),
+            ("10:20pm", "12T22:25", None),
+            ("12pm", "12T12:00", None),
         )
         for ceas, citita, reset in cazuri:
             with self.subTest(ceas=ceas, citita=citita):
                 self.assertEqual(e.reset_din_text(f"Resets {ceas} (Europe/Bucharest)", moment(citita)),
-                                 moment(reset))
+                                 moment(reset) if reset else None)
+
+    def test_ora_inexistenta_nu_devine_reset_a_doua_zi(self):
+        citita = e.moment("2027-03-28T02:25:00")
+        for text in ("Resets 3:30am (Europe/Bucharest)", "Resets Mar 28 at 3:30am (Europe/Bucharest)"):
+            self.assertIsNone(e.reset_din_text(text, citita))
 
     def test_an_nou_si_date_nevalide(self):
         acum = moment("31T23:59")
@@ -123,22 +128,44 @@ class Estimare(unittest.TestCase):
         self.assertIsNotNone(coada["lucrari"][2]["estimari"]["minute"]["interval"])
         self.assertIsNone(coada["sfarsit"])
 
+    def test_verificarile_nu_se_amesteca_nici_cand_sunt_putine(self):
+        grile = e.Profil.din_rand({"tip": "verificare", "lucrator": "codex"})
+        cod = e.Profil.din_rand({"sarcina": "190-verificarea-reparatiilor", "lucrator": "codex"})
+        necunoscuta = e.Profil.din_rand({"sarcina": "190-verificare-necunoscuta", "lucrator": "codex"})
+        self.assertEqual((grile.fel, cod.fel, necunoscuta.fel), ("verificare-grile", "verificare-cod", "verificare"))
+        rulari = [rulare(i*1000, 0.41, profil=grile) for i in range(5)]
+        rulari.extend([rulare(5000, 20, profil=cod), rulare(6000, 33, profil=cod),
+                       rulare(6500, 3, profil=necunoscuta), rulare(7000, 5, profil=necunoscuta)])
+        self.assertEqual(e.estimeaza(rulari, cod, 10_000)["minute"]["interval"], [20, 33])
+        self.assertEqual(e.estimeaza(rulari, grile, 10_000)["minute"]["mediana"], 0.41)
+        self.assertIsNone(e.estimeaza(rulari, necunoscuta, 10_000)["minute"]["interval"])
+
 
 class Ritm(unittest.TestCase):
+    def test_rotunjirea_singura_nu_e_suficienta_pentru_ora_epuizarii_sau_verdict(self):
+        citiri = [citire(1000 + i * 600, ramas, 5100) for i, ramas in enumerate([35, 25, 15])]
+        f = e.proiecteaza_agent(citiri, 2300)["sesiune"]
+        self.assertEqual(f["ritm_pp_ora"], 60)
+        self.assertIsNone(f["zero_la"])
+        self.assertNotIn("zero_interval", f)
+        self.assertIsNone(f.get("ajunge_la_reset"))
+        epuizat = e.proiecteaza_agent([*citiri, citire(2900, 0, 5100)], 2900)["sesiune"]
+        self.assertEqual((epuizat["stare"], epuizat["zero_la"]), ("epuizat", 2900))
+
     def test_ritm_si_buget_in_contul_curent(self):
         citiri = [citire(1000, 35, 5100), citire(1600, 25, 5100), citire(2200, 15, 5100)]
         f = e.proiecteaza_agent(citiri, 2300)["sesiune"]
         self.assertEqual(f["ritm_pp_ora"], 60)
-        self.assertEqual(f["zero_la"], 3100)
-        self.assertFalse(f["ajunge_la_reset"])
+        self.assertEqual(f["ritm_interval"], [54, 66])
         self.assertAlmostEqual(f["buget_pp_ora"], 15*3600/2800)
 
     def test_cont_nemiscat_reset_trecut_si_lipsa_ferestrei(self):
         citiri = [citire(1000 + i*600, 40, 2600) for i in range(3)]
         f = e.proiecteaza_agent(citiri, 2300)["sesiune"]
-        self.assertEqual(f["stare"], "fara_scadere")
+        self.assertEqual(f["stare"], "prea_putine_date")
+        self.assertEqual(f["ritm_interval"], [0, 6])
         self.assertIsNone(f["zero_la"])
-        self.assertTrue(f["ajunge_la_reset"])
+        self.assertIsNone(f.get("ajunge_la_reset"))
         self.assertEqual(e.proiecteaza_agent(citiri, 2700)["sesiune"]["stare"], "reset_trecut")
         lipsa = e.Citire(2300, "CodexBar", {})
         self.assertEqual(e.proiecteaza_agent([*citiri, lipsa], 2400)["sesiune"]["stare"], "fara_citire")
@@ -146,11 +173,19 @@ class Ritm(unittest.TestCase):
     def test_reset_necunoscut_sau_citire_veche(self):
         citiri = [citire(1000 + i*600, 25 - i*5, None) for i in range(3)]
         f = e.proiecteaza_agent(citiri, 2400)["sesiune"]
-        self.assertIsNotNone(f["zero_la"])
-        self.assertIsNone(f["ajunge_la_reset"])
+        self.assertIsNone(f["zero_la"])
+        self.assertEqual(f["ritm_pp_ora"], 30)
+        self.assertIsNone(f.get("ajunge_la_reset"))
         self.assertEqual(e.proiecteaza_agent(citiri, 4100)["sesiune"]["stare"], "citire_veche")
         reset = citire(2300, 100, 3000)
         self.assertIsNone(e.proiecteaza_agent([*citiri, reset], 2400)["sesiune"]["zero_la"])
+
+    def test_doua_pp_nu_sunt_suficiente_pentru_ritm(self):
+        citiri = [citire(1000 + i*600, ramas, 15000) for i, ramas in enumerate([100, 99, 98])]
+        f = e.proiecteaza_agent(citiri, 2250)["sesiune"]
+        self.assertEqual(f["ritm_interval"], [0, 12])
+        self.assertEqual(f["stare"], "prea_putine_date")
+        self.assertIsNone(f["ritm_pp_ora"])
 
 
 class Abateri(unittest.TestCase):
@@ -186,6 +221,18 @@ class Abateri(unittest.TestCase):
 
 
 class Intrari(unittest.TestCase):
+    def test_felul_estimat_este_reluat_din_jurnal_fara_coloana_noua_in_consum(self):
+        with tempfile.TemporaryDirectory() as dosar:
+            consum, jurnal = (Path(dosar) / n for n in ("Consum.tsv", "estimari.jsonl"))
+            consum.write_text(
+                "data\tsarcina\tlucrator\tincercare\tminute\trezultat\n"
+                "2026-12-12 21:28\t3-proba\tcodex\tinc\t2\tprodus\n", encoding="utf-8")
+            profil = e.Profil("codex", None, "verificare-cod", None)
+            jurnal.write_text(json.dumps(e.eveniment_estimare("inc", moment("12T21:28"), profil, {})) + "\n",
+                              encoding="utf-8")
+            r, = e.citeste_rulari(consum, jurnal)
+            self.assertEqual(r.profil, profil)
+
     def test_tsv_vechi_model_si_fel_lipsa(self):
         with tempfile.TemporaryDirectory() as dosar:
             cale = Path(dosar) / "Consum.tsv"

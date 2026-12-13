@@ -42,6 +42,14 @@ modul.__file__ = os.environ["PROBA_MUTATOR"]
 muta_real = modul.muta
 git_real = modul.git
 verifica_real = modul.Mutare.verifica_atelier
+replace_real = os.replace
+
+def replace(sursa, tinta, **optiuni):
+    cale = modul.Path(tinta)
+    if os.getenv("PROBA_INTRERUPERE") in ("replace:" + cale.name,
+                                         "replace:" + cale.parent.name + "/" + cale.name):
+        os.kill(os.getpid(), signal.SIGKILL)
+    return replace_real(sursa, tinta, **optiuni)
 
 def git(dosar, *args, **optiuni):
     rezultat = git_real(dosar, *args, **optiuni)
@@ -63,7 +71,8 @@ def muta(cale, tinta):
         os.kill(os.getpid(), signal.SIGKILL)
 
 with patch.object(modul.Mutare, "panou"), patch.object(modul, "muta", muta), \
-        patch.object(modul, "git", git), patch.object(modul.Mutare, "verifica_atelier", verifica):
+        patch.object(modul, "git", git), patch.object(modul.Mutare, "verifica_atelier", verifica), \
+        patch.object(os, "replace", replace):
     sys.exit(modul.main())
 """
 
@@ -165,8 +174,11 @@ class ProbeMutare(unittest.TestCase):
         env = self.env.copy()
         if intrerupe:
             env["PROBA_INTRERUPERE"] = intrerupe
-        return executa(sys.executable, "-B", "-c", CLI, actiune, "--cognito", str(self.cognito),
-                       "--plan", str(self.plan), "--ref", "HEAD", *args, env=env, ok=ok)
+        r = subprocess.run([sys.executable, "-B", "-c", CLI, actiune, "--cognito", str(self.cognito),
+                            "--plan", str(self.plan), "--ref", "HEAD", *args],
+                           env=env, text=True, capture_output=True, timeout=30)
+        self.assertEqual(r.returncode, ok, r.stdout + r.stderr)
+        return r.stdout + r.stderr
 
     def instantaneu(self):
         return {str(p.relative_to(self.cognito)): (p.stat().st_mode, p.read_bytes() if p.is_file() else None)
@@ -224,6 +236,7 @@ with patch.object(d, "pueue", simuleaza), patch.object(d, "porneste_daemon", p.s
         echipa = self.atelier / "Echipa"
         (echipa / "Jurnal.md").write_bytes((echipa / "Jurnal.md").read_bytes())
         self.assertEqual((echipa / "dirijor.py").read_bytes(), (ECHIPA_SURSA / "dirijor.py").read_bytes())
+        self.assertEqual((echipa / "panou.html").read_bytes(), (ECHIPA_SURSA / "panou.html").read_bytes())
         self.assertEqual({p.name for p in echipa.glob("test_*.py")},
                          {p.name for p in ECHIPA_SURSA.glob("test_*.py")})
         self.assertTrue((self.cognito / "Sistem/import_json_copie.py").is_file())
@@ -234,9 +247,19 @@ with patch.object(d, "pueue", simuleaza), patch.object(d, "porneste_daemon", p.s
         self.assertEqual(cap_cognito, git(self.cognito, "rev-parse", "HEAD"))
         self.migrare("revino", "--proba")
         self.assertTrue(self.atelier.exists())
-        self.migrare("revino")
+        iesire = self.migrare("revino")
         self.migrare("revino")
         dupa = self.instantaneu()
+        arhiva = next((self.cognito / ".git/cognito-atelier").glob("*/atelier-retras"))
+        jurnal = self.echipa / "Jurnal.md"
+        self.assertIn(str(arhiva), iesire)
+        initial = inainte["Echipa/Jurnal.md"][1]
+        self.assertTrue(jurnal.read_bytes().startswith(initial))
+        audit = jurnal.read_bytes()[len(initial):].decode()
+        self.assertRegex(audit, r"^\n## \d{4}-\d{2}-\d{2} \d{2}:\d{2} — Revenirea din atelier\n")
+        rand = f"- Atelierul retras, cu istoricul Git și fișierele păstrate: `{arhiva}`."
+        self.assertEqual(audit.splitlines()[2:], [rand])
+        dupa["Echipa/Jurnal.md"] = (dupa["Echipa/Jurnal.md"][0], initial)
         self.assertEqual([k for k in sorted(inainte.keys() | dupa.keys()) if inainte.get(k) != dupa.get(k)], [])
         self.assertEqual((str(self.echipa / "dirijor.py") + "\n"), self.lansator.read_text())
         self.assertEqual(git(self.cognito, "rev-parse", "HEAD^{tree}"), git(self.cognito, "rev-parse", cap + "^{tree}"))
@@ -252,7 +275,7 @@ with patch.object(d, "pueue", simuleaza), patch.object(d, "porneste_daemon", p.s
         self.sarcina(3, echipa, self.cognito, "Date separate: lexic.json\n")
         self.migrare("revino")
         self.assertTrue((self.echipa / "Coada/stare/1/rezultat.md").is_file())
-        self.assertEqual((self.echipa / "Jurnal.md").read_text(), "# Raport păstrat la revenire\n")
+        self.assertTrue((self.echipa / "Jurnal.md").read_text().startswith("# Raport păstrat la revenire\n"))
         self.assertEqual((self.echipa / "Jurnal_arhiva/2026-12.md").read_text(), "# Raport arhivat\n")
         self.assertTrue((self.echipa / "Coada/ciorne/3-proba.md").is_file())
         self.trece_lucrarea(2, self.echipa, self.cognito)
@@ -325,6 +348,69 @@ with patch.object(d, "pueue", simuleaza), patch.object(d, "porneste_daemon", p.s
         self.migrare("muta", intrerupe="raport-inainte-de-mutat", ok=-signal.SIGKILL)
         self.migrare("revino")
         self.assertIn("Raport înainte de mutat.", (self.echipa / "Jurnal.md").read_text())
+
+    def test_revino_preia_datele_si_pastreaza_atelierul_retras(self):
+        comun = self.echipa / "Coada/_comun.md"
+        initial = comun.read_text()
+        nou = self.plan.parent / "comun-nou.md"
+        nou.write_text("Instrucțiunile atelierului.\n")
+        plan = json.loads(self.plan.read_text())
+        plan["fisiere"].append({"cale": str(comun), "nou": nou.name,
+                                "sha256": hashlib.sha256(comun.read_bytes()).hexdigest()})
+        self.plan.write_text(json.dumps(plan))
+        self.migrare("muta")
+        echipa = self.atelier / "Echipa"
+        for nume in ("modele.json", "Predare.md", "Coada/_comun.md", "dirijor.py"):
+            with (echipa / nume).open("a") as f:
+                f.write("\n# Editarea probei\n")
+        (echipa / "Import").mkdir()
+        (echipa / "Import/rezultat.md").write_text("Rezultat\n")
+        (echipa / "Import/dosar-gol").mkdir()
+        git(self.atelier, "add", "-A")
+        git(self.atelier, "commit", "-m", "Date și cod noi")
+        cap = git(self.atelier, "rev-parse", "HEAD")
+        self.migrare("revino", intrerupe="atelier-retras", ok=-signal.SIGKILL)
+        iesire = self.migrare("revino")
+        arhiva = next((self.cognito / ".git/cognito-atelier").glob("*/atelier-retras"))
+        self.assertIn(str(arhiva), iesire)
+        self.assertIn(str(arhiva), (self.echipa / "Jurnal.md").read_text())
+        self.assertEqual(git(arhiva, "rev-parse", "HEAD"), cap)
+        for nume in ("modele.json", "Predare.md"):
+            self.assertIn("# Editarea probei", (self.echipa / nume).read_text())
+        self.assertEqual(comun.read_text(), initial + "\n# Editarea probei\n")
+        self.assertIn("Instrucțiunile atelierului.", (arhiva / "Echipa/Coada/_comun.md").read_text())
+        self.assertNotIn("# Editarea probei", (self.echipa / "dirijor.py").read_text())
+        self.assertIn("# Editarea probei", (arhiva / "Echipa/dirijor.py").read_text())
+        self.assertEqual((self.echipa / "Import/rezultat.md").read_text(), "Rezultat\n")
+        self.assertTrue((self.echipa / "Import/dosar-gol").is_dir())
+
+    def test_revino_refuza_atelierul_absent_sau_inlocuit(self):
+        self.migrare("muta")
+        mutat = self.atelier.with_name("Atelier-mut-at")
+        (self.atelier / "Echipa/Jurnal.md").write_text("Rezultatul din atelier.\n")
+        self.atelier.rename(mutat)
+        inainte = self.instantaneu()
+        cap = git(self.cognito, "rev-parse", "HEAD")
+        self.assertIn("Atelierul lipsește", self.migrare("revino", "--proba", ok=1))
+        self.assertIn("Atelierul lipsește", self.migrare("revino", ok=1))
+        shutil.copytree(mutat, self.atelier, symlinks=True)
+        self.assertIn("nu se află atelierul acestei tranzacții", self.migrare("revino", ok=1))
+        self.assertEqual(self.instantaneu(), inainte)
+        self.assertEqual(git(self.cognito, "rev-parse", "HEAD"), cap)
+        self.atelier.rename(self.atelier.with_name("Atelier-copie"))
+        mutat.rename(self.atelier)
+        self.migrare("revino")
+        self.assertIn("Rezultatul din atelier.", (self.echipa / "Jurnal.md").read_text())
+
+    def test_reia_dupa_temporarele_marcajului_si_lansatoarelor(self):
+        for nume in ("marcaj/MUTAT_IN_ATELIER.md", "marcaj/PAUZA", "lansator", "AGENTS.md"):
+            with self.subTest(nume=nume):
+                self.migrare("muta", intrerupe="replace:" + nume, ok=-signal.SIGKILL)
+                self.migrare("muta")
+                self.assertEqual({p.name for p in self.echipa.iterdir()}, {"MUTAT_IN_ATELIER.md", "PAUZA"})
+                self.assertFalse(list(self.tmp.glob(".muta-*")))
+                self.assertFalse(list(self.cognito.glob(".muta-*")))
+                self.migrare("revino")
 
 
 if __name__ == "__main__":

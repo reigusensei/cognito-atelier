@@ -28,7 +28,102 @@ Din clona de implementare, folosește interpretorul cu care rulează Cognito:
 
 Planul JSON are lista `fisiere`. Pentru fiecare intrare dă `cale` (destinație absolută și canonică), `sha256` (amprenta fișierului actual, de exemplu din `shasum -a 256`) și `nou` (fișierul complet aprobat, relativ la plan sau absolut). Include instrucțiunile din `AGENTS.md`, `Echipa/Coada/_comun.md` și cele ale lui Octopus, căile fixe din lansatoare și sarcinile din coadă care țintesc Echipa. Pentru o lucrare în atelier, actualizează `Dosar:` către atelier și păstrează `Schimbă:` relativ la acel dosar.
 
-În același plan include configurările MCP folosite. Stdio rulează `Atelier/Echipa/mcp_cognito.py` cu `COGNITO_ROOT` și cu `--doar-citire` pentru Codex. Claude Desktop folosește copia instalată a `punte_mcp.py`, în directorul `~/.cognito-<amprenta căii>/`. Dacă folosești o cale dedicată, dă `--punte` la mutare și aceeași cale în configurarea clientului. `--punte-veche` păstrează calea personalizată folosită de vechiul lansator. Numai pentru o copie izolată fără clienți și ajustări, planul poate fi `{"fisiere":[]}`.
+### Legăturile MCP după mutare
+
+Include configurările în planul mutării. Exemplele folosesc căile implicite de pe Mac-ul lui Andrei.
+Legătura directă permite `stare`, `sarcina` și `jurnal`. Puntea din Claude Desktop este legătura
+lui Octopus pentru acțiuni. Andrei are aceleași acțiuni în panou. `stare` arată ultima versiune
+salvată a tabloului și vechimea ei. Panoul și comanda `dirijor.py stare` actualizează tabloul.
+
+**Codex** — în `~/.codex/config.toml`, actualizează intrarea existentă din `mcp_servers`.
+Păstrează celelalte setări și aliasul folosit de client. Exemplul folosește numele `cognito`.
+
+```toml
+[mcp_servers.cognito]
+command = "/usr/bin/python3"
+args = ["-B", "/Users/andrei/Desktop/Medicina/Atelier/Echipa/mcp_cognito.py", "--doar-citire"]
+enabled_tools = ["stare", "sarcina", "jurnal"]
+
+[mcp_servers.cognito.env]
+COGNITO_ROOT = "/Users/andrei/Desktop/Medicina/Cognito"
+```
+
+**Claude Code** — în `~/.claude.json`, actualizează intrarea de utilizator `mcpServers.cognito`.
+Verifică și eventualele definiții cu același nume la nivel de proiect. Păstrează alte chei din fișier
+și variabilele de mediu locale necesare. Exemplul reprezintă valoarea intrării.
+
+```json
+{
+  "type": "stdio",
+  "command": "/usr/bin/python3",
+  "args": ["-B", "/Users/andrei/Desktop/Medicina/Atelier/Echipa/mcp_cognito.py", "--doar-citire"],
+  "env": {"COGNITO_ROOT": "/Users/andrei/Desktop/Medicina/Cognito"}
+}
+```
+
+În coadă, dirijorul îi dă lui Claude Code explicit legătura de citire și pornește cu
+`--strict-mcp-config`. Sesiunile de verificare cu ieșire JSON și cele cu bază separată păstrează
+configurarea MCP goală. Codex preia calea din configurația lui, iar scriptul limitează uneltele chiar
+și fără lista `enabled_tools` sau opțiunea `--doar-citire`.
+
+**Antigravity CLI (agy)** — dacă folosești Cognito în client, înregistrează aceeași legătură directă.
+Folosește numele existent dacă intrarea a fost salvată sub alt alias.
+
+```sh
+agy mcp add --env COGNITO_ROOT=/Users/andrei/Desktop/Medicina/Cognito cognito -- /usr/bin/python3 -B /Users/andrei/Desktop/Medicina/Atelier/Echipa/mcp_cognito.py --doar-citire
+```
+
+**Claude Desktop** — în `~/Library/Application Support/Claude/claude_desktop_config.json`,
+intrarea lui Octopus din `mcpServers` folosește puntea pe care o instalează panoul de după mutare,
+cu opțiunea `--octopus`. Înlocuiește calea din exemplu cu cea afișată de panou. Dacă ai stabilit o cale dedicată prin
+`muta_atelier.py --punte`, folosește aceeași cale aici. `--punte-veche` indică vechea cale
+personalizată pentru revenire.
+
+```json
+{
+  "command": "/usr/bin/python3",
+  "args": ["/Users/andrei/.cognito-AMPRENTA/punte_mcp.py", "--octopus"]
+}
+```
+
+1. Închide clienții și termină sesiunile care folosesc vechile intrări. Salvează valorile intrărilor
+   existente în planul de mutare. Aplică planul după ce codul a ajuns în atelier și pornește panoul,
+   ca să instaleze copia punții.
+2. Redeschide clienții. În legăturile directe verifică lista cu cele trei unelte și citește
+   `stare`. În Claude Desktop verifică lista completă și citește `stare` prin panou.
+3. Pentru revenirea întregii mutări, închide clienții și folosește `muta_atelier.py revino`
+   conform secțiunii de mai sus. Pentru revenirea unei singure configurări, pune înapoi intrarea
+   salvată din client și redeschide clientul. Dacă scriptul vechi oferea acțiuni implicit, păstrează
+   `--doar-citire` în intrările directe și confirmă lista de unelte înainte de reluarea cozii.
+
+Contul macOS care pornește panoul are acces local la el și la punte. Restricția se aplică legăturilor
+MCP ale agenților. Izolarea unui proces care poate folosi arbitrar resursele aceluiași cont cere
+drepturi de sistem distincte.
+
+### Jurnalul comun
+
+Pentru un raport în jurnalul comun, trimite intrarea completă la comanda care ia lacătul jurnalului.
+Un lucrător cu o copie privată scrie raportul în copia lui, iar dirijorul îl adaugă sub același lacăt
+la publicare. Folosește `###` pentru subtitluri în corpul raportului.
+
+```sh
+export COGNITO_ROOT=/Users/andrei/Desktop/Medicina/Cognito
+/usr/bin/python3 -B /Users/andrei/Desktop/Medicina/Atelier/Echipa/dirijor.py adauga-raport <<'RAPORT'
+## 2026-12-13 12:00 — Expeditor → Destinatar
+Textul complet al raportului.
+RAPORT
+```
+
+O adăugare întreruptă se termină la următoarea trecere a veghei sau la următoarea adăugare. La
+rotire, arhivele lunare sunt verificate înainte de schimbarea jurnalului. După o oprire înaintea
+schimbului, comanda `roteste-jurnalul` poate fi repetată. Fișierele din `Coada/stare/jurnal-vechi/`
+păstrează legăturile către jurnalele care pot fi încă deschise în procese vechi. Veghea recuperează
+rapoartele scrise acolo și după rotiri ulterioare.
+
+Arhivarea automată e oprită implicit. După ce toți scriitorii jurnalului comun folosesc comanda
+de mai sus și Andrei aprobă, setează `COGNITO_JURNAL_AUTOMAT=1` în mediul din care pornește veghea
+și repornește-o. Va încerca rotirea pe zile, când coada și jurnalul sunt libere. Pentru oprire,
+scoate variabila din mediul de pornire și repornește veghea. Rotirea la cerere rămâne în panou.
 
 ### Probe
 

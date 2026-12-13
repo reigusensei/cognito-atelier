@@ -106,6 +106,25 @@ class Impartire(unittest.TestCase):
         self.assertIn("lipsește estimarea", b.motiv)
         self.assertIn("lipsește resetul", b.motiv)
 
+    def test_fara_estimari_foloseste_cota_care_expira_prima(self):
+        cl, co = opt("claude", {}), opt("codex", {})
+        l = lucrare(cl, co, cere_confirmare=True)
+        for claude, codex, asteptat in ((22, 70, "codex"), (84, 55, "claude")):
+            cote = {agent: [fereastra("sesiune", ramas=ramas, ore=1),
+                            fereastra(ramas=100-ramas, ore=10)]
+                    for agent, ramas in (("claude", claude), ("codex", codex))}
+            propunere, = i.imparte([l], cote, ACUM)
+            self.assertEqual((propunere.agent, propunere.stare, propunere.fereastra_stransa),
+                             (asteptat, "de_confirmat", "sesiune"))
+            self.assertIn("estimarea lipsește", propunere.motiv)
+
+    def test_unic_verificator_chiar_fara_cota(self):
+        cl, co = opt("claude", {}), opt("codex", {})
+        l = lucrare(cl, co, verificare=True, furnizori_verificati=("anthropic",), cere_confirmare=True)
+        propunere, = i.imparte([l], {"codex": [fereastra(ramas=0)]}, ACUM)
+        self.assertEqual(propunere.agent, "codex")
+        self.assertIn("singurul agent eligibil de la alt furnizor", propunere.motiv)
+
     def test_o_repartizare_neconfirmata_nu_lasa_sa_se_rezerve_aceeasi_cota(self):
         co = opt("codex")
         cote = {"codex": [fereastra()]}
@@ -140,6 +159,13 @@ class DateSiProba(unittest.TestCase):
         l = i.lucrare_din_antet(et, antet, [], {"183": {"openai"}, "184": {"anthropic"}}, ACUM)
         self.assertEqual((l.impus, l.verificare, l.furnizori_verificati), ("codex", True, ("anthropic",)))
         self.assertEqual([o.agent for o in l.optiuni], ["claude", "codex"])
+
+    def test_fel_cod_cu_tinta_numerica_ramane_verificare(self):
+        lucrare = i.lucrare_din_antet("20-verificarea-9", {"eligibili": "claude, codex", "fel": "cod"},
+                                     [], {"9": {"anthropic"}}, ACUM)
+        self.assertTrue(lucrare.verificare)
+        self.assertEqual(lucrare.furnizori_verificati, ("anthropic",))
+        self.assertEqual(lucrare.fel, "verificare-cod")
 
     def test_minute_fara_rulare_nu_dubleaza_asteptari_sau_rulari(self):
         self.assertEqual(i.minute_libere([(0, 60), (30, 180)], [(60, 120), (90, 150)]), 1.5)

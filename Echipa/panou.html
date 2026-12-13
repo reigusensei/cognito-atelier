@@ -445,6 +445,8 @@ dialog .butoane { display: flex; justify-content: flex-end; gap: 12px; margin-to
 
   <h2>Coada</h2>
   <div id="coada" class="coloane"></div>
+  <p id="precizie-cota" class="sec mic" hidden>Cota se estimează din citiri ale contului, cu o precizie de ±1 punct procentual (pp) pe citire.</p>
+  <div id="abateri" class="sec mic"></div>
 
   <h2>Ultimele lucrări, pe scurt</h2>
   <ul id="lucrari" class="lucrari fisa"></ul>
@@ -494,8 +496,34 @@ function ora(ts) {
 }
 function simplu(text) { return String(text || "").replace(/\*\*/g, "").replace(/`/g, ""); }
 function titlu(x) { return x.titlu || x.eticheta || x.sarcina || "?"; }
+const formatNumar = new Intl.NumberFormat("ro-RO", { maximumFractionDigits: 2 });
+function numar(n) { return formatNumar.format(n); }
+function interval(valori, format = numar) { return valori.map(format).join("–"); }
 
 // --- De făcut de tine ---------------------------------------------------------------------------
+const SALVARI = {
+  raport: {
+    ce: "raportul lucrării din jurnal",
+    fortat: "Acceptă salvarea chiar dacă în raport sau în fișiere sunt și schimbări făcute de altcineva.",
+    sarit: "Publică lucrarea și sare peste încercarea de salvare afișată aici. Raportul rămâne în jurnal.",
+  },
+  copie: {
+    ce: "fișierele schimbate de agent în copia lucrării",
+    fortat: "Aduce fișierele agentului din copie chiar dacă nu erau trecute în sarcină sau au fost schimbate între timp în dosarul comun. Datele de studiu din copie sunt excluse.",
+    sarit: "Publică rezultatul fără să aducă fișierele din copia lucrării. Dirijorul salvează raportul din jurnal separat.",
+  },
+  dosar: {
+    ce: "fișierele schimbate în dosarul lucrării",
+    fortat: "Acceptă și schimbările din fișierele modificate înaintea lucrării ori din afara listei ei.",
+    sarit: "Publică rezultatul. Fișierele din dosarul lucrării rămân cum sunt, fără o salvare în istoric pentru ele.",
+  },
+  aplicatie: {
+    ce: "fișierele schimbate în dosarul aplicației",
+    fortat: "Salvează fișierele schimbate de lucrare împreună cu modificările care erau deja în acele fișiere.",
+    sarit: "Publică rezultatul. Schimbările din dosarul aplicației rămân pe disc, fără o salvare în istoric.",
+  },
+};
+function salvare(d) { return SALVARI[d.fel_salvare] || SALVARI.dosar; }
 const DECIZII = {
   aproba: d => ({ text: d.motiv, butoane: [["Aprobă pragul…", "aproba", true]] }),
   repaus: d => ({ text: d.motiv + ". " + d.actiune,
@@ -509,8 +537,17 @@ const DECIZII = {
     butoane: [["Reia instalarea", "reia", true], ["Închide…", "inchide"]] }),
   pornire: d => ({ text: "„" + titlu(d) + "” e gata și instalată, dar proba care pornește aplicația a picat. Vezi la Detalii ce a văzut; poți repeta proba sau publica totuși.",
     butoane: [["Reia proba", "reia", true], ["Publică totuși", "reia_forteaza"], ["Închide…", "inchide"]] }),
-  commit: d => ({ text: "„" + titlu(d) + "” e gata și construită, dar salvarea schimbărilor aplicației (commitul) n-a mers singură. Vezi la Detalii ce fișiere sunt în joc.",
-    butoane: [["Reia commitul", "reia", true], ["Commit cu tot", "reia_forteaza"], ["Fără commit", "fara_commit"]] }),
+  commit: d => {
+    const s = salvare(d);
+    const fisiere = d.fisiere?.length ? " Fișiere în joc: " + d.fisiere.join(", ") + "." : "";
+    const motiv = d.motiv ? " " + simplu(d.motiv) : "";
+    return {
+      text: "„" + titlu(d) + "” e gata, dar n-am putut salva în istoric " + s.ce + "." + fisiere + motiv
+        + " „Reia commitul” încearcă din nou după ce rezolvi problema. " + s.fortat
+        + " Asta face „Commit cu tot”. Cu „Fără commit”, publici lucrarea fără această salvare.",
+      butoane: [["Reia commitul", "reia", true], ["Commit cu tot", "reia_forteaza"], ["Fără commit", "fara_commit"]],
+    };
+  },
   oprita: d => ({ text: d.de_andrei ? "Ai oprit „" + titlu(d) + "” cât lucra; poate fi schimbat deja ceva. Uită-te întâi în jurnal, apoi decide."
                                  : "„" + titlu(d) + "” s-a oprit la jumătate și poate fi schimbat deja ceva. Uită-te întâi în jurnal, apoi decide.",
     butoane: [["Reia după control", "reia_forteaza", true], ["Închide…", "inchide"]] }),
@@ -521,6 +558,7 @@ const DECIZII = {
     butoane: [["Repornește coada", "porneste", true]] }),
   eroare: d => ({ text: "„" + titlu(d) + "” s-a oprit dintr-o problemă de configurare (de pildă lipsește programul unui agent), nu din lucrul agentului. Vezi la Detalii ce anume; după ce e rezolvată, o reiei.",
     butoane: [["Reia", "reia_forteaza", true], ["Închide…", "inchide"]] }),
+  atribuire: d => ({ text: "„" + titlu(d) + "” așteaptă alegerea agentului. " + d.motiv }),
   antet: d => ({ text: "„" + titlu(d) + "” nu poate porni: fișierul ei are o greșeală (vezi la Detalii). Nu pornesc nici sarcinile care depind de ea. Spune în chat să fie corectată, sau închide-o.",
     butoane: [["Închide…", "inchide"]] }),
   // Sarcina 153: un agent stă liber de cel puțin 5 minute și are cotă multă în ambele ferestre.
@@ -533,6 +571,15 @@ const DECIZII = {
     butoane: [["Arhivează jurnalul acum", "roteste_jurnalul", true]] }),
   tyto_scrie: d => ({ text: "Închide Tyto și Tyto nou: „" + titlu(d) + "” scrie în date și așteaptă să le închizi. Restul cozii merge mai departe." }),
 };
+const NUME_AGENT = { claude: "Claude", codex: "Codex", agy: "Antigravity", ollama: "Ollama" };
+function intervaleAtribuire(d) {
+  const masuri = { minute: ["Durată", "min"], sesiune: ["Cotă 5 ore", "pp"], saptamana: ["Cotă săptămânală", "pp"] };
+  return Object.entries(d.intervale?.[d.propus] || {}).map(([cheie, valori]) => {
+    const [nume, unitate] = masuri[cheie];
+    return el("p", { class: "sec mic" }, nume + " · " + (valori ? interval(valori) + " " + unitate : "estimare indisponibilă"));
+  });
+}
+
 function deFacut() {
   const lista = date.de_decis || [];
   if (!lista.length) return [el("p", { class: "gol" }, "Nimic. Coada merge singură.")];
@@ -541,8 +588,13 @@ function deFacut() {
     const butoane = (fel.butoane || []).map(([eticheta, actiune, principal]) =>
       el("button", { type: "button", class: principal ? "principal" : null,
                      onclick: () => actiune === "roteste_jurnalul" ? arhiveaza() : cere(actiune, d) }, eticheta));
+    for (const agent of (d.fel === "atribuire" ? d.eligibili : [])) {
+      butoane.push(el("button", { type: "button", class: agent === d.propus ? "principal" : null,
+        onclick: () => cere("confirma_agent", { ...d, agent }) }, "Alege " + NUME_AGENT[agent]));
+    }
+    const rezumat = d.fel === "atribuire" ? el("div", {}, el("p", {}, fel.text), intervaleAtribuire(d)) : el("p", {}, fel.text);
     return el("div", { class: "fisa de-facut" },
-      el("div", { class: "rand" }, el("p", {}, fel.text), butoane.length ? el("div", { class: "butoane" }, butoane) : null),
+      el("div", { class: "rand" }, rezumat, butoane.length ? el("div", { class: "butoane" }, butoane) : null),
       el("details", {}, el("summary", {}, "Detalii"), el("p", {}, simplu(d.text))));
   });
 }
@@ -561,8 +613,10 @@ function acumAgent(a) {
     return [el("p", { class: "acum" }, "Activitate neverificată")];
   if (x.stare === "lucreaza") {
     const model = alegere(x);
+    const afisataInCoada = (date.coada?.joburi || []).some(j => j.eticheta === x.eticheta && j.stare === "Running");
     return [el("p", { class: "acum" }, "Lucrează la „" + titlu(x) + "”"),
-            el("p", { class: "sec mic" }, "de la " + ora(x.de_la) + (x.banda === "date" ? ", scrie în date" : "") + model)];
+            el("p", { class: "sec mic" }, "de la " + ora(x.de_la) + (x.banda === "date" ? ", scrie în date" : "") + model),
+            afisataInCoada ? null : sfatLucrare(x)];
   }
   if (x.stare === "oprit") {
     return [el("p", { class: "acum" }, "Oprit la „" + titlu(x) + "”"),
@@ -574,32 +628,42 @@ function acumAgent(a) {
           u ? el("p", { class: "sec mic" }, "Ultima: " + String(u.eticheta || u.sarcina).replace(/^[0-9]+[a-z]?-/, "").replace(/-/g, " ")
                  + " · " + (FAZE[u.faza] || u.faza) + " la " + ora(u.la) + alegere(u)) : null];
 }
-function cota(eticheta, f) {
-  if (!f) return null;
-  const trecut = f.reset && f.reset * 1000 <= Date.now();
-  const ramas = trecut ? 100 : Math.round(f.ramas);
-  const reset = trecut ? "plină din nou" : (f.reset ? "reset " + ora(f.reset) : "");
+function cota(eticheta, f, p) {
+  if (!f) return el("div", { class: "cota" }, el("p", { class: "sec mic" }, eticheta + " · fără citire"));
+  const ramas = Math.round(f.ramas);
+  const reset = p?.reset ?? f.reset;
+  const stari = date.sfat?.stari_cota || {};
+  const note = [];
+  if (p?.stare === "epuizat") note.push("0% la citirea de la " + ora(p.zero_la));
+  if (p && ["prea_putine_date", "citire_veche", "reset_trecut"].includes(p.stare)) {
+    let text = stari[p.stare];
+    if (p.stare === "prea_putine_date" && p.ritm_interval) text += " · " + interval(p.ritm_interval) + " pp/oră";
+    note.push(text);
+  }
   return el("div", { class: "cota" },
-    el("div", { class: "eticheta" }, el("span", { class: "nume" }, eticheta + " · rămas"), el("span", { class: "sec" }, reset)),
+    el("div", { class: "eticheta" }, el("span", { class: "nume" }, eticheta + " · rămas la citire"),
+       el("span", { class: "sec" }, reset ? "reset " + ora(reset) : "reset necunoscut")),
     el("div", { class: "cota-rand" },
       el("div", { class: "bara", role: "img", "aria-label": eticheta + ": " + ramas + "% rămas" },
          el("i", { class: ramas < 20 ? "jos" : null, style: "width:" + ramas + "%" })),
-      el("b", { class: "procent" + (ramas < 20 ? " jos" : "") }, ramas + "%")));
+      el("b", { class: "procent" + (ramas < 20 ? " jos" : "") }, ramas + "%")),
+    note.length ? el("p", { class: "sec mic" }, note.join(" · ")) : null);
 }
 function agenti() {
   return (date.agenti || []).map(a => {
     const c = a.cote || {};
     const st = (a.acum && a.acum.stare) || "liber";
     const clasaStare = st === "lucreaza" ? " stare-lucreaza" : st === "limita" ? " stare-limita" : " stare-liber";
-    const ferestre = [cota("Sesiune", c.sesiune), cota("Săptămână", c.saptamana)].filter(Boolean);
+    const p = date.sfat?.agenti?.[a.agent] || {};
+    const ferestre = [cota("5 ore", c.sesiune, p.sesiune), cota("Săptămână", c.saptamana, p.saptamana)];
     let jos;
     if (a.agent === "ollama") jos = el("p", { class: "lipsa" }, "Model local, fără cotă.");
-    else if (ferestre.length) jos = [el("div", { class: "cote" }, ferestre),
+    else if (c.sesiune || c.saptamana) jos = [el("div", { class: "cote" }, ferestre),
       el("p", { class: "sec mic cota-sursa" }, "din " + (c.sursa || "?") + (c.citita ? ", citită " + ora(c.citita) : ""))];
     else jos = el("p", { class: "lipsa" }, "Cota nu se vede. " + (c.lipsa ? simplu(c.lipsa) + "." : "Sursa nu a răspuns."));
     return el("div", { class: "fisa agent" + clasaStare },
       el("h3", {}, el("span", { class: "led", "aria-hidden": "true" }), a.nume),
-      acumAgent(a), jos);
+      acumAgent(a), (a.limite_modele || []).map(l => el("p", { class: "sec mic" }, l.text)), jos);
   });
 }
 
@@ -616,12 +680,50 @@ function rtk() {
 
 // --- Coada --------------------------------------------------------------------------------------
 const STARI_JOB = { Queued: "la rând", Paused: "așteaptă (coada e oprită)", Stashed: "pusă deoparte", Locked: "așteaptă" };
+function sfatLucrare(j) {
+  const fisa = date.sfat?.lucrari?.[j.eticheta];
+  if (!fisa) return null;
+  const { marimi } = date.sfat;
+  const estimari = (valori) => Object.entries(marimi).map(([k, [nume, unitate]]) => {
+    const e = valori[k];
+    const eticheta = fisa.in_lucru && k === "minute" ? "Durată rămasă" : nume;
+    const valoare = e.interval ? interval(e.interval) + " " + unitate : "prea puține date";
+    const baza = Object.values(e.grup || {}).join(", ");
+    const probe = e.n === 1 ? "1 rulare" : e.n + " rulări";
+    return el("p", { class: "sec mic" }, eticheta + " · " + valoare + " (" + probe + (baza ? ", " + baza : "") + ")");
+  });
+  return el("div", {},
+    fisa.recomandare ? el("p", { class: "sec mic" }, fisa.recomandare) : null,
+    fisa.optiuni ? Object.entries(fisa.optiuni).map(([agent, valori]) =>
+      el("div", {}, el("p", { class: "sec mic" }, agent), estimari(valori))) : estimari(fisa.estimari),
+    fisa.in_lucru ? el("p", { class: "sec mic" }, "Cota și tokenii sunt estimați pentru întreaga rulare.") : null);
+}
+
+function abateri() {
+  const f = date.sfat;
+  if (!f) return [];
+  if (f.lipsa) return [el("p", {}, "Estimările sunt momentan indisponibile.")];
+  const randuri = Object.entries(f.marimi).map(([k, [nume, unitate]]) => {
+    const r = f.abateri?.[k]?.ultimele_20;
+    if (!r?.emise) return null;
+    const text = nume + " · " + r.comparate + "/" + r.emise + " comparate";
+    if (!r.comparate) return el("p", {}, text);
+    const eroare = r.abatere_mediana == null ? "" : " · abatere mediană " + numar(r.abatere_mediana) + " " + unitate
+      + " (" + r.cu_mediana + " cu mediană)";
+    return el("p", {}, text + " · " + r.in_interval + " în interval · distanță mediană față de interval "
+      + numar(r.distanta_mediana_interval) + " " + unitate + eroare);
+  }).filter(Boolean);
+  return randuri.length ? [el("p", {}, "Abaterea ultimelor 20 de estimări pe măsură"), ...randuri]
+    : [el("p", {}, "Abaterea estimărilor apare după primele măsurători.")];
+}
+
 function coada() {
   const joburi = (date.coada && date.coada.joburi) || [];
   const ruleaza = joburi.filter(j => j.stare === "Running");
   const urmeaza = joburi.filter(j => j.stare !== "Running" && !["Failed", "Killed", "Success", "DependencyFailed"].includes(j.stare)
                                      && !String(j.stare).startsWith("oprită") && !String(j.stare).startsWith("Failed"));
-  const rand = (j, dreapta) => el("li", {}, el("span", {}, titlu(j)), dreapta);
+  const rand = (j, dreapta, cuSfat = true) => el("li", {},
+    el("div", {}, el("span", {}, titlu(j)), cuSfat ? sfatLucrare(j) : null), dreapta);
   // Sarcina 160: doar lucrarea asta se oprește; paza datelor și veghea nu au buton.
   const oprire = j => /^[0-9]+[a-z]?$/.test(String(j.sarcina || "")) && !String(j.eticheta || "").endsWith(" · paza datelor")
     ? el("button", { type: "button", onclick: () => cere("opreste_lucrarea", j) }, "Oprește") : null;
@@ -630,7 +732,9 @@ function coada() {
   return [
     coloana("Rulează acum", ruleaza.map(j => rand(j, oprire(j))), "Nimic."),
     coloana("Urmează", urmeaza.map(j => rand(j, el("span", { class: "sec mic" }, STARI_JOB[j.stare] || j.stare))), "Nimic la rând."),
-    coloana("Ciorne", (date.ciorne || []).map(c => rand(c, el("button", { type: "button", onclick: () => cere("ciorna", c) }, "Pornește"))),
+    coloana("Ciorne", (date.ciorne || []).map(c => rand(c, c.alegere_agent
+      ? el("span", { class: "sec mic" }, "Alege agentul la «De făcut de tine»")
+      : el("button", { type: "button", onclick: () => cere("ciorna", c) }, "Pornește"), false)),
             "Nicio ciornă."),
   ];
 }
@@ -676,6 +780,8 @@ function deseneaza() {
   document.getElementById("agenti").replaceChildren(...agenti());
   rtk();
   document.getElementById("coada").replaceChildren(...coada());
+  document.getElementById("precizie-cota").hidden = !Object.keys(date.sfat?.lucrari || {}).length;
+  document.getElementById("abateri").replaceChildren(...abateri());
   document.getElementById("lucrari").replaceChildren(...lucrari());
   document.querySelectorAll("main button").forEach(b => { b.disabled = ocupat; });
 }
@@ -703,15 +809,19 @@ const INTREBARI = {
   porneste: () => ["Pornești coada?", "Agenții iau sarcinile pregătite, una câte una pentru fiecare."],
   opreste: () => ["Oprești coada?", "Nu mai pornește nimic nou; ce rulează acum se oprește în loc."],
   ciorna: c => ["Pornești „" + titlu(c) + "”?", "Ciorna trece în coadă și pornește când îi vine rândul."],
-  reia: d => ["Reiei „" + titlu(d) + "”?", "Sarcina intră din nou la rând."],
+  confirma_agent: d => ["Alegi " + NUME_AGENT[d.agent] + " pentru „" + titlu(d) + "”?",
+    "Lucrarea intră la rând și pornește când este pregătită și coada e pornită."],
+  reia: d => d.fel === "commit"
+    ? ["Reîncerci salvarea pentru „" + titlu(d) + "”?", "Se reia salvarea în istoric pentru " + salvare(d).ce + "."]
+    : ["Reiei „" + titlu(d) + "”?", "Sarcina intră din nou la rând."],
   reia_forteaza: d => d.fel === "commit"
-    ? ["Faci commitul „" + titlu(d) + "” cu tot?", "Intră în commit și fișierele de la Detalii, cu ce aveau modificat dinainte."]
+    ? ["Faci commitul „" + titlu(d) + "” cu tot?", salvare(d).fortat]
     : d.fel === "pornire"
     ? ["Publici „" + titlu(d) + "” fără o probă de pornire reușită?", "Aplicația rămâne instalată așa cum e; deschide-o și uită-te tu."]
     : d.fel === "eroare" && d.fara_scrieri
     ? ["Reiei „" + titlu(d) + "”?", "Nu a apucat să schimbe nimic; intră din nou la rând."]
     : ["Reiei „" + titlu(d) + "” după control?", "Fă asta doar după ce ai văzut în jurnal că ce a apucat să schimbe nu strică nimic."],
-  fara_commit: d => ["Mergi mai departe fără commit la „" + titlu(d) + "”?", "Schimbările aplicației rămân necomise; le salvezi tu când vrei."],
+  fara_commit: d => ["Mergi mai departe fără commit la „" + titlu(d) + "”?", salvare(d).sarit],
   aproba: d => ["Aprobi pragul pentru „" + titlu(d) + "”?", d.motiv + " Scrie pe scurt de ce:"],
   inchide: d => ["Închizi „" + titlu(d) + "”?", "Nu se mai lucrează la ea. Scrie pe scurt de ce:"],
   opreste_lucrarea: j => ["Oprești „" + titlu(j) + "”?", "Se oprește doar lucrarea asta, iar agentul ei se eliberează; restul cozii merge mai departe. "
@@ -735,7 +845,8 @@ function cere(actiune, obiect) {
     if (dlg.returnValue !== "da") return;
     if (cereMotiv && !motiv.value.trim()) { mesaj("Scrie motivul pentru a continua.", null, true); return; }
     trimite({ actiune, sarcina: obiect.sarcina || null, motiv: cereMotiv ? motiv.value : null,
-              ...(actiune === "roteste_jurnalul" ? { proba: false } : {}) }, intrebare);
+              ...(actiune === "roteste_jurnalul" ? { proba: false } : {}),
+              ...(actiune === "confirma_agent" ? { agent: obiect.agent } : {}) }, intrebare);
   };
   dlg.showModal();
   (cereMotiv ? motiv : document.getElementById("confirma-da")).focus();

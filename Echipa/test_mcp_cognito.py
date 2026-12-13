@@ -54,7 +54,11 @@ class ProbeMcp(unittest.TestCase):
                    COGNITO_FARA_PANOU="1", COGNITO_CODEXBAR="")
         env.pop("COGNITO_MCP_DOAR_CITIRE", None)
         self.env = env
-        self.proces = subprocess.Popen([sys.executable, str(SERVER), "--dosar", str(self.dosar)],
+        # În această probă montăm clasa autorizată folosită de punte pe un flux stdio de test.
+        program = ("import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); "
+                   "from mcp_cognito import Cognito, serveste_stdio; "
+                   "serveste_stdio(Cognito(Path(sys.argv[2]), doar_citire=False))")
+        self.proces = subprocess.Popen([sys.executable, "-B", "-c", program, str(SERVER.parent), str(self.dosar)],
                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                        env=env, cwd=self.dosar)
         self.addCleanup(self.opreste)
@@ -114,7 +118,7 @@ class ProbeMcp(unittest.TestCase):
         unelte = {u["name"]: u for u in self.cere("tools/list")["result"]["tools"]}
         citiri = {"stare", "sarcina", "jurnal"}
         actiuni = {"porneste_coada", "opreste_coada", "porneste_ciorna", "reia", "reia_dupa_control", "inchide",
-                   "sarcina_noua", "aproba", "opreste_sarcina", "roteste_jurnalul"}
+                   "sarcina_noua", "confirma_agent", "aproba", "opreste_sarcina", "roteste_jurnalul"}
         self.assertEqual(citiri | actiuni, set(unelte))
         for nume, u in unelte.items():
             self.assertEqual(nume in citiri, u["annotations"]["readOnlyHint"], nume)
@@ -127,6 +131,34 @@ class ProbeMcp(unittest.TestCase):
         self.proces.stdin.write(b"nu e json\n")
         self.proces.stdin.flush()
         self.assertEqual(-32700, json.loads(self.proces.stdout.readline())["error"]["code"])
+
+    def test_208_stdio_are_doar_citiri_si_fara_setari(self):
+        for mediu in ({}, {"COGNITO_MCP_DOAR_CITIRE": "0"}):
+            with self.subTest(mediu=mediu):
+                self.inlocuieste(**mediu)
+                self.initializeaza()
+                unelte = self.cere("tools/list")["result"]["tools"]
+                self.assertEqual({"stare", "sarcina", "jurnal"}, {u["name"] for u in unelte})
+                self.assertTrue(self.unealta("opreste_coada")[0])
+
+    def test_208_stare_nu_scrie_nici_cu_reimprospatare(self):
+        self.inlocuieste("--doar-citire")
+        self.initializeaza()
+        tablou = self.coada / "stare/tablou.json"
+        vechi = time.time() - 3600
+        os.utime(tablou, (vechi, vechi))
+        continut, modificat = tablou.read_bytes(), tablou.stat().st_mtime_ns
+        for optiuni in ({}, {"reimprospateaza": True}, {"reimprospateaza": False}):
+            with self.subTest(optiuni=optiuni):
+                eroare, stare = self.unealta("stare", **optiuni)
+                self.assertFalse(eroare, stare)
+                self.assertGreaterEqual(stare["vechime_secunde"], 3600)
+                self.assertIn("Tabloul salvat e vechi", stare["nota"])
+                self.assertEqual((continut, modificat), (tablou.read_bytes(), tablou.stat().st_mtime_ns))
+                self.assertFalse((self.dosar / "Echipa/Stare.md").exists())
+        tablou.unlink()
+        self.assertTrue(self.unealta("stare", reimprospateaza=True)[0])
+        self.assertFalse(tablou.exists())
 
     def test_citiri(self):
         self.initializeaza()
@@ -162,31 +194,6 @@ class ProbeMcp(unittest.TestCase):
         self.assertTrue(self.unealta("jurnal", n="5")[0])
         self.assertTrue(self.unealta("stare", comanda="rm -rf /")[0])            # argument necunoscut: refuzat
 
-    def test_147_tablou_salvat_cand_socketul_e_refuzat(self):
-        pueue = self.dosar / "bin/pueue"
-        pueue.write_text(f"#!{sys.executable}\nimport sys\nprint('Operation not permitted', file=sys.stderr)\nsys.exit(1)\n")
-        tablou = self.coada / "stare/tablou.json"
-        tablou.write_text(json.dumps({**TABLOU, "coada": {"automat": True, "joburi": []}}))
-        vechi = time.time() - 3600
-        os.utime(tablou, (vechi, vechi))
-        self.initializeaza()
-        eroare, stare = self.unealta("stare")
-        self.assertFalse(eroare, stare)
-        self.assertGreaterEqual(stare["vechime_secunde"], 3600)
-        self.assertTrue(stare["coada"]["automat"])
-        self.assertFalse(stare["coada"]["verificata"])
-        self.assertIn("Acces refuzat la socketul Pueue", stare["nota"])
-        self.assertEqual(round(vechi), round(tablou.stat().st_mtime))
-
-    def test_tablou_vechi_se_rescrie(self):
-        tablou = self.coada / "stare/tablou.json"
-        os.utime(tablou, (time.time() - 3600, time.time() - 3600))
-        self.initializeaza()
-        eroare, stare = self.unealta("stare")
-        self.assertFalse(eroare, stare)
-        self.assertLess(stare["vechime_secunde"], 30, stare.get("nota"))       # rescris de `dirijor.py stare`
-        self.assertTrue((self.dosar / "Echipa/Stare.md").is_file())
-
     def test_actiuni_pe_copie(self):
         self.initializeaza()
         eroare, r = self.unealta("porneste_ciorna", sarcina="12")
@@ -209,6 +216,7 @@ class ProbeMcp(unittest.TestCase):
         stare8 = (self.coada / "stare/8/stare.json").read_bytes()
         cereri = {
             "porneste_coada": {}, "opreste_coada": {}, "porneste_ciorna": {"sarcina": "12"},
+            "confirma_agent": {"sarcina": "12", "agent": "codex"},
             "reia": {"sarcina": "8"}, "reia_dupa_control": {"sarcina": "8"},
             "inchide": {"sarcina": "8", "motiv": "m"}, "aproba": {"sarcina": "8", "motiv": "m"},
             "opreste_sarcina": {"sarcina": "8"}, "roteste_jurnalul": {"proba": False}, "roteste_jurnalul ": {},
@@ -238,10 +246,6 @@ class ProbeMcp(unittest.TestCase):
         self.assertFalse((self.dosar / "Echipa/Jurnal_arhiva").exists())
         self.assertFalse((self.coada / "stare/automat").exists())
         self.assertNotEqual(b"", tablou)
-        # Fără mod: toate uneltele (puntea lui Octopus le are mereu pe toate).
-        self.inlocuieste(COGNITO_MCP_DOAR_CITIRE="0")
-        self.initializeaza()
-        self.assertEqual(13, len(self.cere("tools/list")["result"]["tools"]))
 
     def test_160_opreste_sarcina_si_roteste_jurnalul(self):
         self.initializeaza()
@@ -262,6 +266,34 @@ class ProbeMcp(unittest.TestCase):
         self.assertIn("Jurnal.md s-a schimbat acum", text)
         self.assertEqual(jurnal, (self.dosar / "Echipa/Jurnal.md").read_bytes())
         self.assertFalse((self.dosar / "Echipa/Jurnal_arhiva").exists())
+
+    def test_ciorna_de_verificare_cere_alt_furnizor_si_confirmare(self):
+        self.initializeaza()
+        antet = {"Eligibili": "claude, codex", "Fel": "verificare-cod", "Verifică": "8"}
+        proba = {"numar": "59", "nume": "verifica", "antet": antet, "titlu": "Verificarea", "text": "Text."}
+        for greseala in ({"Lucrător": "claude"}, {"Eligibili": "claude, claude"}, {"Verifică": "59"}):
+            self.assertTrue(self.unealta("sarcina_noua", **{**proba, "antet": {**antet, **greseala}})[0])
+        eroare, r = self.unealta("sarcina_noua", **proba)
+        self.assertFalse(eroare, r)
+        cale = self.coada / "ciorne/59-verifica.md"
+        self.assertTrue(cale.exists())
+        self.assertTrue(self.unealta("porneste_ciorna", sarcina="59")[0])
+        self.assertTrue(self.unealta("confirma_agent", sarcina="59", agent="codex")[0])
+        st = self.coada / "stare/8/stare.json"
+        st.write_text(json.dumps({"faza": "publicat", "lucrator": "claude", "model": "sonnet"}))
+        self.assertTrue(self.unealta("confirma_agent", sarcina="59", agent="claude")[0])
+        self.assertTrue(cale.exists())
+        self.assertFalse((self.coada / "stare/59/stare.json").exists())
+        eroare, r = self.unealta("confirma_agent", sarcina="59", agent="codex")
+        self.assertFalse(eroare, r)
+        self.assertFalse(cale.exists())
+        self.assertTrue((self.coada / cale.name).exists())
+        alegere = self.unealta("sarcina", numar="59")[1]["stare"]["atribuire"]
+        self.assertEqual((alegere["agent"], alegere["propus"], alegere["verifica"]), ("codex", "codex", "8"))
+        self.assertIn("singurul agent eligibil de la alt furnizor", alegere["motiv_propunere"])
+        antet_fara_tinta = {"Eligibili": "claude, codex", "Fel": "verificare-cod"}
+        eroare, r = self.unealta("sarcina_noua", **{**proba, "numar": "60", "antet": antet_fara_tinta})
+        self.assertFalse(eroare, r)
 
     def test_sarcina_noua(self):
         self.initializeaza()
@@ -370,7 +402,7 @@ class ProbeCiorna(unittest.TestCase):
         sys.path.insert(0, str(SERVER.parent))
         import mcp_cognito
         self.m = mcp_cognito
-        self.c = mcp_cognito.Cognito(self.dosar)
+        self.c = mcp_cognito.Cognito(self.dosar, doar_citire=False)
 
     def scrie(self, nr="70"):
         return self.c.sarcina_noua(nr, "proba", {"Lucrător": "claude"}, "Probă", "Text.")

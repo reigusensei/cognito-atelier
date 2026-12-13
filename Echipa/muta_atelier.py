@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import signal
@@ -21,7 +22,7 @@ from urllib.request import ProxyHandler, build_opener
 
 
 COD_ECHIPA = ("Atelier.md", "dirijor.py", "mcp_cognito.py", "punte_mcp.py",
-              "predare.py", "muta_atelier.py", "estimari.py", "impartire.py")
+              "predare.py", "muta_atelier.py", "estimari.py", "impartire.py", "panou.html")
 COD_SISTEM = tuple("Sistem/" + nume + ".py" for nume in (
     "apis", "import_copie", "import_json_copie", "importa", "pregateste", "registru", "tyto"))
 MARCAJ = "MUTAT_IN_ATELIER.md"
@@ -95,14 +96,46 @@ def muta(cale, tinta):
 
 
 def scrie(cale, date, mod=0o600):
-    fd, tmp = tempfile.mkstemp(prefix=".muta-", dir=cale.parent)
-    with os.fdopen(fd, "wb") as f:
-        f.write(date)
-        os.fchmod(f.fileno(), mod)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, cale)
+    fd, tmp = tempfile.mkstemp(prefix=prefix_temporar(cale), dir=cale.parent)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(date)
+            os.fchmod(f.fileno(), mod)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, cale)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
     fsync(cale.parent)
+
+
+def prefix_temporar(cale):
+    return ".muta-" + hashlib.sha256(os.fsencode(cale.name)).hexdigest()[:16] + "-"
+
+
+def curata_temporare(dosar, tinte=(), date_vechi=(), privat=False):
+    """În dosarele comune, recunoaște temporarele vechi după conținutul pregătit."""
+    if not dosar.is_dir():
+        return
+    prefixe = tuple(prefix_temporar(t) for t in tinte)
+    schimbat = False
+    for cale in dosar.glob(".muta-*"):
+        if not re.fullmatch(r"\.muta-(?:[0-9a-f]{16}-)?[a-z0-9_]{8}", cale.name):
+            continue
+        st = cale.lstat()
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid():
+            continue
+        if not privat and not cale.name.startswith(prefixe):
+            if not re.fullmatch(r"\.muta-[a-z0-9_]{8}", cale.name):
+                continue
+            date_posibile = [d for d in date_vechi if len(d) >= st.st_size]
+            date = cale.read_bytes() if date_posibile else None
+            if date is None or not any(d.startswith(date) for d in date_posibile):
+                continue
+        cale.unlink()
+        schimbat = True
+    if schimbat:
+        fsync(dosar)
 
 
 def salveaza(cale, obiect):
@@ -162,6 +195,18 @@ def suma(cale):
         for portiune in iter(lambda: f.read(1024 * 1024), b""):
             h.update(portiune)
     return h.hexdigest()
+
+
+def amprenta_date(cale, scriibila=False):
+    if cale.is_symlink():
+        return ["legătură", os.readlink(cale)]
+    if not cale.exists():
+        return None
+    mod = cale.stat().st_mode
+    permisiuni = stat.S_IMODE(mod) | (stat.S_IWUSR if scriibila else 0)
+    if stat.S_ISDIR(mod):
+        return [permisiuni, {p.name: amprenta_date(p, scriibila) for p in cale.iterdir()}]
+    return [permisiuni, suma(cale)] if stat.S_ISREG(mod) else [mod]
 
 
 def amprente(echipa, toate=False):
@@ -392,7 +437,9 @@ class Mutare:
         cere(self.cognito != self.sursa
              and not self.atelier.is_relative_to(self.cognito)
              and not self.cognito.is_relative_to(self.atelier)
-             and not self.atelier.is_relative_to(self.sursa), "Cognito, atelierul și sursa trebuie să fie separate.")
+             and (not self.atelier.is_relative_to(self.sursa) or
+                  (a.actiune == "revino" and self.sursa == self.atelier)),
+             "Cognito, atelierul și sursa trebuie să fie separate, cu excepția revenirii din atelier.")
         cere(self.git.stat().st_dev == self.atelier.parent.stat().st_dev,
              "Pentru mutări atomice, atelierul și Cognito trebuie să fie pe același volum.")
         cere(len(os.fsencode(self.echipa / STARE / "p.sock")) < (104 if sys.platform == "darwin" else 108),
@@ -490,6 +537,7 @@ class Mutare:
                 print(rand)
             return
         self.control.mkdir(mode=0o700, exist_ok=True)
+        curata_temporare(self.control, privat=True)
         self.depozit = Path(tempfile.mkdtemp(dir=self.control))
         lacat_panou = self.veche / STARE / "panou.lock"
         self.stare = dict(atelier=str(self.atelier), varf=varf, baza=baza,
@@ -539,6 +587,18 @@ class Mutare:
             tinta = Path(tempfile.mkdtemp(dir=self.depozit)) / cale.name
             muta(cale, tinta)
             return tinta
+
+    def curata_scrieri(self):
+        for dosar in (self.control, self.depozit, self.depozit / "marcaj"):
+            curata_temporare(dosar, privat=True)
+        perechi = {Path(p): v for p, v in self.stare["plan"].items()
+                   if not Path(p).is_relative_to(self.veche)}
+        cod = self.depozit / "cod.json"
+        if cod.exists():
+            perechi.update({self.cognito / p: v for p, v in citeste(cod).items()})
+        for dosar in {p.parent for p in perechi}:
+            tinte = [p for p in perechi if p.parent == dosar]
+            curata_temporare(dosar, tinte, [continut(f) for p in tinte for f in perechi[p] if f])
 
     def pregateste(self):
         self.opreste_servicii(self.veche)
@@ -598,6 +658,7 @@ class Mutare:
              "Atelierul nu este pregătit.")
         # După instalare poate apărea un raport chiar dacă verificarea serviciilor eșuează.
         salveaza(self.depozit / "amprente.json", amprente(etapa / "Echipa"))
+        self.stare["inode_atelier"] = etapa.stat().st_ino
         self.trece("pregatit")
 
     def salveaza_editarea(self, cale, actual, index=False):
@@ -681,12 +742,15 @@ class Mutare:
             muta(self.veche, veche_salvata)
         stub = self.depozit / "marcaj"
         marcaj = (str(self.echipa) + "\n\nEchipa activă este în atelier.\n").encode()
+        pauza = b"Echipa mutata in atelier.\n"
         if not self.veche.exists():
             stub.mkdir(exist_ok=True)
             stub.chmod(0o700)
             scrie(stub / MARCAJ, marcaj, 0o444)
-            scrie(stub / PAUZA, b"Echipa mutata in atelier.\n", 0o444)
+            scrie(stub / PAUZA, pauza, 0o444)
             muta(stub, self.veche)
+        if (self.veche / MARCAJ).read_bytes() == marcaj and os.access(self.veche, os.W_OK):
+            curata_temporare(self.veche, (self.veche / MARCAJ, self.veche / PAUZA), (marcaj, pauza))
         cere((self.veche / MARCAJ).read_bytes() == marcaj
              and {p.name for p in self.veche.iterdir()} == {MARCAJ, PAUZA}, "Echipa veche are conținut neașteptat.")
         self.veche.chmod(0o555)
@@ -774,12 +838,15 @@ class Mutare:
                 return
         if self.faza.startswith("revenire"):
             raise RuntimeError("Revenirea este în curs. Termin-o cu revino.")
+        if self.faza in ("instalat", "mutat"):
+            cere(self.este_atelier(self.atelier), f"Atelierul tranzacției trebuie să fie la {self.atelier}.")
         activa = self.echipa if self.atelier.exists() else self.veche
         repaus(activa)
         if self.a.proba:
             print(f"Faza curentă: {self.faza}. " + ("Atelierul este deja mutat." if self.faza == "mutat"
                   else "\n".join(PASI)))
             return
+        self.curata_scrieri()
         if self.faza == "inceput":
             self.pregateste()
         if self.faza == "pregatit":
@@ -806,6 +873,85 @@ class Mutare:
             self.cli(self.echipa, "dirijor.py", "porneste")
             cere((self.echipa / STARE / "automat").is_file(), "Atelierul nu a pornit automat.")
         print(f"Atelierul este activ la {self.echipa}.")
+
+    def atelier_retras(self):
+        tinta = self.depozit / "atelier-retras"
+        if tinta.is_dir():
+            cere(self.este_atelier(tinta), f"Copia retrasă nu mai corespunde tranzacției: {tinta}")
+            return tinta
+        # Tranzacțiile lansate cu versiunea veche puteau retrage atelierul într-un tmp aleatoriu.
+        copii = [d / self.atelier.name for d in self.depozit.glob("tmp*")
+                 if self.este_atelier(d / self.atelier.name)]
+        cere(len(copii) <= 1, f"Mai multe copii retrase în {self.depozit}. Verifică tranzacția.")
+        return copii[0] if copii else None
+
+    def este_atelier(self, cale):
+        marcaj = cale / "ATELIER_COGNITO.md"
+        if not (cale.is_dir() and not cale.is_symlink() and (cale / ".git").is_dir()
+                and (cale / "Echipa").is_dir() and not (cale / "Echipa").is_symlink()
+                and marcaj.is_file() and not marcaj.is_symlink()
+                and marcaj.read_text().strip() == str(self.cognito)):
+            return False
+        return "inode_atelier" not in self.stare or self.stare["inode_atelier"] == cale.stat().st_ino
+
+    def verifica_sursa_revenire(self):
+        retras = self.atelier_retras()
+        if self.atelier.exists() or self.atelier.is_symlink():
+            cere(retras is None and self.este_atelier(self.atelier),
+                 f"La {self.atelier} nu se află atelierul acestei tranzacții. Pune-l la loc și repetă revino.")
+            return
+        instalat = (self.faza in ("instalat", "mutat")
+                    or ((self.depozit / "Echipa-initiala").exists()
+                        and not (self.depozit / "atelier-in-pregatire").exists()))
+        cere(retras is not None or not instalat,
+             f"Atelierul lipsește de la {self.atelier}. Pune-l la loc ca să poată reveni și rezultatele lui.")
+
+    def preia_date(self, original, etapa, echipa):
+        for nume in ("modele.json", "Predare.md", "Import"):
+            sursa = echipa / nume
+            actual = amprenta_date(sursa)
+            if actual == amprenta_date(original / nume, scriibila=True):
+                continue
+            tinta = etapa / nume
+            if actual is None:
+                self.retrage(tinta)
+            elif nume == "Import" and sursa.is_dir() and not sursa.is_symlink():
+                self.retrage(tinta)
+                copiaza(sursa, tinta)
+            elif nume != "Import" and sursa.is_file() and not sursa.is_symlink():
+                self.retrage(tinta)
+                shutil.copy2(sursa, tinta)
+
+        # Dacă planul a schimbat instrucțiunile, inversează doar schimbarea aprobată.
+        # O suprapunere rămâne în atelierul retras, cu instrucțiunile inițiale active.
+        nume = Path("Coada/_comun.md")
+        sursa, tinta = echipa / nume, etapa / nume
+        cere(tinta.parent.resolve() == tinta.parent, f"Cale nesigură în revenire: {tinta}")
+        curata_temporare(tinta.parent, (tinta,))
+        if not sursa.is_symlink() and not (sursa.exists() and not sursa.is_file()):
+            actual = fisier(sursa)
+            plan = self.stare["plan"].get(str(self.veche / nume))
+            if not plan:
+                baza = fisier(original / nume) if not (original / nume).is_symlink() else None
+                if baza:
+                    baza[0] |= stat.S_IWUSR
+                if actual != baza:
+                    self.retrage(tinta)
+                    if actual:
+                        shutil.copy2(sursa, tinta)
+            elif actual and fisier(tinta) == plan[0]:
+                inainte, adaptat, editat = continut(plan[0]), continut(plan[1]), continut(actual)
+                if editat == adaptat:
+                    return
+                if adaptat.endswith(b"\n") and inainte.endswith(b"\n") and editat.startswith(adaptat):
+                    scrie(tinta, inainte + editat[len(adaptat):], plan[0][0])
+                    return
+                with tempfile.TemporaryDirectory(dir=self.depozit) as tmp:
+                    baza = Path(tmp) / "_comun-adaptat.md"
+                    baza.write_bytes(adaptat)
+                    r = git(self.cognito, "merge-file", "-p", sursa, baza, tinta, ok=None)
+                if r.returncode == 0:
+                    scrie(tinta, r.stdout, plan[0][0])
 
     def pregateste_revenire(self):
         original = self.depozit / "Echipa-initiala"
@@ -857,10 +1003,29 @@ class Mutare:
                 cere(not ciorna.exists(), f"Ciornă deja prezentă: {ciorna}")
                 muta(f, ciorna)
 
+    def noteaza_atelierul_retras(self, etapa, retras):
+        jurnal = etapa / "Jurnal.md"
+        rand = f"- Atelierul retras, cu istoricul Git și fișierele păstrate: `{retras}`.\n".encode()
+        if jurnal.is_file() and not jurnal.is_symlink():
+            vechi = jurnal.read_bytes()
+            mod = stat.S_IMODE(jurnal.stat().st_mode)
+        else:
+            self.retrage(jurnal)
+            vechi, mod = b"", 0o644
+        curata_temporare(etapa, (jurnal,))
+        if rand not in vechi.splitlines(keepends=True):
+            separator = b"\n" if not vechi or vechi.endswith(b"\n") else b"\n\n"
+            titlu = time.strftime("## %Y-%m-%d %H:%M — Revenirea din atelier\n").encode()
+            scrie(jurnal, vechi + separator + titlu + rand, mod)
+
     def inapoi(self):
-        if not self.incarca() or self.faza == "revenit":
+        incarcata = self.incarca()
+        if not incarcata or self.faza == "revenit":
             print("Echipa este deja în Cognito.")
+            if incarcata:
+                self.arata_revenirea()
             return
+        self.verifica_sursa_revenire()
         if self.atelier.exists():
             repaus(self.echipa)
         elif not (self.depozit / "Echipa-initiala").exists():
@@ -868,6 +1033,7 @@ class Mutare:
         if self.a.proba:
             print(f"Faza curentă: {self.faza}.\n" + "\n".join(PASI_REVENIRE))
             return
+        self.curata_scrieri()
         if not self.faza.startswith("revenire"):
             self.pregateste_index_revenire()
             if self.atelier.exists():
@@ -892,7 +1058,12 @@ class Mutare:
             if self.atelier.exists():
                 repaus(self.echipa)
                 self.opreste_servicii(self.echipa)
-            self.retrage(self.atelier)
+                muta(self.atelier, self.depozit / "atelier-retras")
+            etapa = self.depozit / "Echipa-restaurata"
+            retras = self.atelier_retras()
+            if retras:
+                self.preia_date(self.depozit / "Echipa-initiala", etapa, retras / "Echipa")
+                self.noteaza_atelierul_retras(etapa, retras)
             if self.veche.is_dir() and not self.veche.is_symlink() and (self.veche / MARCAJ).exists():
                 self.veche.chmod(0o700)
                 self.retrage(self.veche)
@@ -900,7 +1071,7 @@ class Mutare:
                 rezerva = self.retrage(self.veche)
                 if rezerva:
                     print(f"Conținutul apărut în {self.veche} a fost păstrat în {rezerva}.", flush=True)
-            muta(self.depozit / "Echipa-restaurata", self.veche)
+            muta(etapa, self.veche)
         self.cli(self.veche, "dirijor.py", "--help")
         if self.a.porneste or self.stare["panou_vechi"]:
             self.panou(self.veche)
@@ -908,9 +1079,15 @@ class Mutare:
         if self.a.porneste:
             self.cli(self.veche, "dirijor.py", "porneste")
         print(f"Echipa a revenit în {self.veche}.")
+        self.arata_revenirea()
+
+    def arata_revenirea(self):
         editari = self.depozit / "editari-revenire"
         if editari.is_dir():
             print(f"Editările păstrate sunt în {editari}.")
+        retras = self.atelier_retras()
+        if retras:
+            print(f"Atelierul retras, cu istoricul Git și fișierele păstrate: {retras}")
 
 
 def main():

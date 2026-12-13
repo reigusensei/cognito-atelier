@@ -23,7 +23,8 @@ if dirijor.in_atelier() and dirijor.SCRIPT.parent == ECHIPA_SURSA:
     _temporar = tempfile.TemporaryDirectory(prefix="cognito-cod-proba-")
     ECHIPA_PROBA = Path(_temporar.name) / "Echipa"
     ECHIPA_PROBA.mkdir()
-    for nume in ("dirijor.py", "mcp_cognito.py", "predare.py", "punte_mcp.py", "panou.html", "modele.json"):
+    for nume in ("dirijor.py", "mcp_cognito.py", "predare.py", "punte_mcp.py", "panou.html", "modele.json",
+                 "estimari.py", "impartire.py"):
         shutil.copyfile(ECHIPA_SURSA / nume, ECHIPA_PROBA / nume)
     dirijor.SCRIPT = ECHIPA_PROBA / "dirijor.py"
 

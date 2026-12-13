@@ -67,6 +67,7 @@ class Lucrare:
     verificare: bool = False
     furnizori_verificati: tuple = ()
     fel: Optional[str] = None
+    cere_confirmare: bool = False
 
 
 @dataclass(frozen=True)
@@ -154,6 +155,17 @@ def evalueaza(optiune, ferestre, acum, nesigure):
     return e
 
 
+def optiuni_eligibile(lucrare):
+    if lucrare.verificare and (not lucrare.furnizori_verificati or None in lucrare.furnizori_verificati):
+        return []
+    return [
+        o for o in lucrare.optiuni
+        if (not lucrare.impus or o.agent == lucrare.impus)
+        and (not lucrare.verificare or
+             (o.furnizor and o.furnizor not in lucrare.furnizori_verificati))
+    ]
+
+
 def imparte(lucrari, cote, acum):
     """Întoarce o Alegere per lucrare, fără a muta sau modifica intrările."""
     ramase = {}
@@ -171,14 +183,18 @@ def imparte(lucrari, cote, acum):
                                         "Verificarea așteaptă confirmarea furnizorilor care au făcut lucrarea."))
                 continue
             motive.append("verificarea cere alt furnizor")
-        optiuni = [
-            o for o in lucrare.optiuni
-            if (not lucrare.impus or o.agent == lucrare.impus)
-            and (not lucrare.verificare or
-                 (o.furnizor and o.furnizor not in lucrare.furnizori_verificati))
-        ]
+        optiuni = optiuni_eligibile(lucrare)
+        unicul_verificator = lucrare.cere_confirmare and lucrare.verificare and len(optiuni) == 1
+        if unicul_verificator:
+            motive[-1] = "este singurul agent eligibil de la alt furnizor"
         evaluate = [evalueaza(o, ramase.get(o.agent, {}).values(), acum, nesigure) for o in optiuni]
-        sigure = [e for e in evaluate if e.buget is not None and not e.piedici]
+        posibile = [e for e in evaluate if not e.piedici]
+        fara_estimare = lucrare.cere_confirmare and any(
+            interval(e.optiune.estimari.get("minute")) is None
+            or not e.ferestre or any(f.cheie not in e.costuri for f in e.ferestre)
+            for e in posibile
+        )
+        sigure = [e for e in posibile if e.buget is not None and not fara_estimare]
         if sigure:
             ales = min(sigure, key=lambda e: (e.reset, -e.buget[0], e.optiune.agent, e.optiune.grup or ""))
             agent, grup, model = ales.optiune.agent, ales.optiune.grup, ales.optiune.model
@@ -195,12 +211,32 @@ def imparte(lucrari, cote, acum):
             rezultat.append(Alegere(lucrare.sarcina, agent, "atribuita", motiv, buget, cheie,
                                     ales.reset, grup, model))
             continue
-        posibile = [e for e in evaluate if not e.piedici]
+        if fara_estimare:
+            ferestre = [
+                (f.reset, -f.ramas, e.optiune.agent, f.cheie, e)
+                for e in posibile for f in e.ferestre
+                if f.reset is not None and f.reset > acum and f.ramas is not None and 0 < f.ramas <= 100
+            ]
+            if ferestre:
+                reset, minus_ramas, agent, cheie, ales = min(ferestre, key=lambda x: x[:4])
+                nesigure.update((agent, f.cheie) for f in ales.ferestre)
+                motiv = (f"Propun {nume(agent)} pentru că "
+                         + ("este singurul agent eligibil de la alt furnizor, iar " if unicul_verificator else "")
+                         + f"estimarea lipsește și are {-minus_ramas:g}% din cota care expiră prima "
+                           f"(fereastra {nume_fereastra(cheie)}, reset la {ora(reset)}).")
+                rezultat.append(Alegere(lucrare.sarcina, agent, "de_confirmat", motiv,
+                                        fereastra_stransa=cheie, reset_prioritar=reset,
+                                        grup=ales.optiune.grup, model=ales.optiune.model))
+                continue
+        if unicul_verificator and not posibile:
+            posibile = evaluate
         agenti_posibili = {e.optiune.agent for e in posibile}
         if len(agenti_posibili) == 1:
             agent = next(iter(agenti_posibili))
             nesigure.update((agent, f.cheie) for e in posibile for f in e.ferestre)
-            lipsuri = list(dict.fromkeys(l for e in posibile for l in e.lipsuri))
+            lipsuri = list(dict.fromkeys(l for e in posibile for l in (*e.piedici, *e.lipsuri)))
+            if fara_estimare and not any("estimarea" in l for l in lipsuri):
+                lipsuri.append("lipsește estimarea duratei")
             context = f" ({', '.join(motive)})" if motive else ""
             motiv = f"Propun {nume(agent)} spre confirmare{context}, fiindcă " + ", ".join(lipsuri) + "."
             grup, model = (posibile[0].optiune.grup, posibile[0].optiune.model) if len(posibile) == 1 else (None, None)
@@ -231,8 +267,7 @@ def citeste_cote(cale):
             cheie = estimari.camp(f.get("cheie")) if isinstance(f, dict) else None
             if not cheie:
                 continue
-            reset = next((t for t in (estimari.moment(f.get("reset")), estimari.moment(f.get("resetsAt")),
-                                     estimari.reset_din_text(f.get("resetDescription"), la)) if t is not None), None)
+            reset = estimari.reset_citire(f, la)
             lista[cheie] = Fereastra(cheie, estimari.numar(f.get("ramas")), reset, estimari.camp(f.get("grup")))
         citiri[agent][la] = list(lista.values())
     return {agent: sorted(pe_momente.items()) for agent, pe_momente in citiri.items()}
@@ -278,10 +313,8 @@ def antet(cale):
     return campuri
 
 
-PREFIX_SARCINA = re.compile(r"^\d+[a-z]?-", re.IGNORECASE)
 NUMAR_SARCINA = re.compile(r"^\d+[a-z]?$", re.IGNORECASE)
 ETICHETA_DISCUTIE = re.compile(r"^\d{8}-\d{6}-")
-VERIFICA_NUMERE = re.compile(r"^verific(?:are|area)-(\d+[a-z]?(?:-si-\d+[a-z]?)*)(?:-|$)")
 
 
 def numar_sarcina(eticheta):
@@ -299,31 +332,36 @@ def furnizori_lucrari(rulari, acum):
     return autori
 
 
-def lucrare_din_antet(eticheta, campuri, rulari, autori, acum):
+def lucrare_din_antet(eticheta, campuri, rulari, autori, acum, profil_agent=None):
     impus = estimari.camp(campuri.get("lucrător"))
     profil = estimari.Profil.din_rand({
         "sarcina": eticheta, "model": campuri.get("model"),
         "efort": campuri.get("efort"), "fel": campuri.get("fel"), "tip": campuri.get("tip"),
     })
-    model = profil.model
     titlu = campuri.get("titlu", "").lower()
-    verificare = (campuri.get("verifică") is not None or (profil.fel or "").startswith("verificare")
+    tinte_din_nume = estimari.tinte_verificare(eticheta)
+    verificare = (campuri.get("verifică") is not None or bool(tinte_din_nume)
+                  or (profil.fel or "").startswith("verificare")
                   or "-verificare-" in eticheta or "-reverificarea-" in eticheta
                   or "verificarea de la alt furnizor" in titlu or "verificate la corectitudine" in titlu)
     text_tinte = campuri.get("verifică", "")
     if verificare and not text_tinte:
-        potrivire = VERIFICA_NUMERE.match(PREFIX_SARCINA.sub("", eticheta))
-        text_tinte = potrivire[1].replace("-si-", ",") if potrivire else ""
+        text_tinte = tinte_din_nume
     tinte = [s.strip() for s in text_tinte.split(",") if s.strip()]
     furnizori = set().union(*(autori.get(t) or {None} for t in tinte))
     agenti = [a.strip() for a in campuri["eligibili"].split(",")] if "eligibili" in campuri else [impus]
     optiuni = []
     for agent in dict.fromkeys(a for a in agenti if a):
+        concret = replace(profil, lucrator=agent)
+        if profil_agent is not None:
+            concret = profil_agent(concret)
+        model = concret.model
         furnizor, grup = furnizor_si_grup(agent, model)
-        costuri = estimari.estimeaza(rulari, replace(profil, lucrator=agent), acum)
+        costuri = estimari.estimeaza(rulari, concret, acum)
         optiuni.append(Optiune(agent, furnizor, costuri, grup, model))
     return Lucrare(eticheta, tuple(optiuni), impus, verificare,
-                   tuple(sorted(furnizori, key=lambda f: f or "")), profil.fel)
+                   tuple(sorted(furnizori, key=lambda f: f or "")), profil.fel,
+                   cere_confirmare=not impus and "eligibili" in campuri)
 
 
 def coada_curenta(echipa, rulari, acum):
@@ -508,7 +546,8 @@ def main(argv=None):
     try:
         cale_cote = echipa / "Coada/stare/cote.jsonl"
         clasic = estimari.citeste_cote(cale_cote)
-        rulari = estimari.adauga_masuratori(estimari.citeste_rulari(echipa / "Consum.tsv"), clasic)
+        rulari = estimari.adauga_masuratori(
+            estimari.citeste_rulari(echipa / "Consum.tsv", echipa / "Coada/stare/estimari.jsonl"), clasic)
         citiri = citeste_cote(cale_cote)
         if opt.comanda == "proba":
             rezultat = proba(echipa, opt.zi, rulari, citiri)

@@ -75,7 +75,8 @@ class ProbeAtelierCai(unittest.TestCase):
         (self.echipa / "Coada").mkdir(parents=True)
         (self.echipa / "Import").mkdir()
         (self.atelier / dirijor.MARCAJ_ATELIER).write_text("Atelierul Cognito (probă).\n")
-        for nume in ("dirijor.py", "mcp_cognito.py", "punte_mcp.py", "panou.html", "modele.json", "predare.py"):
+        for nume in ("dirijor.py", "mcp_cognito.py", "punte_mcp.py", "panou.html", "modele.json", "predare.py",
+                     "estimari.py", "impartire.py"):
             shutil.copyfile(ECHIPA / nume, self.echipa / nume)
         (self.echipa / "Jurnal.md").write_text("# Jurnalul atelierului\n")
         (self.echipa / "Coada/_comun.md").write_text("Raportul, la sfârșitul `Echipa/Jurnal.md`.\n")

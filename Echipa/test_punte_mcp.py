@@ -124,7 +124,8 @@ class ProbePunte(unittest.TestCase):
     def porneste_puntea(self, *argumente, script=None, cale="/usr/bin:/bin"):
         interzise = os.pathsep.join((str(self.dosar), str(ECHIPA), str(ECHIPA.parent)))
         p = subprocess.Popen([PYTHON, "-I", str(self.paza), interzise, str(self.punte / "mcp.sock"),
-                              str(script or self.punte / "punte_mcp.py"), *argumente],
+                              str(script or self.punte / "punte_mcp.py"),
+                              *(argumente or ("--octopus",))],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              cwd=self.home, env={"HOME": str(self.home), "PATH": cale})
 
@@ -371,7 +372,7 @@ class ProbePunte(unittest.TestCase):
         self.assertEqual(0, p.wait(timeout=30), p.stderr.read().decode())
         nou = json.loads(config.read_text(encoding="utf-8"))
         self.assertEqual({"command": PYTHON if PYTHON == "/usr/bin/python3" else nou["mcpServers"]["cognito"]
-                          ["command"], "args": [str(self.punte / "punte_mcp.py")]}, nou["mcpServers"]["cognito"])
+                          ["command"], "args": [str(self.punte / "punte_mcp.py"), "--octopus"]}, nou["mcpServers"]["cognito"])
         self.assertEqual(vechi["mcpServers"]["altul"], nou["mcpServers"]["altul"])
         self.assertEqual("Alt+Space", nou["globalShortcut"])
         self.assertEqual(vechi, json.loads(Path(f"{config}.inainte-de-punte").read_text()))
@@ -768,6 +769,26 @@ class ProbePunte(unittest.TestCase):
         r = mcp_cognito.Server(mcp_cognito.Cognito(self.dosar, self.panou), None, None).raspuns(
             {"jsonrpc": "2.0", "id": 1, "method": "ping", "params": []})
         self.assertEqual(-32602, r["error"]["code"])
+
+    def test_208_puntea_ofera_actiuni_doar_cu_optiunea_lui_octopus(self):
+        punte = self.modul_punte()
+        for octopus, restrictie, actiuni in ((False, "0", False), (True, "1", False), (True, "0", True)):
+            with self.subTest(octopus=octopus, restrictie=restrictie):
+                with patch.dict(os.environ, {"COGNITO_MCP_DOAR_CITIRE": restrictie}):
+                    proces = punte.Punte(None, None, octopus=octopus)
+                with patch.object(punte, "apel_panou", return_value={"isError": False}) as apel:
+                    r = proces.raspuns({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+                    nume = {u["name"] for u in r["result"]["tools"]}
+                    r = proces.raspuns({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                                        "params": {"name": "opreste_coada"}})
+                    if actiuni:
+                        self.assertIn("opreste_coada", nume)
+                        self.assertIn("result", r)
+                        apel.assert_called_once_with("opreste_coada", {})
+                    else:
+                        self.assertEqual({"stare", "sarcina", "jurnal"}, nume)
+                        self.assertEqual(-32602, r["error"]["code"])
+                        apel.assert_not_called()
 
     def test_118_9_limitele(self):
         punte = self.modul_punte()

@@ -8,7 +8,7 @@ panoul dirijorului, la pornire) și nu citește nimic din Desktop: răspunde sin
 Unix `mcp.sock` din același folder (drepturi doar pentru utilizator), cu codul din `cod` (0600). Panoul îl execută cu
 codul lui `mcp_cognito.py` și întoarce rezultatul. Dacă panoul nu rulează, apelul întoarce un mesaj clar.
 
-    /usr/bin/python3 ~/.cognito/punte_mcp.py          # serverul MCP prin stdio (îl pornește Claude Desktop)
+    /usr/bin/python3 ~/.cognito/punte_mcp.py --octopus  # legătura privilegiată din Claude Desktop
     /usr/bin/python3 ~/.cognito/punte_mcp.py --leaga  # o dată, cu Claude Desktop închis: `cognito` trece pe punte
 """
 import errno
@@ -232,11 +232,18 @@ def apel_panou(nume, argumente):
     return text_eroare("Panoul a întors un răspuns nevalid (poate se repornește); încearcă din nou.")
 
 
+# Puntea instalată cu Claude Desktop funcționează și separat de celelalte module.
+UNELTE_CITIRE_NUME = ("stare", "sarcina", "jurnal")
+VAR_MCP_DOAR_CITIRE = "COGNITO_MCP_DOAR_CITIRE"
+
+
 class Punte:
-    def __init__(self, intrare, iesire):
+    def __init__(self, intrare, iesire, *, octopus=False):
         self.intrare = intrare
         self.iesire = iesire
         self.scriere = threading.Lock()
+        restrictie = os.environ.get(VAR_MCP_DOAR_CITIRE, "").strip().lower()
+        self.doar_citire = not octopus or restrictie in ("1", "da", "true", "yes")
 
     def trimite(self, mesaj):
         try:
@@ -269,6 +276,9 @@ class Punte:
         if not isinstance(params, dict):
             return self.eroare(id_, -32602, "params trebuie să fie un obiect.")
         info = citeste_unelte()
+        unelte = info.get("tools") or []
+        if self.doar_citire:
+            unelte = [u for u in unelte if isinstance(u, dict) and u.get("name") in UNELTE_CITIRE_NUME]
         if metoda == "initialize":
             versiuni = info.get("versiuni") or list(VERSIUNI)
             cerut = params.get("protocolVersion")
@@ -276,15 +286,19 @@ class Punte:
                         "capabilities": {"tools": {"listChanged": False}},
                         "serverInfo": info.get("serverInfo") or {"name": "cognito", "title": "MCP Cognito",
                                                                  "version": "1.0"}}
-            if info.get("instructions"):
+            if self.doar_citire:
+                rezultat["instructions"] = "Coada Cognito, doar citire: stare, sarcina, jurnal."
+            elif info.get("instructions"):
                 rezultat["instructions"] = info["instructions"]
         elif metoda == "ping":
             rezultat = {}
         elif metoda == "tools/list":
-            rezultat = {"tools": info.get("tools") or []}
+            rezultat = {"tools": unelte}
         elif metoda == "tools/call":
             nume = params.get("name")
-            cunoscute = {u.get("name") for u in info.get("tools") or [] if isinstance(u, dict)}
+            if self.doar_citire and nume not in UNELTE_CITIRE_NUME:
+                return self.eroare(id_, -32602, "Legătura Cognito e doar pentru citire.")
+            cunoscute = {u.get("name") for u in unelte if isinstance(u, dict)}
             if not isinstance(nume, str) or (cunoscute and nume not in cunoscute):
                 return self.eroare(id_, -32602, f"Unealtă necunoscută: {str(nume)[:100]!r}.")
             argumente = params.get("arguments")
@@ -420,7 +434,7 @@ def leaga():
         print(f"{cale} nu are forma așteptată (mcpServers trebuie să fie un obiect); nu schimb nimic.", file=sys.stderr)
         return 1
     python = "/usr/bin/python3" if os.path.exists("/usr/bin/python3") else sys.executable
-    date["mcpServers"]["cognito"] = {"command": python, "args": [os.path.join(DOSAR, "punte_mcp.py")]}
+    date["mcpServers"]["cognito"] = {"command": python, "args": [os.path.join(DOSAR, "punte_mcp.py"), "--octopus"]}
     os.makedirs(os.path.dirname(cale), exist_ok=True)
     mod, mesaj_copie = 0o600, ""
     if vechi is not None:
@@ -458,10 +472,11 @@ def leaga():
 def main():
     if sys.argv[1:] == ["--leaga"]:
         return leaga()
-    if sys.argv[1:]:
+    optiuni = sys.argv[1:]
+    if optiuni not in ([], ["--octopus"]):
         print(__doc__, file=sys.stderr)
         return 2
-    Punte(sys.stdin.buffer, sys.stdout.buffer).ruleaza()
+    Punte(sys.stdin.buffer, sys.stdout.buffer, octopus=bool(optiuni)).ruleaza()
     return 0
 
 

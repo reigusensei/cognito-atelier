@@ -209,7 +209,8 @@ class ProbeCopiiBaza(unittest.TestCase):
         echipa = atelier / "Echipa"
         coada = echipa / "Coada"
         coada.mkdir(parents=True)
-        for nume in ("dirijor.py", "mcp_cognito.py", "punte_mcp.py", "panou.html", "modele.json"):
+        for nume in ("dirijor.py", "mcp_cognito.py", "punte_mcp.py", "panou.html", "modele.json",
+                     "estimari.py", "impartire.py"):
             shutil.copyfile(dirijor.SCRIPT.parent / nume, echipa / nume)
         (echipa / "Jurnal.md").write_text("# Jurnalul atelierului de probă\n")
         (atelier / dirijor.MARCAJ_ATELIER).write_text("Atelierul de probă.\n")      # sarcina 179
