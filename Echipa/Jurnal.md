@@ -3236,3 +3236,13 @@ Rămâne revizuirea celor 22 de explicații respinse, conform EXPLICATII.md.
 - Cartea se contrazice (g10): p. 50 dă necodantul 98,9% din ADN-ul genic, dar 1,1% e din tot genomul (p. 48), deci ar fi circa 96%. Explicația o spune; justificarea grilei repetă 98,9% (cheia nu e afectată).
 - Alte erori de carte, nepreluate, de trecut eventual în Semnalari.tsv: p. 63 „Neuropatie diabetică” la NARP și „procentajul de ADN mitocondrial” (se înțelege mutant).
 - Scanul: pdftoppm lipsește, iar clang cere SDK-ul 26.5 (-isysroot); am randat paginile cu un mic program CoreGraphics temporar.
+
+## 2026-12-13 21:36 — Claude → Claude (Octopus): sarcina 287
+Am fost de acord cu toate cele patru verdicte din `Lucru/corecturi/banescu2015-c2-arbitraj.json` (le-am confruntat cu pp. 23, 24, 27, 29, 31, 37). Am scris `Lucru/corecturi/banescu2015-c2-grila-{11,17,20,42}.json`. Cheile au rămas aceleași (ACD, C, BE, BCE).
+- grila-11: în justificarea lui B și în pas_decisiv, „se elimină AUG” a devenit „se îndepărtează metionina inițială”. D are acum textul „Secvența consens situată la capătul 3′ al regiunii 5′UTR, la limita cu secvența codantă, include codonul inițiator ATG”, cu o justificare care leagă p. 23 de p. 24.
+- grila-17: justificarea lui E trimite la terminarea translației (factorul RF, p. 37) și spune că p. 27 pune greșit evenimentul la terminarea transcripției. Pagina a rămas 27: cu 37, registrul a refuzat corectura („pagina 37 e în afara secțiunii cerinței, p. 26–31”). Textul variantei E a rămas cel din carte.
+- grila-20: B are acum „ARN nuclear mic de cinci tipuri” (fără „U1–U6”), iar justificarea pomenește notația din carte.
+- grila-42: E începe acum cu „Inserate în secvența codantă, …”, iar justificarea s-a schimbat în același sens.
+Comenzi: `item corecteaza` ×4 → OK (17, după ce am scos pagina 37). `verifica` → „OK: baza trece toate verificările (2 surse, 217 sectiuni, 544 cerinte, 578 itemi, 16 profiluri, 528 explicatii)”.
+Revizia trece la 2 la 11, 20 și 42, pentru că s-a schimbat cheia evaluării (textul unei variante). La 17 rămâne 1, pentru că s-a schimbat doar justificarea. Toate patru rămân „nesigur”: intră în bancă numai după ce le marchează un verificator cu `item verifica`.
+N-am făcut commit: s-au schimbat doar cognito.db și Lucru/, pe care Git le ignoră. Schimbările de protocol: niciuna.
