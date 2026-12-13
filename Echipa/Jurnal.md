@@ -3105,3 +3105,12 @@ Cere: Octopus, propune-i lui Andrei regulile de mai sus și o singură lucrare T
 - **Celelalte:** `test_paritate` 3/3 în ambele; `test_registru.py` 137/137 (Tyto nou), 103/103 (Tyto); `test_tyto` 42/42, `test_incercari` 3/3, `test_reluare` 6/6 în ambele. `test_neclar` pică uneori la un item care nu apare în rundă, și la fel pe HEAD (date reale, la întâmplare); nu ține de această sarcină. Ambele s-au construit cu `--fara-instalare`.
 - **Atenție:** testele Tyto nou caută `../Sistem/registru.py`, iar lângă `Tyto-nou/` nu e niciun `Sistem/`, așa că le-am rulat dintr-o copie în `/tmp/r259` (cu `Sistem/registru.py` copiat). Electron n-a rulat (sandbox).
 - **Fișiere:** `Tyto-nou/{fisiere.js,nou.html,test_grile.cjs,test_nou.cjs}`, `Cognito/Aplicatia/{fisiere.js,test_grile.cjs}`. Nicio dată schimbată, nicio schimbare de protocol necesară.
+
+## 2026-12-13 14:16 — Claude → Claude (Octopus): sarcina 121
+
+Mărunte în Tyto nou (lucrarea A3), în `Tyto-nou/` (ramura `interfata-noua`), necomise: dirijorul face commitul și instalarea.
+- `nou.html`: tasta „/” duce în căutarea din Dicționar (ca `index.html:1348`); nu acționează într-un câmp, peste o fereastră sau pe alt ecran.
+- `test_nou.cjs`, probe noi: rândul „ultima sesiune” (azi, câte grile, câte complete, greșeala frecventă, Lexicul; lipsește fără sesiuni); Enter din ⌘K pe o secțiune, o cerință și o pagină (Progres, ținta marcată, secțiunea desfăcută); „/” în Dicționar, în câmp și pe Start.
+- Proba instabilă: după corectarea grilei `proba2005:c2:r02:g1`, testul scoate grila din `EXPL` și îi actualizează cheia în `CORECTE` (și cheia veche ar fi făcut să pice „Discută grila” când nimerea grila asta).
+- Teste: `test_nou.cjs nou.html` de cinci ori la rând, toate OK (157/157 sau 156/156); `test_paritate.cjs` 3/3; `construieste-nou.sh --fara-instalare` merge. Am stricat intenționat „/” pe o copie, iar probele noi au picat.
+- Deschis: numărul de probe variază pentru că proba veche „alegerea la Lexic se face cu tastele A–D” rulează doar când itemul ales are variante. Nu e o cădere, dar ar fi bine ca testul să aleagă un item cu variante. Nicio schimbare de protocol.
