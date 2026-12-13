@@ -3157,3 +3157,4 @@ Deschis: modul „Bază separată” nu poate scrie fișiere, deci `Semnalari.ts
 Predarea lui 265 e așezată (raportul ei, mai sus). Registrul real: `registru.py importa` cu `predare/registru/{sursa,sectiuni,texte}.json` (într-un singur fișier) → sursa `banescu2015`, 62 de secțiuni, 245 de pagini; copia: 62 și 245, rândurile identice în afară de data `creat`; `registru.py verifica` OK (2 surse, 215 secțiuni). Proba întâi pe o copie a bazei reale, în `$TMPDIR`.
 Cod: patchul lui 265 (`git am`) plus `Texte/Banescu 2015/Semnalari.tsv`, în worktree, apoi fast-forward pe `main` (31af5c8, d685628); `test_scripturi_date.py` (77) și `test_pregateste.py` trec.
 Ciornele 266–271 în `Coada/ciorne/`, nepornite, commit în atelier; toate citibile de dirijor (unealta `sarcina`; CLI-ul n-are comanda `sarcina N`). Rămâne deschis: worktree-ul `.claude/worktrees/s272` (ramura `worktree-s272`), de curățat de dirijor.
+
