@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import csv
 import fcntl
+import gzip
 from datetime import datetime
 import io
 import json
@@ -3161,7 +3162,7 @@ Path(tinta, "1-start.png").write_bytes(b"png")
         self.assertIn("| GPT/Codex | lucrează la „Panoul nou de control” (`8-proba`)", pagina)
         tablou = json.loads((self.d.stari / "tablou.json").read_text())
         self.assertEqual({"actualizat", "pauza", "de_decis", "agenti", "banda_date", "ultimele_lucrari", "coada",
-                          "incercari", "asteptari"}, set(tablou))
+                          "incercari", "asteptari", "spatiu_stari"}, set(tablou))
         codex = next(a for a in tablou["agenti"] if a["agent"] == "codex")
         self.assertEqual((codex["acum"]["stare"], codex["acum"]["sarcina"], codex["acum"]["titlu"]),
                          ("lucreaza", "8", "Panoul nou de control"))
@@ -3292,11 +3293,11 @@ Path(tinta, "1-start.png").write_bytes(b"png")
         (self.d.stari / "copii.json").write_text("[]")
         (self.d.stari / "pueue.log").write_text("x\n" * 500)
         stare_inainte = (self.d.stari / "1/stare.json").read_text()
-        scurtate = self.d.scurteaza_jurnalele(acum=acum)
-        self.assertEqual(scurtate, [self.d.stari / "1" / f"{vechi}.log"])
+        self.assertTrue(self.d.curata_stari(acum=acum))
         self.assertEqual(sorted(p.name for p in (self.d.stari / "1").iterdir()),
-                         sorted([f"{vechi}.coada.log", "construire-tyto.log", "rezultat.md", "schema-etapa1.json",
-                                 "stare.json"]))
+                         sorted([f"{vechi}.coada.log", f"{vechi}.log.gz", "construire-tyto.coada.log",
+                                 "construire-tyto.log.gz", "rezultat.md", "schema-etapa1.json", "stare.json"]))
+        self.assertEqual(gzip.decompress((self.d.stari / "1" / f"{vechi}.log.gz").read_bytes()), continut)
         coada = (self.d.stari / "1" / f"{vechi}.coada.log").read_text().splitlines()
         self.assertEqual((len(coada), coada[0], coada[-1]), (200, "rândul 801", "rândul 1000"))
         self.assertEqual((self.d.stari / "1/stare.json").read_text(), stare_inainte)
@@ -3306,7 +3307,12 @@ Path(tinta, "1-start.png").write_bytes(b"png")
                 self.assertEqual((self.d.stari / nr / f"{log}.log").read_bytes(), continut)
         self.assertEqual((self.d.stari / "copii.json").read_text(), "[]")
         self.assertEqual(len((self.d.stari / "pueue.log").read_text().splitlines()), 500)
-        self.assertEqual(self.d.scurteaza_jurnalele(acum=acum), [])   # a doua oară, nimic
+        curatenie = self.d.stari / "curatenie.json"
+        mtime = curatenie.stat().st_mtime_ns
+        self.assertFalse(self.d.curata_stari(acum=acum + 3599))
+        self.assertEqual(curatenie.stat().st_mtime_ns, mtime)
+        self.assertFalse(self.d.curata_stari(acum=acum + 3600))
+        self.assertEqual(self.d.curatenie_stare()["ultima"], {"la": acum, "loguri": 2, "baze": 0})
         # Ultimele rânduri: fără „\n” final, fișier gol, rânduri mai lungi decât blocul de citire.
         f = self.dosar / "t.log"
         f.write_bytes(b"x" * 100000 + b"\nb\nc")
@@ -3325,6 +3331,101 @@ Path(tinta, "1-start.png").write_bytes(b"png")
         self.assertEqual(len((self.d.stari / "9" / f"{log}.coada.log").read_text().splitlines()), 200)
         # Jurnalul sarcinii abia publicate rămâne întreg.
         self.assertTrue((self.d.stari / "1" / self.d.citeste_stare("1")["log"]).is_file())
+
+    def test_320_curatenia_pastreaza_copiile_nepublicate_si_importurile_pendinte(self):
+        acum = time.time()
+        fisiere = ("copie.db", "copie.db-wal", "copie.db-shm")
+        for nr, faza, vechime, importat in (("1", "publicat", 25, True),
+                                           ("2", "in_lucru", 200, True),
+                                           ("3", "publicat", 200, False),
+                                           ("4", "publicat", 23, True)):
+            stare = {"faza": faza, "publicat_la": acum - vechime * 3600}
+            if importat:
+                stare["import_copie"] = {"commit": "publicat"}
+            self.d.salveaza(nr, stare)
+            dosar = self.d.stari / nr
+            for nume in (*fisiere, "raport.md", "rezultat.md", "rulare.log"):
+                (dosar / nume).write_text(nume)
+        pendinte = self.dosar / "Sistem/.copii/import-proba/in_curs"
+        pendinte.parent.mkdir(parents=True)
+        pendinte.touch()
+        self.assertFalse(self.d.curata_stari(acum))
+        pendinte.unlink()
+        marcaj = self.d.stari / "import_recuperare.json"
+        marcaj.write_text("{}")
+        self.assertFalse(self.d.curata_stari(acum))
+        self.assertTrue((self.d.stari / "3/rulare.log").is_file())
+        marcaj.unlink()
+        legatura = self.d.stari / "1/straina.db"
+        legatura.symlink_to(self.d.stari / "2/copie.db")
+        self.assertTrue(self.d.curata_stari(acum))
+        self.assertTrue(legatura.is_symlink())
+        for nr in ("1", "2", "3", "4"):
+            dosar = self.d.stari / nr
+            for nume in fisiere:
+                self.assertEqual((dosar / nume).is_file(), nr != "1")
+            self.assertEqual((dosar / "raport.md").read_text(), "raport.md")
+            self.assertEqual((dosar / "rezultat.md").read_text(), "rezultat.md")
+        self.assertEqual(self.d.curatenie_stare()["ultima"], {"la": acum, "loguri": 1, "baze": 3})
+        self.assertFalse(self.d.curata_stari(acum + 3600))
+        self.d.stare()
+        stare = (self.d.echipa / "Stare.md").read_text()
+        self.assertIn("Coada/stare ocupă", stare)
+        self.assertIn("fișiere de bază șterse: 3", stare)
+        tablou = json.loads((self.d.stari / "tablou.json").read_text())
+        self.assertEqual(tablou["spatiu_stari"]["ultima"]["baze"], 3)
+
+    def test_320_pornirea_si_recuperarea_in_veghe_fara_planificare(self):
+        for automat in (False, True):
+            with self.subTest(automat=automat):
+                marcaj = self.d.stari / "automat"
+                if automat:
+                    marcaj.touch()
+                status = {"groups": {"default": {"status": "Paused"}}, "tasks": {}}
+                auto_inainte = marcaj.stat().st_mtime_ns if automat else None
+                with patch.object(self.d, "stare_daemon", side_effect=RuntimeError("Connection refused")), \
+                        patch.object(self.d, "porneste_daemon", return_value=status) as daemon, \
+                        patch.object(self.d, "pregateste_grupuri") as benzi, \
+                        patch.object(self.d, "pueue") as pueue, \
+                        patch.object(self.d, "planifica") as plan, \
+                        patch.object(self.d, "asigura_panou") as panou, \
+                        patch.object(self.d, "stare"), \
+                        patch("dirijor.time.sleep", side_effect=KeyboardInterrupt):
+                    # Prima trecere pornește serviciile și se oprește în pauza dinaintea planificării periodice.
+                    with self.assertRaises(KeyboardInterrupt):
+                        self.d.porneste(fara_planificare=True)
+                    daemon.assert_called_once()
+                    benzi.assert_called_once_with(status)
+                    pueue.assert_called_once_with("start", "--group", "default")
+                    plan.assert_not_called()
+                    panou.assert_called_once()
+                    pueue.reset_mock()
+                    self.d.config.touch()
+                    self.assertIs(self.d.asigura_daemon_veghe(), status)
+                    self.assertTrue((self.d.stari / "coada-repornita.txt").is_file())
+                    pueue.assert_called_once_with("start", "--group", "default")
+                    pueue.reset_mock()
+                    (self.d.stari / "panou-oprit").touch()
+                    self.d.asigura_daemon_veghe()
+                    pueue.assert_not_called()
+                    (self.d.stari / "panou-oprit").unlink()
+                self.assertEqual(marcaj.exists(), automat)
+                if automat:
+                    self.assertEqual(marcaj.stat().st_mtime_ns, auto_inainte)
+
+    def test_320_calea_pueue_optionala_este_comuna_clientilor(self):
+        alternativa = (self.dosar / "Application Support/Cognito").resolve()
+        stare = {"groups": {}, "tasks": {}}
+        with patch.dict(os.environ, {"COGNITO_STARE": str(alternativa)}), \
+                patch.object(self.d, "stare_daemon", return_value=stare):
+            self.assertEqual(self.d.porneste_daemon(), stare)
+        self.assertIn(json.dumps(str(alternativa / "p.sock")), self.d.config.read_text())
+        self.assertEqual(Dirijor(self.dosar).director_pueue(), alternativa / "pueue")
+        director = alternativa / "pueue"
+        director.mkdir()
+        (director / "state.json").write_text(json.dumps(stare))
+        with patch.object(self.d, "pueue", side_effect=RuntimeError("Connection refused")):
+            self.assertEqual(self.d.citeste_pueue()[0], stare)
 
     def test_randul_pentru_andrei_la_verificare_e_compus_din_cifre(self):
         self.pachet_verificare("succes")
@@ -4566,6 +4667,7 @@ class ProbePanou(unittest.TestCase):
                         "cote": {"sesiune": {"ramas": 63.0, "reset": 1797016800}, "saptamana": None,
                                  "sursa": "CodexBar", "citita": 1797016000, "lipsa": None}}],
             "coada": {"stare": "Running", "automat": True, "joburi": []},
+            "spatiu_stari": {"octeti": 1048576, "ultima": None, "text": "Coada/stare ocupă 1.0 MiB."},
             "ultimele_lucrari": [{"sarcina": "6", "pentru_andrei": "Gata, nimic de făcut."}],
         }
         (self.d.stari / "tablou.json").write_text(json.dumps(self.tablou, ensure_ascii=False), encoding="utf-8")
@@ -4628,6 +4730,8 @@ class ProbePanou(unittest.TestCase):
         status, pagina = self.cere("GET", "/")
         self.assertEqual(200, status)
         self.assertIn('const COD = "cod-secret"', pagina)
+        self.assertIn('id="spatiu-stari"', pagina)
+        self.assertIn('date.spatiu_stari?.text', pagina)
         self.assertNotIn("__NONCE__", pagina)
         # Altă gazdă (DNS rebinding) nu primește nici pagina, nici datele.
         self.assertEqual(403, self.cere("GET", "/date", antete={"Host": "rau.example:80"})[0])

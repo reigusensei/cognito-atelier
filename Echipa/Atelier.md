@@ -30,6 +30,47 @@ Din clona de implementare, folosește interpretorul cu care rulează Cognito:
 
 Planul JSON are lista `fisiere`. Pentru fiecare intrare dă `cale` (destinație absolută și canonică), `sha256` (amprenta fișierului actual, de exemplu din `shasum -a 256`) și `nou` (fișierul complet aprobat, relativ la plan sau absolut). Include instrucțiunile din `AGENTS.md`, `Echipa/Coada/_comun.md` și cele ale lui Octopus, căile fixe din lansatoare și sarcinile din coadă care țintesc Echipa. Pentru o lucrare în atelier, actualizează `Dosar:` către atelier și păstrează `Schimbă:` relativ la acel dosar.
 
+### Pornirea cozii la autentificarea în macOS
+
+În Terminal, din contul tău, rulează comanda de mai jos o singură dată.
+
+```sh
+/bin/bash "$HOME/Desktop/Medicina/Atelier/Echipa/launchd/instaleaza.sh"
+```
+
+Agentul de utilizator pornește Pueue, benzile, veghea și panoul prin `porneste --fara-planificare`.
+Comanda ține veghea în prim-plan, păstrează setarea de lansare automată și nu adaugă lucrări la pornire.
+De la următoarea trecere, veghea planifică după setarea rămasă dinainte. Verifică daemonul și benzile
+la fiecare trecere (implicit la cinci minute), respectă oprirea din panou și notează repornirile în
+`Echipa/Stare.md`. Jurnalul agentului este în `Echipa/Coada/stare/launchd.log`.
+
+Instalarea afișează starea agentului, care se poate verifica și cu
+`launchctl print "gui/$(id -u)/ro.cognito.coada"`. Dacă ai Cognito în alt dosar, dă calea în
+`COGNITO_ROOT` înainte de instalare. Dezinstalezi agentul cu
+`/bin/bash "$HOME/Desktop/Medicina/Atelier/Echipa/launchd/dezinstaleaza.sh"`.
+Pentru mutarea Atelierului, dezinstalează agentul înainte și reinstalează-l din noul loc.
+
+Implicit, Pueue păstrează `pueue/` și `p.sock` în `Echipa/Coada/stare/`.
+Opțional, poți alege `COGNITO_STARE="$HOME/Library/Application Support/Cognito"`. La o coadă nouă,
+setează variabila la prima pornire sau direct în comanda de instalare de mai jos.
+
+```sh
+COGNITO_STARE="$HOME/Library/Application Support/Cognito" /bin/bash "$HOME/Desktop/Medicina/Atelier/Echipa/launchd/instaleaza.sh"
+```
+
+Pentru o coadă existentă, așteaptă să se termine lucrările, dezinstalează agentul dacă e instalat și
+oprește Pueue cu `pueue -c "$HOME/Desktop/Medicina/Atelier/Echipa/Coada/stare/pueue.yml" shutdown`.
+Copiază directorul `pueue/` în destinația aleasă, fără să copiezi socketul, și redenumește
+`pueue.yml` în `pueue.yml.inainte`. Instalează cu variabila de mai sus. Prima pornire scrie
+configurația nouă în `Echipa/Coada/stare/pueue.yml`; comenzile ulterioare folosesc căile din ea.
+Ține copia veche pentru revenire. Pentru o mutare a Atelierului cu `muta_atelier.py`, readu mai întâi
+Pueue la locația implicită, cu daemonul oprit și starea curentă copiată înapoi.
+
+Veghea comprimă jurnalele lucrărilor publicate de peste șapte zile și lasă ultimele 200 de rânduri
+din fiecare în `<nume>.coada.log`. După 24 de ore poate șterge copiile de bază ale unei lucrări cu
+import publicat. Curățenia așteaptă încheierea importurilor pendinte. Stare.md și panoul afișează
+spațiul ocupat de `Echipa/Coada/stare/` și ultima curățenie care a prelucrat fișiere.
+
 ### Legăturile MCP după mutare
 
 Include configurările în planul mutării. Exemplele folosesc căile implicite de pe Mac-ul lui Andrei.

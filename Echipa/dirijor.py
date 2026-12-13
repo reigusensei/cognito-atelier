@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 import difflib
 import errno
 import fcntl
+import gzip
 import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -2713,9 +2714,19 @@ class Dirijor:
     def stare_daemon(self):
         return json.loads(self.pueue("status", "--json"))
 
+    def director_pueue(self):
+        # Configurația este comună panoului, veghei, comenzilor din Terminal și callbackului Pueue.
+        try:
+            for linie in self.config.read_text(encoding="utf-8").splitlines():
+                if linie.startswith("  pueue_directory: "):
+                    return Path(json.loads(linie.split(": ", 1)[1]))
+        except (FileNotFoundError, ValueError):
+            pass
+        return self.stari / "pueue"
+
     def pid_pueue_viu(self):
         try:
-            pid = int((self.stari / "pueue" / "pueue.pid").read_text())
+            pid = int((self.director_pueue() / "pueue.pid").read_text())
         except (FileNotFoundError, ValueError):
             return False
         return pid > 0 and proces_viu(pid)
@@ -2727,15 +2738,20 @@ class Dirijor:
         with lacat(self.stari / "pueue_pornire.lock"):
             if (self.stari / "servicii-oprite").exists():
                 raise RuntimeError(f"Serviciile sunt oprite pentru mutare în {self.echipa}.")
+            cale = os.environ.get("COGNITO_STARE")
+            baza = Path(cale).expanduser().resolve() if cale else self.stari
+            if cale and self.config.exists() and self.director_pueue() != baza / "pueue":
+                raise RuntimeError(f"COGNITO_STARE diferă de {self.config}. Vezi mutarea Pueue în Atelier.md.")
             if not self.config.exists():
+                baza.mkdir(mode=0o700, parents=True, exist_ok=True)
                 callback = shlex.join(self.cli + ["_stare"])
                 scrie(self.config, "shared:\n"
-                      f"  pueue_directory: {json.dumps(str(self.stari / 'pueue'))}\n"
-                      f"  unix_socket_path: {json.dumps(str(self.stari / 'p.sock'))}\n"
+                      f"  pueue_directory: {json.dumps(str(baza / 'pueue'))}\n"
+                      f"  unix_socket_path: {json.dumps(str(baza / 'p.sock'))}\n"
                       f"daemon:\n  callback: {json.dumps(callback)}\n")
             try:
                 return self.stare_daemon()
-            except RuntimeError as e:
+            except (RuntimeError, subprocess.TimeoutExpired) as e:
                 if acces_pueue_refuzat(e) or self.pid_pueue_viu():
                     raise
             # Lipsa socketului poate ascunde un sandbox care interzice bind(). Proba are o cale
@@ -2751,7 +2767,7 @@ class Dirijor:
             for _ in range(25):
                 try:
                     return self.stare_daemon()
-                except RuntimeError:
+                except (RuntimeError, subprocess.TimeoutExpired):
                     time.sleep(0.2)
             raise RuntimeError(f"Pueue nu a pornit. Vezi {self.stari / 'pueue.log'}.")
 
@@ -4043,7 +4059,14 @@ class Dirijor:
         plan.sort(key=lambda nr: not self.sarcina(nr).prioritate)      # stabil: apoi după număr
         return plan, gata
 
-    def porneste(self):
+    def porneste(self, fara_planificare=False):
+        if fara_planificare:
+            self.stari.mkdir(mode=0o700, parents=True, exist_ok=True)
+            # launchd ține veghea în prim-plan, în afara arborelui daemonului pe care îl supraveghează.
+            with lacat_liber(self.stari / "veghe-serviciu.lock") as liber:
+                if liber:
+                    self.veghe(serviciu=True)
+            return
         self.verifica_pauza()
         trecut, mesaj = self.verifica_datele()
         if trecut is False:
@@ -4099,7 +4122,8 @@ class Dirijor:
         """Cât e pornit modul automat: exact o veghe, pe codul de pe disc. O veghe pornită înaintea ultimei
         schimbări a lui dirijor.py (și care nu s-a repornit singură) e oprită și înlocuită. Rulează la
         `porneste` și la sfârșitul fiecărei sarcini (callbackul Pueue, `_stare`)."""
-        if not (self.stari / "automat").exists() or (self.echipa / "PAUZA").is_file():
+        if (not (self.stari / "automat").exists() or (self.echipa / "PAUZA").is_file()
+                or self.veghe_serviciu_activa()):
             return
         with lacat(self.stari / "veghe_pornire.lock"):
             status = self.porneste_daemon()
@@ -4155,7 +4179,40 @@ class Dirijor:
         self.stare()
         return True
 
-    def veghe(self):
+    def veghe_serviciu_activa(self):
+        cale = self.stari / "veghe-serviciu.lock"
+        return cale.is_file() and not lacat_liber_acum(cale)
+
+    def asigura_daemon_veghe(self, prima=False):
+        """Verifică daemonul și benzile, pe rând cu pornirea și oprirea din panou."""
+        with lacat(self.stari / "coada.lock"):
+            if (self.stari / "servicii-oprite").exists():
+                return None
+            intrerupt = False
+            if prima and not self.config.is_file():
+                stare = self.porneste_daemon()
+            else:
+                try:
+                    stare = self.stare_daemon()
+                except (RuntimeError, subprocess.TimeoutExpired) as e:
+                    if acces_pueue_refuzat(e):
+                        raise
+                    stare = self.porneste_daemon()
+                    intrerupt = True
+            oprita = self.panou_oprit() or (self.echipa / "PAUZA").is_file()
+            if not oprita:
+                if prima or intrerupt:
+                    self.pregateste_grupuri(stare)
+                for nume, grup in stare["groups"].items():
+                    if grup.get("status") == "Paused":
+                        self.pueue("start", "--group", nume)
+            if intrerupt:
+                scrie(self.stari / "coada-repornita.txt", ora_locala().strftime("%d.%m.%Y %H:%M:%S %z") + "\n")
+        if intrerupt and not prima:
+            self.stare()
+        return stare
+
+    def veghe(self, serviciu=False):
         """Verificarea periodică: ia sarcinile noi și pe cele ieșite din limită, cât e pornit modul automat.
         Când dirijor.py se schimbă pe disc, veghea se repornește pe loc pe codul nou (exec, același job Pueue).
         Sarcina 68 (defectul 7): nicio eroare a unei treceri și niciun dirijor.py lipsă o clipă (checkout, rebase)
@@ -4168,42 +4225,48 @@ class Dirijor:
             scrie(self.stari / "veghe.json", json.dumps({"pid": os.getpid(), "cod": cod, "pornita": time.time()})
                   + "\n")
         respins = None
-        while (self.stari / "automat").exists():
+        prima = serviciu
+        while serviciu or ((self.stari / "automat").exists() and not self.veghe_serviciu_activa()):
             try:
-                with lacat(self.stari / "veghe.lock"):
+                if not (self.stari / "servicii-oprite").exists():
+                    verifica_daemon = serviciu or self.config.is_file()
+                    date_pueue = None
                     try:
-                        gata = self.recupereaza_importul_intrerupt()
-                    except Exception as e:
-                        gata = False
-                        print(f"Veghe (recuperare import): {type(e).__name__}: {e}", flush=True)
-                    if not (self.stari / "automat").exists():
-                        return
-                    if gata:
-                        # Veghea pune înapoi scrierile din jurnale vechi și salvează rotirile rămase.
+                        if verifica_daemon:
+                            date_pueue = self.asigura_daemon_veghe(prima)
+                    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
+                        if prima:
+                            raise
+                        print(f"Veghe (Pueue): {e}", flush=True)
+                    with lacat(self.stari / "veghe.lock"):
                         try:
-                            self.roteste_la_veghe()
-                        except Exception as e:
-                            print(f"Veghe (jurnal): {type(e).__name__}: {e}", flush=True)
-                    try:
-                        self.improspateaza_tabloul()
-                    except Exception as e:           # planificarea merge mai departe, pe tabloul care este
-                        print(f"Veghe (tablou): {type(e).__name__}: {e}", flush=True)
-                    self.planifica()
-                    if self.config.is_file():
-                        self.urmareste_repausul(self.stare_daemon())
-                self.urmareste_agentii_liberi()
-                self.asigura_panou()
+                            curatat = self.curata_stari()
+                        except OSError as e:
+                            curatat = False
+                            print(f"Veghe (curățenie): {e}", flush=True)
+                        if prima or curatat:
+                            self.stare()
+                        if not prima and not self.panou_oprit() and (self.stari / "automat").exists():
+                            self.trecere_automata(verifica_daemon, date_pueue is not None)
+                    if not prima and (self.stari / "automat").exists():
+                        self.urmareste_agentii_liberi()
+                    self.asigura_panou()
+                    prima = False
             except Exception as e:                  # veghea trăiește; eroarea rămâne în jurnalul jobului
+                if prima:
+                    raise
                 print(f"Veghe: {type(e).__name__}: {e}", flush=True)
             termen = time.time() + VEGHE
             while (ramas := termen - time.time()) > 0:
                 time.sleep(min(PAS_VEGHE, ramas))
+                if not serviciu and self.veghe_serviciu_activa():
+                    return
                 try:
                     st = SCRIPT.stat()
                 except OSError:
                     continue                         # lipsește o clipă: rămân pe codul meu
                 if st.st_mtime_ns in (cod, respins):
-                    if self.import_pendinte():
+                    if not prima and (self.stari / "automat").exists() and self.import_pendinte():
                         break
                     continue
                 nou = self.cod_nou_pe_disc(cod)
@@ -4212,8 +4275,32 @@ class Dirijor:
                         respins = st.st_mtime_ns     # nu se compilează sau nu se încarcă: nu reîncerc aceeași
                     continue
                 print("Veghe: dirijor.py s-a schimbat; repornesc pe codul nou.", flush=True)
-                sys.stdout.flush()
-                os.execv(sys.executable, [sys.executable, str(SCRIPT), "--dosar", str(self.radacina), "_veghe"])
+                args = ["porneste", "--fara-planificare"] if serviciu else ["_veghe"]
+                os.execv(sys.executable, [sys.executable, str(SCRIPT), "--dosar", str(self.radacina), *args])
+
+    def trecere_automata(self, verifica_daemon, daemon_viu):
+        try:
+            gata = self.recupereaza_importul_intrerupt()
+        except Exception as e:
+            gata = False
+            print(f"Veghe (recuperare import): {type(e).__name__}: {e}", flush=True)
+        if not (self.stari / "automat").exists():
+            return
+        if gata:
+            # Veghea pune înapoi scrierile din jurnale vechi și salvează rotirile rămase.
+            try:
+                self.roteste_la_veghe()
+            except Exception as e:
+                print(f"Veghe (jurnal): {type(e).__name__}: {e}", flush=True)
+        try:
+            self.improspateaza_tabloul()
+        except Exception as e:                       # planificarea merge mai departe, pe tabloul care este
+            print(f"Veghe (tablou): {type(e).__name__}: {e}", flush=True)
+        if verifica_daemon and not daemon_viu:
+            return
+        self.planifica()
+        if daemon_viu:
+            self.urmareste_repausul(self.stare_daemon())
 
     # --- Rotirea jurnalului (sarcina 154) -------------------------------------------------------
     def stare_jurnal(self):
@@ -6934,36 +7021,106 @@ class Dirijor:
             self.inchide_copia(s.nr, stare)
             self.curata_copii_sigur()
         try:
-            self.scurteaza_jurnalele()
+            self.curata_stari()
         except OSError as e:                         # curățenia nu oprește publicarea
-            print(f"Jurnalele vechi nu s-au scurtat: {e}", flush=True)
+            print(f"Stările vechi nu s-au curățat: {e}", flush=True)
         return 0
 
-    def scurteaza_jurnalele(self, zile=JURNALE_ZILE, randuri=JURNALE_RANDURI, acum=None):
-        """Sarcina 132: la sarcinile publicate de peste `zile` zile, fiecare jurnal de încercare (`<id>.log`)
-        devine `<id>.coada.log`, cu ultimele `randuri` rânduri, iar jurnalul întreg se șterge. stare.json,
-        rezultat.md, celelalte fișiere ale sarcinii, copii.json și stările din rădăcină nu se ating.
-        Întoarce lista jurnalelor scurtate."""
-        prag = (acum or time.time()) - zile * 86400
-        scurtate = []
+    def arhiveaza_log(self, log):
+        arhiva = log.with_name(log.name + ".gz")
+        coada = log.with_name(f"{log.stem}.coada.log")
+        temporar = arhiva.with_name(f".{arhiva.name}.{uuid4().hex}.tmp")
+        try:
+            with log.open("rb") as sursa, temporar.open("xb") as tinta:
+                with gzip.GzipFile(filename=log.name, fileobj=tinta, mode="wb", mtime=0) as comprimat:
+                    shutil.copyfileobj(sursa, comprimat)
+                tinta.flush()
+                os.fsync(tinta.fileno())
+            scrie_binar(coada, ultimele_randuri(log, JURNALE_RANDURI))
+            temporar.replace(arhiva)
+            fsync_dosar(log.parent)
+            log.unlink()
+        finally:
+            temporar.unlink(missing_ok=True)
+
+    def curatenie_stare(self):
+        try:
+            return obiect_sigur((self.stari / "curatenie.json").read_text(encoding="utf-8"))
+        except OSError:
+            return {}
+
+    def curata_stari(self, acum=None):
+        """Curăță stările publicate cel mult o dată pe oră, pe rând cu importurile."""
+        acum = time.time() if acum is None else acum
+        verificat = estimari.numar(self.curatenie_stare().get("verificat"))
+        if verificat is not None and 0 <= acum - verificat < 3600:
+            return False
+        with lacat_liber(self.stari / "curatenie.lock") as liber:
+            if not liber:
+                return False
+            stare = self.curatenie_stare()
+            verificat = estimari.numar(stare.get("verificat"))
+            if verificat is not None and 0 <= acum - verificat < 3600:
+                return False
+            banda = nullcontext(True) if self._date_tinut else lacat_liber(self.stari / "date.lock")
+            with banda as libera:
+                if not libera or self.import_pendinte() or (self.stari / "import_recuperare.json").exists():
+                    return False
+                loguri, baze = self.curata_fisiere_publicate(acum)
+            stare["verificat"] = acum
+            if loguri or baze:
+                stare["ultima"] = {"la": acum, "loguri": loguri, "baze": baze}
+            scrie(self.stari / "curatenie.json", json.dumps(stare) + "\n")
+        return bool(loguri or baze)
+
+    def curata_fisiere_publicate(self, acum):
+        loguri = baze = 0
         for nr, st in self.stari_sarcini().items():
-            publicat = st.get("publicat_la")
-            if st.get("faza") != "publicat" or not isinstance(publicat, (int, float)) or publicat > prag:
+            publicat = estimari.numar(st.get("publicat_la"))
+            if st.get("faza") != "publicat" or publicat is None or acum - publicat <= 86400:
                 continue
             dosar = self.marcaj(nr).parent
-            ids = {x.get("id") for x in (*st.get("incercari", []), *st.get("incercari_anterioare", []))}
-            ids.add(str(st.get("log", "")).removesuffix(".log"))
-            for log in dosar.glob("*.log"):
-                incercare = log.stem in ids or re.fullmatch(r"[0-9a-f]{32}", log.stem)
-                if log.name.endswith(".coada.log") or not incercare or not log.is_file():
+            if dosar.is_symlink() or self.marcaj(nr).is_symlink():
+                continue
+            import_copie = st.get("import_copie")
+            # Publicarea poate închide și o lucrare abandonată. Commitul predării atestă un import încheiat.
+            import_publicat = isinstance(import_copie, dict) and import_copie.get("commit")
+            for fisier in dosar.iterdir():
+                if fisier.is_symlink() or not fisier.is_file():
                     continue
-                coada = log.with_name(f"{log.stem}.coada.log")
-                scrie_binar(coada, ultimele_randuri(log, randuri))
-                log.unlink()
-                scurtate.append(log)
-        if scurtate:
-            print(f"Jurnale de încercare scurtate la ultimele {randuri} de rânduri: {len(scurtate)}.", flush=True)
-        return scurtate
+                try:
+                    if (acum - publicat > JURNALE_ZILE * 86400 and fisier.suffix == ".log"
+                            and not fisier.name.endswith(".coada.log")):
+                        self.arhiveaza_log(fisier)
+                        loguri += 1
+                    elif import_publicat and fisier.suffix in (".db", ".db-wal", ".db-shm"):
+                        fisier.unlink()
+                        baze += 1
+                except OSError as e:
+                    print(f"Curățenie ({fisier}): {e}", flush=True)
+        return loguri, baze
+
+    def spatiu_stari(self):
+        """Mărimea fișierelor din Coada/stare, fără a urma legăturile simbolice."""
+        octeti = 0
+        for director, _, fisiere in os.walk(self.stari):
+            for nume in fisiere:
+                try:
+                    info = (Path(director) / nume).lstat()
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISREG(info.st_mode):
+                    octeti += info.st_size
+        ultima = self.curatenie_stare().get("ultima")
+        text = f"Coada/stare ocupă {octeti / (1024 ** 2):.1f} MiB."
+        if isinstance(ultima, dict) and {"la", "loguri", "baze"} <= ultima.keys():
+            la = ora_locala(ultima["la"])
+            text += (f" Ultima curățenie la {la:%d.%m.%Y %H:%M} — "
+                     f"jurnale comprimate: {ultima['loguri']}, fișiere de bază șterse: {ultima['baze']}.")
+        else:
+            ultima = None
+            text += " Niciun fișier curățat până acum."
+        return {"octeti": octeti, "ultima": ultima, "text": text}
 
     def opreste_scrierea(self, s, stare, motiv):
         """Pasul de scriere se oprește nepublicat, cu posibile scrieri: ajunge la „De decis”."""
@@ -8391,7 +8548,7 @@ class Dirijor:
         veghe_pornita = grupuri.get("veghe", {}).get("status") != "Paused"
         vie = any("Running" in j["status"] or ("Queued" in j["status"] and veghe_pornita)
                   for j in (date.get("tasks") or {}).values() if j.get("label") == "veghe")
-        if not vie:
+        if not vie and not self.veghe_serviciu_activa():
             motive.append("veghea, care ia sarcinile noi și pe cele ieșite din limită, nu rulează")
         return motive
 
@@ -9664,7 +9821,7 @@ class Dirijor:
             except (RuntimeError, subprocess.SubprocessError, OSError) as e:
                 if acces_pueue_refuzat(e):
                     return None, None, False, e
-                instantaneu = self.stari / "pueue" / "state.json"
+                instantaneu = self.director_pueue() / "state.json"
                 date = json.loads(instantaneu.read_text(encoding="utf-8"))
                 moment = ora_locala(instantaneu.stat().st_mtime)
                 return date, f"stare salvată la {moment:%d.%m.%Y %H:%M:%S %z}", False, None
@@ -9779,6 +9936,15 @@ class Dirijor:
         date_pueue, ora_pueue, pueue_viu, eroare_pueue = pueue or self.citeste_pueue()
         # „De decis” vede coada blocată doar din starea de acum a lui Pueue, nu dintr-una salvată.
         randuri = [f"Actualizată la {acum:%d.%m.%Y %H:%M}.", ""]
+        spatiu = self.spatiu_stari()
+        self.tablou("spatiu_stari", spatiu)
+        randuri += [f"- {spatiu['text']}"]
+        try:
+            repornita = (self.stari / "coada-repornita.txt").read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            pass
+        else:
+            randuri += [f"- {repornita} · coada repornită după întrerupere."]
         self.tablou("pauza", (self.echipa / "PAUZA").is_file())
         if (self.echipa / "PAUZA").is_file():
             randuri += ["**Producția Cognito este în pauză.** Vezi `Echipa/PAUZA`.", ""]
@@ -9848,7 +10014,7 @@ class Dirijor:
                 stare_coada = ", ".join(f"{g} {st}" for g, st in benzi.items())
             joburi = sorted(date["tasks"].values(), key=lambda j: j["id"])
             coada = {}
-            veghe = False
+            veghe = self.veghe_serviciu_activa()
             for j in joburi:
                 nume = j.get("label")
                 status = j["status"]
@@ -10156,6 +10322,13 @@ class CererePanou(BaseHTTPRequestHandler):
                 pagina = PAGINA_PANOU.read_text(encoding="utf-8")
             except OSError:
                 return self.raspunde(500, {"eroare": "Lipsește panou.html."})
+            # Extinde antetul paginii cu o valoare care se actualizează odată cu tabloul.
+            pagina = pagina.replace('<p class="sec mic" id="incercari" hidden></p>',
+                                    '<p class="sec mic" id="incercari" hidden></p>'
+                                    '<p class="sec mic" id="spatiu-stari"></p>', 1)
+            pagina = pagina.replace("  antet();",
+                                    '  antet();\n  document.getElementById("spatiu-stari").textContent = '
+                                    'date.spatiu_stari?.text || "";', 1)
             pagina = pagina.replace("__COD_PANOU__", panou.cod).replace("__NONCE__", nonce)
             return self.raspunde(200, pagina.encode("utf-8"), "text/html; charset=utf-8", nonce)
         if cale == "/date":
@@ -10209,6 +10382,8 @@ def parser_cli():
     parser.add_argument("numere", nargs="*")
     parser.add_argument("--forteaza", action="store_true",
                         help="reia: după controlul tău, și o sarcină care poate avea scrieri")
+    parser.add_argument("--fara-planificare", action="store_true",
+                        help="porneste: ține veghea în prim-plan, fără să modifice modul automat sau să planifice la pornire")
     parser.add_argument("--fara-commit", action="store_true",
                         help="reia: sarcina al cărei commit în aplicație n-a mers merge mai departe fără el")
     parser.add_argument("--motiv", default="", help="Motivul închiderii, aprobării sau alegerii agentului.")
@@ -10223,6 +10398,8 @@ def parser_cli():
 def main():
     parser = parser_cli()
     a = parser.parse_args()
+    if a.fara_planificare and a.comanda != "porneste":
+        parser.error("--fara-planificare se folosește cu porneste.")
     try:
         d = Dirijor(a.dosar.expanduser().resolve())
     except AtelierGresit as e:
@@ -10233,7 +10410,7 @@ def main():
         if a.comanda == "adauga" and a.numere:
             d.adauga(a.numere)
         elif a.comanda == "porneste" and not a.numere:
-            d.porneste()
+            d.porneste(fara_planificare=a.fara_planificare)
         elif a.comanda == "reia" and len(a.numere) == 1:
             d.reia(a.numere[0], a.forteaza, a.fara_commit)
         elif a.comanda == "aproba" and len(a.numere) == 1:
