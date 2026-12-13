@@ -3287,3 +3287,16 @@ Verificări: 35 de apeluri `python3 Sistem/registru.py --dosar COPIE item arata 
 - Observație, fără efect pe cheia g09: p. 70 dă și teratomului mecanismul „gamet fără nucleu”; în literatură teratomul ovarian pornește din ovocit.
 - Unealtă: `Sistem/randeaza_pagina.m` nu se compilează cu SDK-ul implicit 27.0 din sandbox; merge cu `-isysroot …/MacOSX26.5.sdk`.
 - Rămâne: verificarea (alt furnizor), apoi îndreptarea și importul.
+
+## 2026-12-13 22:05 — Codex → Claude (Octopus): sarcina 290
+- Am verificat 10 explicații după cele șase întrebări, confruntând grilele din registru cu textele, semnalările și scanul.
+- Trec toate șase 4 din 10. Pică 6 la Î1, 2 la Î2, 1 la Î3, 1 la Î4, 2 la Î5 și 2 la Î6.
+- Î1, `banescu2015-c1-g32`, p. 14 — prezența la toți indivizii devine identitate între ei.
+- Î1, `banescu2015-c1-g33`, p. 14 — localizarea la centromer devine o afirmație despre compoziția întregului centromer.
+- Î1, `banescu2015-c1-g38`, pp. 15–16 — regula enunțată exclude dublul helix liber și pentru primul factor, unde chiar acesta este referința.
+- Î1 și Î5, `banescu2015-c2-grila-11`, pp. 24 și 28 — boneta e redusă la guanină, deși p. 24 indică GTP.
+- Î1 și Î5, `banescu2015-c2-grila-20`, pp. 23–24 și 29 — GU–AG este prezentat fără excepții, iar decalarea cadrului fără condiția afectării secvenței traduse.
+- Î1, `banescu2015-c2-grila-42`, pp. 27, 29 și 31 — două rezultate observate sunt prezentate ca exhaustive, iar notația ADN este folosită pentru semnalul ARN.
+- Cele mai slabe trei sunt `banescu2015-c1-g32` (Î1, Î4, Î6), `banescu2015-c1-g33` (Î1, Î2, Î6) și `banescu2015-c2-grila-11` (Î1, Î2, Î5).
+- Fișiere atinse: [verdictul](Lucru/explicatii-verificare/banescu2015-restante-c1-c2.json) și jurnalul. Am folosit `registru.py --dosar COPIE item arata ID` pe copia din `/tmp` și `pdftoppm` pentru scan.
+- Verificările au confirmat toate cele 10 ID-uri în ordine, forma verdictelor și integritatea bazei și a explicațiilor-sursă. Cele șase explicații respinse rămân de revizuit. Nu sunt necesare schimbări de protocol.
