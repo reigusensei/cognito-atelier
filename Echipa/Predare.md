@@ -7,14 +7,14 @@ Andrei formulează cererea o singură dată. Fișa păstrează cererea, traseul,
 Din `Cognito/`, o singură comandă deschide și parcurge fișa până la Andrei sau până la primul blocaj.
 
 ```bash
-python3 Echipa/predare.py deschide 'Verificarea fișei scurte' \
+COGNITO_ROOT=$HOME/Desktop/Medicina/Cognito python3 $HOME/Desktop/Medicina/Atelier/Echipa/predare.py deschide 'Verificarea fișei scurte' \
   --mesaj 'Identificați ce lipsește pentru ca predarea să poată fi verificată.' \
   --traseu codex,gemini,claude --fisier Echipa/Import/FISA.md --ruleaza
 ```
 
 Traseul implicit este Codex → Gemini → Claude → Andrei. Pentru o solicitare care cere un singur model, dă de exemplu `--traseu claude`. Firul se termină la Andrei. `--fisier` se poate repeta pentru extrase text din proiect. Fișa păstrează conținutul anexelor de la pornire. Expeditorul alege pasajele pe care le trimite celor din traseu.
 
-| Comandă după `python3 Echipa/predare.py` | Ce obții |
+| Comandă după `COGNITO_ROOT=$HOME/Desktop/Medicina/Cognito python3 $HOME/Desktop/Medicina/Atelier/Echipa/predare.py` | Ce obții |
 |---|---|
 | `lista --pentru andrei` | Fișele ajunse la Andrei și blocajele |
 | `lista --pentru claude` | Fișele aflate la Claude |
@@ -65,7 +65,7 @@ python3 -B Echipa/predare.py --dosar /tmp/cognito-proba verdict ID --de gemini \
 2. Consemnează ce ai verificat și pasul următor. Cu `--dovada CALE FRAGMENT` poți cita un pasaj exact dintr-o anexă a fișei. Comanda verifică destinatarul declarat, revizia și citatele. Interpretarea pasajului rămâne răspunderea modelului care predă.
 
 ```bash
-python3 Echipa/predare.py preda ID --de codex --revizie 0 \
+COGNITO_ROOT=$HOME/Desktop/Medicina/Cognito python3 $HOME/Desktop/Medicina/Atelier/Echipa/predare.py preda ID --de codex --revizie 0 \
   --rezumat 'Am verificat câmpurile fișei și am găsit o referință lipsă.' \
   --urmatorul-pas 'Verifică referința înainte de acceptarea fișei.'
 ```

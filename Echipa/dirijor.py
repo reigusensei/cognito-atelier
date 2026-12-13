@@ -3290,7 +3290,7 @@ class Dirijor:
         text = (f"Oprită de dirijor la {datetime.now():%d.%m.%Y %H:%M}: după sarcina {s.fisier.stem}, "
                 f"`python3 Sistem/registru.py verifica` a picat.\n\nUltima copie bună: {buna}.\n\n"
                 f"Eroarea:\n```\n{erori}\n```\n\nDirijorul nu restaurează singur. După decizie, șterge acest "
-                "fișier și rulează `python3 Echipa/dirijor.py porneste`.\n")
+                "fișier și rulează `COGNITO_ROOT=$HOME/Desktop/Medicina/Cognito python3 $HOME/Desktop/Medicina/Atelier/Echipa/dirijor.py porneste`.\n")
         pauza = self.echipa / "PAUZA"
         if pauza.is_file():
             text += "\n---\n" + pauza.read_text(encoding="utf-8")
@@ -7504,13 +7504,13 @@ class Dirijor:
         if isinstance(jurnal, dict):
             punct("jurnal", None, f"- **Rotirea jurnalului s-a oprit, fără commit** ({jurnal.get('la', '?')}): "
                   f"{jurnal.get('motiv', '?')} Rotirea e doar la cerere: după control, „Arhivează jurnalul acum” "
-                  "din panou sau `python3 Echipa/dirijor.py roteste-jurnalul` o reia (`--proba` arată doar ce ar "
+                  "din panou sau `COGNITO_ROOT=$HOME/Desktop/Medicina/Cognito python3 $HOME/Desktop/Medicina/Atelier/Echipa/dirijor.py roteste-jurnalul` o reia (`--proba` arată doar ce ar "
                   "muta).")
         vechi = self.jurnale_vechi_neprivite() if self.stari.is_dir() else []
         if vechi:
             punct("jurnal_vechi", None, "- **Cineva a scris într-un jurnal vechi, scos la rotire** ("
                   + ", ".join(f"`{x}`" for x in vechi) + "), iar veghea nu l-a pus încă înapoi. "
-                  "`python3 Echipa/dirijor.py roteste-jurnalul` îl pune înapoi în Jurnal.md.")
+                  "`COGNITO_ROOT=$HOME/Desktop/Medicina/Cognito python3 $HOME/Desktop/Medicina/Atelier/Echipa/dirijor.py roteste-jurnalul` îl pune înapoi în Jurnal.md.")
         pornita = (self.stari / "automat").exists() and not pauza.is_file()
         motive = self.coada_blocata(pueue) if pornita and pueue is not None else []
         repaus = self.urmareste_repausul(pueue) if pueue is not None and self.stari.is_dir() else None
@@ -7518,7 +7518,7 @@ class Dirijor:
             punct("repaus", None, f"- **Coada așteaptă:** {repaus['motiv']}. {repaus['actiune']}", **repaus)
         elif motive:
             punct("coada_blocata", None, "- **Coada e pornită, dar stă pe loc:** " + "; ".join(motive)
-                  + ". Din panou: „Repornește coada” (`python3 Echipa/dirijor.py porneste`).")
+                  + ". Din panou: „Repornește coada” (`COGNITO_ROOT=$HOME/Desktop/Medicina/Cognito python3 $HOME/Desktop/Medicina/Atelier/Echipa/dirijor.py porneste`).")
         if not getattr(self, "pueue_refuzat", False):
             for liber in self.urmareste_agentii_liberi():
                 punct("agent_liber", None, f"- **{liber['nume']} e liber de la {ora_scurta(liber['de_la'])}, cu cotă "
@@ -7592,7 +7592,7 @@ class Dirijor:
                 # Motivul are ultimele rânduri ale scriptului: nu se scurtează la 160 de caractere.
                 motiv = " ".join(str(st.get("motiv", "")).split()).rstrip(".")[:900]
                 punct("construire", nr, f"- `{self.eticheta(nr)}`: {motiv}. Se reia doar construirea cu "
-                      f"`python3 Echipa/dirijor.py reia {nr}`.")
+                      f"`COGNITO_ROOT=$HOME/Desktop/Medicina/Cognito python3 $HOME/Desktop/Medicina/Atelier/Echipa/dirijor.py reia {nr}`.")
             elif fel == "pornire":
                 # Sarcina 69: aplicația e instalată, dar proba ei de pornire a picat; ce a văzut, întreg.
                 vazut = "; ".join(f"{c.get('motiv', '?')} (jurnalul probei: `{c.get('log', '?')}`)"
@@ -7611,10 +7611,10 @@ class Dirijor:
                       + f"După ce rezolvi: din panou „Reia” (`reia {nr} --forteaza`) sau „Închide…”.")
             elif fel == "reia" and (st.get("oprita_de_andrei") or {}).get("de_andrei"):
                 punct("reia", nr, f"- `{self.eticheta(nr)}` a fost oprită de tine înainte să apuce să lucreze. "
-                      f"Se reia cu `python3 Echipa/dirijor.py reia {nr}`.", de_andrei=True)
+                      f"Se reia cu `COGNITO_ROOT=$HOME/Desktop/Medicina/Cognito python3 $HOME/Desktop/Medicina/Atelier/Echipa/dirijor.py reia {nr}`.", de_andrei=True)
             elif fel == "reia":
                 punct("reia", nr, f"- `{self.eticheta(nr)}` a eșuat fără scrieri ({motiv}). "
-                      f"Se reia cu `python3 Echipa/dirijor.py reia {nr}`.")
+                      f"Se reia cu `COGNITO_ROOT=$HOME/Desktop/Medicina/Cognito python3 $HOME/Desktop/Medicina/Atelier/Echipa/dirijor.py reia {nr}`.")
             elif isinstance(st.get("doar_citire_picata"), dict):
                 # Sarcina 159: fișierele numite întregi (motivul obișnuit se scurtează la 160 de caractere).
                 p = st["doar_citire_picata"]

@@ -17,9 +17,9 @@ Octopus execută cu acordul lui Andrei, după o probă nativă pe copie. Opreșt
 Din clona de implementare, folosește interpretorul cu care rulează Cognito:
 
 ```sh
-/usr/bin/python3 Echipa/muta_atelier.py muta --cognito /cale/Cognito --plan /cale/plan.json --proba
-/usr/bin/python3 Echipa/muta_atelier.py muta --cognito /cale/Cognito --plan /cale/plan.json
-/usr/bin/python3 Echipa/muta_atelier.py revino --cognito /cale/Cognito
+/usr/bin/python3 $HOME/Desktop/Medicina/Atelier/Echipa/muta_atelier.py muta --cognito /cale/Cognito --plan /cale/plan.json --proba
+/usr/bin/python3 $HOME/Desktop/Medicina/Atelier/Echipa/muta_atelier.py muta --cognito /cale/Cognito --plan /cale/plan.json
+/usr/bin/python3 $HOME/Desktop/Medicina/Atelier/Echipa/muta_atelier.py revino --cognito /cale/Cognito
 ```
 
 `--atelier` indică o destinație diferită de dosarul vecin `Atelier`. Folosește aceeași destinație la revenire. Cu `--porneste`, comanda pornește și lansarea automată după verificări. Fără opțiune, lansarea rămâne oprită. O pauză existentă se păstrează. După o eroare, repetă aceeași comandă sau rulează `revino`. Scriptul oprește serviciile inactive, păstrează Echipa veche și înregistrează pașii în `.git/cognito-atelier/`. La revenire restaurează Git înainte să pună fișierele vechi la loc și preia rezultatele noi. Sarcinile nepublicate cu antet incompatibil ajung în ciorne. Importurile deja publicate și datele de studiu se păstrează.

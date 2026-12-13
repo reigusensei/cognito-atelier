@@ -41,7 +41,7 @@ SOCKET = os.path.join(DOSAR, "mcp.sock")
 COD = os.path.join(DOSAR, "cod")
 UNELTE = os.path.join(DOSAR, "unelte.json")
 VERSIUNI = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
-OPRITA = "Coada e oprită; pornește-o din panou sau din Terminal (`python3 Echipa/dirijor.py panou`)."
+OPRITA = "Coada e oprită; pornește-o din panou sau din Terminal (`COGNITO_ROOT=$HOME/Desktop/Medicina/Cognito python3 $HOME/Desktop/Medicina/Atelier/Echipa/dirijor.py panou`)."
 TIMP_LEGATURA = 10                 # secunde pentru conectare și trimiterea cererii
 TIMP_APEL = 1000                   # o acțiune a panoului poate dura până la 900 s
 LIMITA_RASPUNS = 8 * 1024 * 1024
@@ -53,7 +53,7 @@ ADANCIME_MAXIMA = 32
 # iar apelurile de unelte simultane sunt cel mult LIMITA_APELURI; peste ea, refuz pe loc.
 LIMITA_CERERE_PANOU = 1024 * 1024
 LIMITA_APELURI = 8
-REFUZ = "Puntea refuză legătura cu panoul: %s. Pornește din nou panoul (`python3 Echipa/dirijor.py panou`)."
+REFUZ = "Puntea refuză legătura cu panoul: %s. Pornește din nou panoul (`COGNITO_ROOT=$HOME/Desktop/Medicina/Cognito python3 $HOME/Desktop/Medicina/Atelier/Echipa/dirijor.py panou`)."
 
 
 def constanta_nefinita(nume):

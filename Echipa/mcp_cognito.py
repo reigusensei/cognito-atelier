@@ -15,7 +15,7 @@ unealtă, chiar chemată. Sesiunile Codex din coadă îl primesc așa de la diri
 legat); Codex de mână se leagă cu `--doar-citire` în ~/.codex/config.toml. Sesiunile Claude Code din coadă pornesc
 fără niciun server MCP (`--strict-mcp-config`). Întregi rămân puntea (Octopus, din Claude Desktop) și panoul.
 
-    python3 Echipa/mcp_cognito.py [--dosar CALE_COGNITO] [--doar-citire]
+    COGNITO_ROOT=$HOME/Desktop/Medicina/Cognito python3 $HOME/Desktop/Medicina/Atelier/Echipa/mcp_cognito.py [--dosar CALE_COGNITO] [--doar-citire]
 
 Legarea (merge din Claude Desktop și Claude Code de pe Mac; din browser, claude.ai, nu: acolo nu există stdio).
 Claude Code, o dată, pentru toate proiectele:
