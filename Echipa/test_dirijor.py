@@ -24,6 +24,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import atelier_db
 import dirijor
 from test_sprijin import ECHIPA_SURSA, FARA_SISTEM, SISTEM, init_git
 from dirijor import COLOANE_VECHI, Dirijor, SCRIPT, VERDICTE, aplica_corectie, reluare_la
@@ -235,7 +236,7 @@ class PueueSimulat:
             self.urmator += 1
             self.tasks[str(self.urmator)] = {"id": self.urmator, "label": args[args.index("--label") + 1],
                                              "group": args[args.index("--group") + 1], "dependencies": dupa,
-                                             "status": {"Queued": {}}}
+                                             "command": args[-1], "status": {"Queued": {}}}
             return str(self.urmator)
         if args[:2] == ("status", "--json"):
             return json.dumps({"groups": {}, "tasks": self.tasks})
@@ -626,6 +627,181 @@ print(json.dumps(dict(model='apis-local-v2:latest', pagini=[{{'pagina': 7}}], se
         self.d.config.write_text("")                            # daemonul cozii „există”
         return p, (patch.object(self.d, "porneste_daemon", side_effect=p.status),
                    patch.object(self.d, "pueue", side_effect=p), patch.object(self.d, "stare"))
+
+    def test_322_aceeasi_zi_in_ambele_moduri(self):
+        def zi(sqlite, radacina):
+            d = Dirijor(radacina)               # pregătirea copiei se face înainte să activăm comutatorul
+            d.stari.mkdir(parents=True)
+            (d.coada / "_comun.md").write_text("Reguli de probă.\n")
+            init_git(radacina)
+            (radacina / ".git/info/exclude").write_text("apeluri\nEchipa/Coada/stare/\n*.lock\n")
+            for nr, agent, dep in (("1", "codex", ""), ("2", "agy", "1"), ("3", "claude", ""),
+                                  ("4", "codex", "2"), ("5", "agy", "4")):
+                (d.coada / f"{nr}-proba.md").write_text(
+                    f"Lucrător: {agent}\nEfort: high\nDosar: {radacina}\nDepinde de: {dep}\n\n# Probă\n")
+            if sqlite:
+                atelier_db.importa(d.stari, d.echipa / "Consum.tsv")
+                with patch.dict(os.environ, {"COGNITO_ATELIER_DB": "1"}):
+                    d = Dirijor(radacina)
+            (d.stari / "automat").touch()
+            d.config.write_text("")
+            p = PueueSimulat()
+            t = [1797000000.0]
+            rulare_reala = subprocess.run
+            istoric = []
+            mod = ["succes"]
+            asteptari = {}
+            apeluri = radacina / "apeluri"
+
+            def lanseaza(argv, **kwargs):
+                if str(argv[0]) in ("codex", "claude", "agy"):
+                    t[0] += 60
+                    if mod[0] == "opreste":
+                        raise dirijor.OpritaDeAndrei("Oprire în probe", True)
+                return rulare_reala(argv, **kwargs)
+
+            def executa(nr, ora, mod_agent="succes", amana=False):
+                t[0] = ora
+                mod[0] = mod_agent
+                job = p.job(f"{nr}-proba")
+                self.assertIn(job, p.gata())
+                p.porneste(job)
+                d.banda_curenta = "lucru"
+                token = p.tasks[job]["command"].split(" --executie ")[1] if sqlite else None
+
+                def lucrare():
+                    if mod_agent == "opreste":
+                        with self.assertRaises(dirijor.OpritaDeAndrei):
+                            d.ruleaza(nr, amana=True)
+                    else:
+                        self.assertEqual(d.ruleaza(nr, amana=True), 0)
+
+                with d.executie_sqlite(nr, token) as continua, patch.dict(os.environ, {"COGNITO_PROBA": mod_agent}):
+                    self.assertTrue(continua)
+                    if amana:
+                        with patch.object(d, "ia_agentul", return_value=False):
+                            lucrare()
+                    else:
+                        lucrare()
+                p.termina(job)
+                st = d.citeste_stare(nr)
+                istoric.append((nr, st.get("faza"), st.get("reluare")))
+                d.planifica()
+                d.banda_curenta = None
+
+            with contextlib.ExitStack() as stiva:
+                for petic in (
+                    patch.object(d, "porneste_daemon", side_effect=p.status),
+                    patch.object(d, "pueue", side_effect=p),
+                    patch.object(d, "stare"),
+                    patch.object(d, "lucreaza_in_copie", return_value=False),
+                    patch.object(d, "comite_codex", return_value=None),
+                    patch.object(d, "comite_raportul", return_value=None),
+                    patch.object(d, "curata_copii_sigur"),
+                    patch.object(dirijor, "tyto_deschis", return_value=False),
+                    patch.object(dirijor.time, "time", side_effect=lambda: t[0]),
+                    patch.object(dirijor.subprocess, "run", side_effect=lanseaza),
+                    patch.dict(os.environ, {"COGNITO_PROBA_APELURI": str(apeluri)}),
+                ):
+                    stiva.enter_context(petic)
+                baza_timp = t[0]
+                d.noteaza_limita("claude", baza_timp + 1200, "3")
+                d.planifica()
+                if sqlite:
+                    self.assertEqual([j["label"] for j in p.tasks.values()], ["1-proba"])
+                executa("1", baza_timp + 60, amana=True)
+                executa("1", baza_timp + 120, "429")
+                self.assertEqual(d.citeste_stare("1")["faza"], "limita")
+                self.assertTrue(d.citeste_stare("1")["supraincarcare"])
+                self.assertNotIn("codex", d.limite())
+                t[0] = baza_timp + 720
+                d.planifica()
+                executa("1", baza_timp + 780)
+                executa("2", baza_timp + 900)
+                executa("4", baza_timp + 1020, "opreste")
+                t[0] = baza_timp + 1260
+                d.planifica()
+                executa("3", baza_timp + 1320)
+                for nr in ("1", "2", "3", "4", "5"):
+                    a = d.citeste_asteptarea(nr)
+                    if a:
+                        asteptari[nr] = (a["de_la"], a["curent"][0])
+            if sqlite:
+                self.assertTrue(all(not j["dependencies"] for j in p.tasks.values()))
+                self.assertEqual(p.scoase, [])
+                self.assertEqual(d.baza_atelier.executii(), {})
+                self.assertEqual(d.baza_atelier.citeste("PRAGMA integrity_check")[0][0], "ok")
+                self.assertFalse((d.stari / "1/stare.json").exists())
+                self.assertFalse((d.echipa / "Consum.tsv").exists())
+            stari = {nr: d.citeste_stare(nr).get("faza") for nr in ("1", "2", "3", "4", "5")}
+            with d.sursa_consum().open(encoding="utf-8") as f:
+                consum = [{k: v for k, v in r.items() if k != "incercare"}
+                          for r in csv.DictReader(f, delimiter="\t")]
+            return stari, istoric, asteptari, consum
+
+        rezultate = [zi(sqlite, self.dosar / cale) for sqlite, cale in ((False, "fisiere"), (True, "baza"))]
+        self.assertEqual(rezultate[0], rezultate[1])
+        self.assertEqual(rezultate[1][0], {"1": "publicat", "2": "publicat", "3": "publicat",
+                                          "4": "neconfirmat", "5": None})
+
+    def test_322_recupereaza_idul_dupa_eroarea_la_trimitere(self):
+        self.sarcina("1")
+        atelier_db.importa(self.d.stari, self.d.echipa / "Consum.tsv")
+        with patch.dict(os.environ, {"COGNITO_ATELIER_DB": "1"}):
+            self.d = Dirijor(self.dosar)
+        p, peticuri = self.coada_simulata()
+        (self.d.stari / "automat").touch()
+        with contextlib.ExitStack() as stiva:
+            for x in peticuri:
+                stiva.enter_context(x)
+            with patch.object(self.d.baza_atelier, "trimisa", side_effect=RuntimeError("întrerupere")):
+                with self.assertRaisesRegex(RuntimeError, "întrerupere"):
+                    self.d.planifica()
+            id_ = p.job("1-proba")
+            self.assertIsNone(self.d.baza_atelier.executii()["1"]["pueue_id"])
+            self.assertEqual(self.d.planifica(), [])
+            self.assertEqual(self.d.baza_atelier.executii()["1"]["pueue_id"], id_)
+            self.assertEqual(len(p.tasks), 1)
+            p.porneste(id_)
+            token = self.d.baza_atelier.executii()["1"]["token"]
+            self.assertTrue(self.d.baza_atelier.revendica("1", token, "lucru"))
+            p.tasks[id_]["status"] = {"Done": {"result": "Killed"}}
+            self.assertEqual(self.d.planifica(), [])
+            self.assertEqual(self.d.citeste_stare("1")["faza"], "neconfirmat")
+            self.assertEqual(self.d.baza_atelier.executii(), {})
+
+    def test_322_adaugarea_manuala_publica_in_banda_de_date_inaintea_dependentului(self):
+        self.sarcina("1", "agy", extra="Tip: verificare\nProfil: proba\n")
+        self.sarcina("2", "claude", dupa="1")
+        atelier_db.importa(self.d.stari, self.d.echipa / "Consum.tsv")
+        with patch.dict(os.environ, {"COGNITO_ATELIER_DB": "1"}):
+            self.d = Dirijor(self.dosar)
+
+        p, peticuri = self.coada_simulata()
+        with contextlib.ExitStack() as stiva:
+            for x in (*peticuri, patch.object(dirijor, "tyto_deschis", return_value=False)):
+                stiva.enter_context(x)
+            self.assertEqual(self.d.adauga(["2"]), ["1"])
+            self.assertEqual(self.d.baza_atelier.cerute(), {"1", "2"})
+            for faza, eticheta, banda, urmatoarea in (
+                ("produs", "1-proba", "lucru", ["1"]),
+                ("publicat", "1-proba" + dirijor.SUFIX_SCRIERE, "date", ["2"]),
+                ("publicat", "2-proba", "lucru", []),
+            ):
+                id_ = p.job(eticheta)
+                nr = eticheta[0]
+                self.assertEqual(p.tasks[id_]["dependencies"], [])
+                p.porneste(id_)
+                self.d.banda_curenta = banda
+                token = self.d.baza_atelier.executii()[nr]["token"]
+                with self.d.executie_sqlite(nr, token) as continua:
+                    self.assertTrue(continua)
+                    self.d.salveaza(nr, {"faza": faza})
+                p.termina(id_)
+                self.assertEqual(self.d.planifica(), urmatoarea)
+            self.assertEqual(self.d.baza_atelier.cerute(), set())
+            self.assertEqual(self.d.baza_atelier.executii(), {})
+            self.assertEqual(p.scoase, [])
 
     def test_131_amanarea_scoate_joburile_de_dupa_ea(self):
         self.sarcina("1")

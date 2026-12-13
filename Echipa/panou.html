@@ -413,6 +413,15 @@ dialog pre {
 .jurnal-rand { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-top: 14px; }
 dialog .butoane { display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px; }
 
+#panou-pagini { display: flex; gap: 20px; margin: 20px 0 0; }
+#panou-pagini[hidden] { display: none; }
+#panou-pagini a { color: inherit; text-underline-offset: 4px; }
+#panou-pagini a[aria-current="page"] { font-weight: 700; }
+.statistici-tabel { overflow-x: auto; margin: 12px 0 22px; }
+.statistici-tabel table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.statistici-tabel th, .statistici-tabel td { text-align: left; padding: 8px 12px; }
+.statistici-tabel thead th { border-bottom: 1px solid currentColor; }
+.statistici-tabel tbody th { font-weight: 500; }
 @media (max-width: 640px) {
   main { padding: 20px 16px 56px; }
   header { padding: 16px 18px; }
@@ -437,7 +446,12 @@ dialog .butoane { display: flex; justify-content: flex-end; gap: 12px; margin-to
     </div>
   </header>
   <div id="mesaj" hidden></div>
+  <nav id="panou-pagini" aria-label="Pagini" hidden>
+    <a id="pagina-coada" href="#coada">Coada</a>
+    <a id="pagina-statistici" href="#statistici">Statistici</a>
+  </nav>
 
+  <div id="vedere-coada">
   <h2 class="sectiune-decizii">De făcut de tine</h2>
   <div id="de-facut" class="lista"></div>
 
@@ -457,6 +471,11 @@ dialog .butoane { display: flex; justify-content: flex-end; gap: 12px; margin-to
     <p class="sec mic">Jurnalul echipei: intrările mai vechi de 7 zile se mută în arhivă doar când ceri tu.</p>
     <button id="buton-jurnal" type="button">Arhivează jurnalul acum</button>
   </div>
+  </div>
+  <section id="statistici" aria-labelledby="titlu-statistici" hidden>
+    <h2 id="titlu-statistici">Statistici</h2>
+    <div id="statistici-date"></div>
+  </section>
 </main>
 
 <dialog id="confirma">
@@ -839,8 +858,50 @@ function antet() {
   p.textContent = inc ? "Încercările tale: " + inc.azi + " azi · " + inc.sapte_zile + " în 7 zile" : "";
 }
 
+function tabelStatistici(antet, randuri) {
+  return el("div", { class: "statistici-tabel" }, el("table", {},
+    el("thead", {}, el("tr", {}, ...antet.map(x => el("th", { scope: "col" }, x)))),
+    el("tbody", {}, ...randuri.map(([nume, ...date]) => el("tr", {},
+      el("th", { scope: "row" }, nume), ...date.map(x => el("td", {}, x)))))));
+}
+
+function statistici() {
+  const d = date?.statistici;
+  if (!d) return;
+  const activa = globalThis.location?.hash === "#statistici";
+  document.getElementById("panou-pagini").hidden = false;
+  document.getElementById("vedere-coada").hidden = activa;
+  document.getElementById("statistici").hidden = !activa;
+  document.getElementById("pagina-statistici").setAttribute("aria-current", activa ? "page" : "false");
+  document.getElementById("pagina-coada").setAttribute("aria-current", activa ? "false" : "page");
+  if (!activa) return;
+  const format = x => x == null ? "—" : numar(x);
+  const din = (n, total) => format(n) + " din " + format(total);
+  const distributie = d => [format(d.mediana), format(d.p95), format(d.n)];
+  const v = d.verificator, t = d.tokeni;
+  document.getElementById("statistici-date").replaceChildren(
+    el("h3", {}, "Durată și așteptare pe fel de lucrare"),
+    tabelStatistici(["Fel", "Durată mediană (min)", "Durată p95 (min)", "Durate măsurate",
+      "Așteptare mediană (min)", "Așteptare p95 (min)", "Așteptări măsurate"],
+      d.feluri.map(r => [r.fel, ...distributie(r.durata), ...distributie(r.asteptare)])),
+    el("h3", {}, "Reușită pe agent"),
+    tabelStatistici(["Agent", "Rulări", "Reușite din cele cu rezultat", "Lucrări publicate"],
+      d.agenti.map(a => [a.agent, format(a.rulari), din(a.reusite, a.cu_rezultat), format(a.publicate)])),
+    el("h3", {}, "Tokeni pe rezultat acceptat"),
+    el("p", {}, format(t.pe_rezultat) + " tokeni în medie, cu consum complet pentru " +
+      din(t.masurate, t.publicate) + " lucrări publicate."),
+    el("h3", {}, "Constatările verificatorului"),
+    el("p", {}, !v.lucrari ? "Nu sunt încă verificări înregistrate." :
+      format(v.constatari ?? 0) + " grile cu o cheie diferită sau un verdict nefavorabil, în " +
+      din(v.lucrari_cu_constatari_masurate ?? 0, v.lucrari) + " verificări cu date. " +
+      din(v.arbitraj, v.grile) + " grile trimise la arbitraj."));
+}
+
+globalThis.addEventListener?.("hashchange", statistici);
+
 function deseneaza() {
   antet();
+  statistici();
   document.getElementById("de-facut").replaceChildren(...deFacut());
   document.getElementById("agenti").replaceChildren(...agenti());
   rtk();

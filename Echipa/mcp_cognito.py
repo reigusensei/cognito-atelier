@@ -190,7 +190,7 @@ def unealta(nume, titlu, descriere, proprietati=None, obligatorii=(), citire=Tru
 
 UNELTE = [
     unealta("stare", "Starea cozii",
-            "Tabloul cozii Cognito (tablou.json): agenții și cotele lor, coada, ce așteaptă decizia lui Andrei, "
+            "Tabloul cozii Cognito: agenții și cotele lor, coada, ce așteaptă decizia lui Andrei, "
             "ultimele lucrări și ciornele. Răspunsul arată vechimea tabloului salvat.",
             {"reimprospateaza": {"type": "boolean", "description": "Acceptată pentru compatibilitate. "
                                                                 "Unealta citește tabloul salvat."}},
@@ -334,10 +334,7 @@ class Cognito:
 
     # --- citire ------------------------------------------------------------------------------
     def vechime_tablou(self):
-        try:
-            return time.time() - (self.d.stari / "tablou.json").stat().st_mtime
-        except OSError:
-            return None
+        return self.d.vechime_tablou()
 
     def reimprospateaza(self, forteaza=False):
         """Rescrie tablou.json prin `dirijor.py stare` dacă e mai vechi de 30 s. Întoarce o notă la eșec."""
@@ -365,6 +362,8 @@ class Cognito:
             raise EroareUnealta("Nu există încă un tablou salvat. Cere-i lui Octopus sau lui Andrei să-l "
                                 "actualizeze din panou sau cu `dirijor.py stare`.")
         date["ciorne"] = self.d.ciorne()
+        if self.d.baza_atelier:
+            date["statistici"] = self.d.baza_atelier.statistici()
         vechime = self.vechime_tablou()
         date["vechime_secunde"] = None if vechime is None else max(0, round(vechime))
         if not nota and vechime is not None and vechime >= VECHIME_MAXIMA:
@@ -381,6 +380,14 @@ class Cognito:
         return date
 
     def fisier_sarcina(self, nr):
+        if self.d.baza_atelier:
+            rand = self.d.baza_atelier.sarcina(nr)
+            if rand:
+                if rand["eroare_antet"]:
+                    raise EroareUnealta(rand["eroare_antet"])
+                return "coada", [self.d.coada / rand["fisier"]]
+            gasite = sorted((self.d.coada / "ciorne").glob(f"{nr}-*.md"))
+            return ("ciorne", gasite) if gasite else (None, [])
         for loc, dosar in (("coada", self.d.coada), ("ciorne", self.d.coada / "ciorne")):
             gasite = sorted(dosar.glob(f"{nr}-*.md"))
             if gasite:
@@ -403,13 +410,20 @@ class Cognito:
         if len(gasite) > 1:
             raise EroareUnealta(f"Sarcina {nr} are mai multe fișiere: {', '.join(f.name for f in gasite)}.")
         f = gasite[0]
-        antet, titlu = [], None
-        for linie in f.read_text(encoding="utf-8").splitlines():
-            if titlu is None and linie.lstrip().startswith("#"):
-                titlu = linie.lstrip("# ").strip()
-                break
-            if linie.strip():
-                antet.append(linie.rstrip())
+        din_baza = self.d.baza_atelier and loc == "coada"
+        if din_baza:
+            date = self.d.baza_atelier.sarcina(nr)
+            antet = [f"{k}: {v}" for k, v in dirijor.atelier_db.obiect(date["antet"], {}).items()]
+            titlu = date["titlu"]
+        else:
+            antet, titlu = [], None
+            with f.open(encoding="utf-8") as intrare:
+                for linie in intrare:
+                    if linie.lstrip().startswith("#"):
+                        titlu = linie.lstrip("# ").strip()
+                        break
+                    if linie.strip():
+                        antet.append(linie.rstrip())
         st = self.d.citeste_stare(nr) if loc == "coada" else {}
         stare = {}
         for cheie, valoare in st.items():
@@ -430,7 +444,7 @@ class Cognito:
         motiv = asteapta = None
         avertismente = []
         try:
-            lucrare = self.d.sarcina_din_fisier(nr, f)
+            lucrare = self.d.sarcina(nr) if din_baza else self.d.sarcina_din_fisier(nr, f)
             avertismente = self.d.verifica_antet(lucrare)
             asteapta = self.d.asteapta_productia(lucrare) if st.get("faza") != "publicat" else None
         except ValueError as e:
@@ -448,11 +462,13 @@ class Cognito:
         """Sarcina 318: raportul lucrării, din Rapoarte.jsonl (ultimul rând al ei) și din raport.md."""
         rand = next((r for r in reversed(self.d.rapoarte()) if r["sarcina"] == nr and r.get("fel") != "capitol"), None)
         cale = self.d.cale_raport(nr)
-        if rand is None and not cale.is_file():
+        text = self.d.baza_atelier.text_raport(nr) if self.d.baza_atelier else None
+        if rand is None and text is None and not cale.is_file():
             return None
         raport = {k: rand.get(k) for k in ("ora", "agent", "model", "pentru_andrei", "cale")} if rand else {}
         try:
-            text = cale.read_text(encoding="utf-8", errors="replace")
+            if text is None:
+                text = cale.read_text(encoding="utf-8", errors="replace")
             raport["text"] = text[:LIMITA_INTRARE]
             raport.setdefault("cale", self.d.cale_echipa(cale))
             if len(text) > LIMITA_INTRARE:

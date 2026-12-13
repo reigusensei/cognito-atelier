@@ -109,6 +109,44 @@ class ProbeMcp(unittest.TestCase):
         self.trimite({"jsonrpc": "2.0", "method": "notifications/initialized"})
         return r
 
+    def test_322_tabloul_raportul_si_statisticile_vin_din_baza(self):
+        import atelier_db
+        from mcp_cognito import Cognito
+
+        stari = self.coada / "stare"
+        echipa = self.coada.parent
+        (echipa / "Rapoarte.jsonl").write_text(json.dumps({
+            "sarcina": "8", "agent": "claude", "id": "r8", "pentru_andrei": "Probă",
+            "cale": "Echipa/Coada/stare/8/raport.md",
+        }) + "\n")
+        raport = stari / "8/raport.md"
+        raport.write_text("Raport din baza atelierului.")
+        atelier_db.importa(stari, echipa / "Consum.tsv")
+        baza = atelier_db.Baza(stari / "atelier.db")
+        baza.salveaza("8", {"faza": "publicat", "lucrator": "claude", "incercari": [
+            {"id": "a", "rezultat": "produs", "tokeni": 12, "durata": 60},
+        ]})
+        tablou = {**TABLOU, "de_decis": [], "actualizat": "2026-12-11T21:00:00+02:00"}
+        baza.tablou(tablou)
+        # Fișierele vechi rămân pe disc, cu date intenționat diferite.
+        raport.write_text("Marcaj vechi.")
+        (stari / "tablou.json").write_text("{}")
+        (echipa / "Rapoarte.jsonl").write_text("")
+        (self.coada / "8-x.md").write_text("# Sarcina 8: X\n")
+        with patch.dict(os.environ, {"COGNITO_ATELIER_DB": "1"}):
+            cognito = Cognito(self.dosar)
+
+        date = cognito.stare()
+        self.assertEqual(date["actualizat"], tablou["actualizat"])
+        self.assertEqual(date["statistici"]["tokeni"]["pe_rezultat"], 12)
+        with patch.object(cognito.panou, "reimprospateaza"):
+            self.assertEqual(cognito.panou.date()["statistici"], date["statistici"])
+        lucrare = cognito.sarcina("8")
+        self.assertEqual(lucrare["stare"]["faza"], "publicat")
+        self.assertIn("Lucrător: claude", lucrare["antet"])
+        self.assertEqual(lucrare["raport"]["text"], "Raport din baza atelierului.")
+        self.assertEqual((stari / "tablou.json").read_text(), "{}")
+
     def test_initialize_si_lista(self):
         # Claude Code sondează întâi cu server/discover: refuzul „metodă necunoscută” îl trimite la initialize.
         r = self.cere("server/discover")

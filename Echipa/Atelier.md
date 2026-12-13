@@ -211,3 +211,51 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s Sistem -v
 ```
 
 Pentru proba nativă pe copie folosește o coadă de test, agenți simulați în `PATH`, `COGNITO_PANOU_PORT` pe un port liber și `--punte` pe o cale de probă scurtă. Verifică panoul, o ciornă, un rezultat vechi și citirea MCP, publică o lucrare în atelier și repetă verificarea după revenire.
+
+## Baza de coordonare a atelierului
+
+`COGNITO_ATELIER_DB=1` selectează `Echipa/Coada/stare/atelier.db`. Modul se oprește cu eroare dacă
+lipsește importul. Baza reține definițiile și fazele sarcinilor, încercările și consumul, intervalele
+de așteptare, cotele și limitele, rapoartele și deciziile cu rezolvarea lor. Scrierile trec prin
+`atelier_db.py` cu WAL și tranzacții scurte. `evenimente` păstrează istoricul operațiilor și al estimărilor.
+Fișierele Markdown ale sarcinilor rămân intrarea pentru antet și text. Planificarea înscrie antetele în
+bază înainte să decidă pornirile. Jurnalele, rezultatele, comenzile operatorului și lacătele de lucru
+rămân în locurile obișnuite. `tablou.json`, `Stare.md` și indexul de rapoarte publicat în Git devin ieșiri
+ale bazei. Statisticile folosesc mediana și p95 dintre valorile măsurate, cu p95 la rangul
+rotunjit în sus. Costul mediu include
+încercările eșuate ale lucrărilor acceptate cu consum complet. La verificări, constatările numără
+grilele cu o cheie diferită sau un verdict nefavorabil. Arbitrajul include și alte motive.
+
+### Probă de migrare
+
+Dintr-un dosar temporar cu o copie a Atelierului, importă stările împreună cu fișierele sarcinilor din
+`Coada/`, `Echipa/Consum.tsv` și `Echipa/Rapoarte.jsonl`. Păstrează raportul JSON al comenzii.
+
+```sh
+python3 -B Echipa/atelier_db.py importa --din Echipa/Coada/stare --consum Echipa/Consum.tsv
+```
+
+Repetă comanda pe același instantaneu. Raportul trebuie să indice `scrieri: 0`. Pentru alt instantaneu
+folosește `--db` cu o cale nouă. Verifică diferențele raportate, `PRAGMA integrity_check` și
+`PRAGMA foreign_key_check` dintr-o conexiune de citire. Probele automate compară fazele, așteptările și
+consumul după aceeași zi simulată. Proba cu SIGKILL verifică întreruperea înainte și după commit.
+
+### Trecerea după verificare
+
+1. Octopus cere acordul lui Andrei după verificarea 323. Oprește pornirile, lasă lucrările, paza datelor,
+   importurile și instalările să se încheie, apoi oprește veghea, panoul și daemonul. Închide sesiunile MCP
+   care pot comanda coada. Salvează instantaneul stărilor, consumului, rapoartelor și configurației Pueue.
+2. Rulează importul pe instantaneul oprit. Verifică integritatea, diferențele și lista `in_lucru`.
+   Rezolvă eventualele lucrări încă marcate în curs înainte de pornire. Copiază baza validată cu
+   SQLite Backup sau cu toate conexiunile închise și WAL complet integrat.
+3. Pregătește un executor Pueue gol, cu socketul și directorul lui propriu. Păstrează configurația
+   veche pentru revenire. Cu `COGNITO_ATELIER_DB=1`, dirijorul generează configurația cu callbackul
+   în același mod. Transmite variabila explicit lansatorului veghei, comenzilor din Terminal și
+   sesiunilor MCP directe. Pornește întâi panoul cu planificarea oprită și compară tabloul,
+   rapoartele, limitele și pagina **Statistici** cu datele verificate. Verifică și lansatoarele
+   independente ale estimărilor și împărțirii, care citesc în continuare fișierele istorice
+   dacă sunt rulate direct.
+4. După control, pornește coada și verifică prima lucrare cu dependențe. Pueue primește câte un job per
+   rulare, fără `--after`. O execuție revendicată și pierdută de executor ajunge la „De decis”.
+   Pentru revenire, oprește din nou serviciile. Înainte de repornirea modului vechi, reconciliază
+   orice rezultat publicat între timp cu instantaneul vechi și păstrează baza cu istoricul nou.
