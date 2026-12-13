@@ -5595,5 +5595,42 @@ DirijorIntrerupt(Path(sys.argv[1])).adauga_raport(sys.argv[2])
         self.assertFalse(t.is_alive())
 
 
+class ProbeOra(unittest.TestCase):
+    """Sarcina 236: ora scrisă și afișată de dirijor e ora României și într-un proces în UTC (VM-ul lui Octopus),
+    iar ora care se repetă la trecerea la ora de iarnă nu strică îndreptarea titlurilor din jurnal."""
+    COD = r'''
+import sys, tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+sys.path.insert(0, sys.argv[1])
+import dirijor as d
+U = lambda *a: datetime(*a, tzinfo=timezone.utc).timestamp()
+def titlu(t, inceput, durata):
+    e = Path(tempfile.mkdtemp(prefix="cognito-ora-", dir="/tmp"))
+    (e / "Jurnal.md").write_text(f"# J\n\n## {t} — Claude → Claude (Octopus): sarcina 7\n\nraport\n")
+    d.Dirijor._indreapta_ora_jurnal(SimpleNamespace(echipa=e), "7", {"incercari": [{"inceput": inceput, "durata": durata}]})
+    return (e / "Jurnal.md").read_text().splitlines()[2][3:19]
+print(d.ora_scurta(U(2026, 12, 12, 16, 50), U(2026, 12, 12, 17, 0)))
+print(d.ora_scurta(U(2027, 7, 1, 21, 30), U(2027, 7, 1, 21, 40)))
+print(d.ora_sursa()[-5:])
+print(titlu("2026-12-12 18:50", U(2026, 12, 12, 16, 40), 900))
+print(titlu("2026-12-12 16:50", U(2026, 12, 12, 16, 40), 900))
+print(titlu("2027-10-31 03:45", U(2027, 10, 31, 0, 40), 2400))
+print(titlu("2027-03-28 04:05", U(2027, 3, 28, 0, 50), 1200))
+'''
+
+    def test_236_ora_romaniei_in_orice_fus(self):
+        for fus in ("UTC", "Europe/Bucharest", "America/New_York"):
+            with self.subTest(fus=fus):
+                r = subprocess.run([sys.executable, "-c", self.COD, str(SCRIPT.parent)], capture_output=True,
+                                   text=True, env={**os.environ, "TZ": fus}, timeout=60)
+                self.assertEqual(0, r.returncode, r.stderr)
+                linii = r.stdout.split()
+                self.assertEqual(["18:50", "00:30", "+0200"], [linii[0], linii[1], linii[2]])
+                self.assertEqual(["2026-12-12", "18:50", "2026-12-12", "18:55", "2027-10-31", "03:45",
+                                  "2027-03-28", "04:05"], linii[3:])
+
+
 if __name__ == "__main__":
     unittest.main()

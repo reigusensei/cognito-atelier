@@ -33,6 +33,7 @@ import tempfile
 import threading
 import time
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 SCRIPT = Path(__file__).resolve()
 VAR_COGNITO = "COGNITO_ROOT"
@@ -612,9 +613,25 @@ def amprenta(dosar):
     return rezultat
 
 
+# Sarcina 236: ora pe care o scrie și o afișează dirijorul este ora României, oricare ar fi fusul procesului
+# (VM-ul lui Octopus e în UTC). Excepție: reluare_la, care citește ora din mesajul CLI-ului pornit de dirijor,
+# cu același fus ca el.
+FUS = ZoneInfo("Europe/Bucharest")
+
+
+def ora_locala(ts=None):
+    """Momentul `ts` (implicit acum) în ora României, cu fus (ora de vară inclusă)."""
+    return datetime.fromtimestamp(time.time() if ts is None else ts, FUS)
+
+
+def ora_locala_fara_fus(ts=None):
+    """Ca ora_locala, fără fus: pentru comparațiile cu orele scrise fără fus (titlurile jurnalului, Consum.tsv)."""
+    return ora_locala(ts).replace(tzinfo=None)
+
+
 def ora_scurta(ts, acum=None):
-    moment = datetime.fromtimestamp(ts)
-    azi = datetime.fromtimestamp(acum or time.time()).date()
+    moment = ora_locala(ts)
+    azi = ora_locala(acum or time.time()).date()
     return f"{moment:%H:%M}" if moment.date() == azi else f"{moment:%d.%m %H:%M}"
 
 
@@ -625,7 +642,7 @@ def tokeni_scurt(n):
 
 
 def ora_sursa():
-    return datetime.now().astimezone().strftime("%H:%M:%S %z")
+    return ora_locala().strftime("%H:%M:%S %z")
 
 
 def obiect(text):
@@ -1292,6 +1309,7 @@ def verdict_lucrator(text):
 
 
 def reluare_la(text, acum):
+    # Ora fără fus din mesaj e în fusul procesului: CLI-ul care a scris-o e pornit de dirijor, cu același mediu.
     m = ORA.search(text)
     if m:
         h, minut = map(int, m.group(1, 2))
@@ -3655,7 +3673,7 @@ class Dirijor:
         else:
             buna = "nicio copie în `Sistem/.copii/`"
         erori = "\n".join(mesaj.splitlines()[:8])
-        text = (f"Oprită de dirijor la {datetime.now():%d.%m.%Y %H:%M}: după sarcina {s.fisier.stem}, "
+        text = (f"Oprită de dirijor la {ora_locala():%d.%m.%Y %H:%M}: după sarcina {s.fisier.stem}, "
                 f"`python3 Sistem/registru.py verifica` a picat.\n\nUltima copie bună: {buna}.\n\n"
                 f"Eroarea:\n```\n{erori}\n```\n\nDirijorul nu restaurează singur. După decizie, șterge acest "
                 "fișier și rulează `COGNITO_ROOT=$HOME/Desktop/Medicina/Cognito python3 $HOME/Desktop/Medicina/Atelier/Echipa/dirijor.py porneste`.\n")
@@ -4020,7 +4038,7 @@ class Dirijor:
     def roteste_jurnalul(self, acum=None, proba=False):
         """Arhivează intrările eligibile, sub același lacăt folosit de scriitori.
         Proba citește fișierele existente. Arhivele sunt validate înaintea schimbului atomic al jurnalului."""
-        acum = acum or datetime.now()
+        acum = acum or ora_locala_fara_fus()
         if proba:
             return self._roteste_jurnalul(acum, True, [])
         self.stari.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -4580,7 +4598,7 @@ class Dirijor:
         adaugare = (self.stari / JURNAL_ADAUGARE).is_file()
         if not adaugare and not (self.echipa / "Jurnal.md").is_file():
             return None
-        acum = acum or datetime.now()
+        acum = acum or ora_locala_fara_fus()
         if adaugare or (self.stari / JURNAL_VECHI).is_dir():
             with lacat_liber(self.stari / "jurnal.lock") as liber:
                 problema = None
@@ -5493,7 +5511,7 @@ class Dirijor:
         for incercare in incercari:
             if "id" not in incercare:
                 continue
-            data = datetime.fromtimestamp(incercare["inceput"]).strftime("%Y-%m-%d %H:%M")
+            data = ora_locala(incercare["inceput"]).strftime("%Y-%m-%d %H:%M")
             tokeni, apeluri = incercare["tokeni"], incercare.get("apeluri")
             pe_apel = round(tokeni / apeluri) if type(tokeni) is int and type(apeluri) is int and apeluri else None
             valori = (data, s.fisier.stem, incercare.get("lucrator", s.lucrator), incercare.get("efort", s.efort),
@@ -6063,7 +6081,7 @@ class Dirijor:
                 continue
             mutate.append(cheie_intrare(x))
             noi.append(x if bucati_jurnal(x)[1] and not bucati_jurnal(x)[0].strip() else
-                       f"## {datetime.now():%Y-%m-%d %H:%M} — {s.lucrator.capitalize()} → Claude (Octopus): "
+                       f"## {ora_locala():%Y-%m-%d %H:%M} — {s.lucrator.capitalize()} → Claude (Octopus): "
                        f"sarcina {s.nr} (titlul l-a pus dirijorul)\n\n" + x)
         self.stari.mkdir(mode=0o700, parents=True, exist_ok=True)
         with lacat(self.stari / "jurnal.lock"):
@@ -6465,7 +6483,7 @@ class Dirijor:
         if not incercari or not jurnal.is_file():
             return None
         ultima = incercari[-1]
-        la_minut = lambda t: datetime.fromtimestamp(t).replace(second=0, microsecond=0)
+        la_minut = lambda t: ora_locala(t).replace(second=0, microsecond=0)
         inceput = la_minut(ultima["inceput"])
         sfarsit = la_minut(ultima["inceput"] + max(0, ultima.get("durata") or 0))
         titlu = re.compile(r"^(## \[?)(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):(\d{2})(\]?)(.*)$")
@@ -6480,12 +6498,15 @@ class Dirijor:
             return None
         i, m = gasit
         try:
-            ora = datetime.strptime(f"{m[2]} {int(m[3]):02d}:{m[4]}", "%Y-%m-%d %H:%M")
+            ceas = datetime.strptime(f"{m[2]} {int(m[3]):02d}:{m[4]}", "%Y-%m-%d %H:%M")
+            # Sarcina 236: ora din titlu e ora României; în ora care se repetă toamna are două momente posibile.
+            ore = {ceas.replace(tzinfo=FUS, fold=f).timestamp() for f in (0, 1)}
         except ValueError:
-            ora = None
+            ore = set()
         # O intrare scrisă într-o încercare anterioară (de pildă, înainte de o limită) își păstrează ora.
-        ferestre = [(la_minut(x["inceput"]), la_minut(x["inceput"] + max(0, x.get("durata") or 0))) for x in incercari]
-        if ora is not None and any(a <= ora <= b for a, b in ferestre):
+        ferestre = [(la_minut(x["inceput"]).timestamp(),
+                     la_minut(x["inceput"] + max(0, x.get("durata") or 0)).timestamp()) for x in incercari]
+        if any(a <= ora <= b for ora in ore for a, b in ferestre):
             return None
         nou = f"{sfarsit:%Y-%m-%d %H:%M}"
         linii[i] = f"{m[1]}{nou}{m[5]}{m[6]}"
@@ -6633,7 +6654,7 @@ class Dirijor:
         if incercari and not any("id" in incercare for incercare in incercari) and "consum" not in stare:
             tokeni = tokeni_ccusage(stare["lucrator"], incercari)
             minute = int(sum(x["durata"] for x in incercari) // 60)
-            data = datetime.fromtimestamp(stare["terminat"]).strftime("%Y-%m-%d %H:%M")
+            data = ora_locala(stare["terminat"]).strftime("%Y-%m-%d %H:%M")
             stare["consum"] = "\t".join(map(str, (data, s.fisier.stem, stare["lucrator"],
                                                  stare["efort"], tokeni, minute)))
             self.salveaza(s.nr, stare)
@@ -6877,7 +6898,7 @@ class Dirijor:
         if in_paza:
             print("Oprire cerută în timpul pazei datelor: paza se termină întâi, apoi jobul se încheie.", flush=True)
             return
-        ora = datetime.now().strftime("%H:%M")
+        ora = ora_locala().strftime("%H:%M")
         raise OpritaDeAndrei(f"Oprită de Andrei la {ora} (din panou sau din MCP), cât rula." if de_andrei else
                              f"Oprită la {ora} de un semnal de oprire (SIGTERM) venit din afara dirijorului.",
                              de_andrei)
@@ -7022,7 +7043,7 @@ class Dirijor:
             elif tyto_scrie and tyto_deschis_atunci():
                 scuzate.append(f"{nume} (Tyto deschis)")
             else:
-                atinse.append(f"{nume} (schimbat la {datetime.fromtimestamp(t):%H:%M:%S})")
+                atinse.append(f"{nume} (schimbat la {ora_locala(t):%H:%M:%S})")
 
         vechi = (inainte.get("fisiere") or {}) if isinstance(inainte, dict) else {}
         for f in FISIERE_DATE:
@@ -7934,7 +7955,7 @@ class Dirijor:
     def stare(self):
         """Rescrie Stare.md și, din aceleași date, Coada/stare/tablou.json (pentru panoul de control)."""
         with lacat(self.stari / "stare.lock"):
-            self._tablou = {"actualizat": datetime.now().astimezone().isoformat(timespec="seconds")}
+            self._tablou = {"actualizat": ora_locala().isoformat(timespec="seconds")}
             cale = self.echipa / "Stare.md"
             tablou = self.stari / "tablou.json"
             pueue = self.citeste_pueue()
@@ -8849,7 +8870,7 @@ class Dirijor:
     def consum_pe_modele(self, zile=7, acum=None):
         """Din Consum.tsv, pe lucrător și model, pe ultimele `zile` zile: rulări, tokeni, tokeni în afara cache-ului,
         minute și, unde se poate, cât a scăzut cota (puncte procentuale)."""
-        acum = datetime.now() if acum is None else acum
+        acum = ora_locala_fara_fus() if acum is None else acum
         tsv = self.echipa / "Consum.tsv"
         if not tsv.is_file():
             return []
@@ -8984,7 +9005,7 @@ class Dirijor:
         coada = Counter()
         tsv = self.echipa / "Consum.tsv"
         if tsv.exists():
-            azi = datetime.now().date()
+            azi = ora_locala().date()
             with tsv.open(encoding="utf-8") as f:
                 for r in csv.DictReader(f, delimiter="\t"):
                     try:
@@ -9126,7 +9147,7 @@ class Dirijor:
                     return None, None, False, e
                 instantaneu = self.stari / "pueue" / "state.json"
                 date = json.loads(instantaneu.read_text(encoding="utf-8"))
-                moment = datetime.fromtimestamp(instantaneu.stat().st_mtime).astimezone()
+                moment = ora_locala(instantaneu.stat().st_mtime)
                 return date, f"stare salvată la {moment:%d.%m.%Y %H:%M:%S %z}", False, None
         except (RuntimeError, subprocess.SubprocessError, OSError, ValueError) as e:
             return None, None, False, e
@@ -9135,7 +9156,7 @@ class Dirijor:
         """Sarcina 132: încercările lui Andrei, {azi, sapte_zile} (ultimele 7 zile calendaristice, cu azi), din
         Sistem/incercari.jsonl și tabelul `incercari` din cognito.db, numărate o singură dată după id. Doar citire;
         None dacă nu se poate citi niciuna dintre surse."""
-        acum = acum or datetime.now()
+        acum = acum or ora_locala_fara_fus()
         zile = {}                                    # id -> ziua (AAAA-LL-ZZ)
         citit = False
         jsonl = self.radacina / "Sistem/incercari.jsonl"
@@ -9235,7 +9256,7 @@ class Dirijor:
         return randuri + [""]
 
     def rezumat(self, pueue=None):
-        acum = datetime.now()
+        acum = ora_locala_fara_fus()
         date_pueue, ora_pueue, pueue_viu, eroare_pueue = pueue or self.citeste_pueue()
         # „De decis” vede coada blocată doar din starea de acum a lui Pueue, nu dintr-una salvată.
         randuri = [f"Actualizată la {acum:%d.%m.%Y %H:%M}.", ""]
@@ -9312,8 +9333,9 @@ class Dirijor:
                     faza = next(iter(rezultat)) if isinstance(rezultat, dict) else str(rezultat)
                 s = self.citeste_stare(nume.split("-", 1)[0])
                 if s.get("faza") == "limita" and faza in ("Running", "Paused"):
-                    faza = (text_limita(s.get("lucrator"), s["model_limita"], s["reluare"], acum)
-                            if s.get("model_limita") else "limită, reia la " + ora_scurta(s["reluare"], acum))
+                    # `acum` de aici e ora fără fus; ora_scurta vrea un moment, deci compară cu acum-ul ei.
+                    faza = (text_limita(s.get("lucrator"), s["model_limita"], s["reluare"])
+                            if s.get("model_limita") else "limită, reia la " + ora_scurta(s["reluare"]))
                 elif s.get("faza") == "neconfirmat" and "Done" in status:
                     faza = "oprită, vezi „De decis”"
                 elif s.get("faza") in ("tyto_deschis", "tyto_neverificat", "cli_lipsa") and "Done" in status:
@@ -9566,7 +9588,7 @@ class CererePanou(BaseHTTPRequestHandler):
 
     def log_message(self, format, *args):
         if self.command == "POST":
-            print(f"Panou {datetime.now():%d.%m %H:%M:%S}: {format % args}", flush=True)
+            print(f"Panou {ora_locala():%d.%m %H:%M:%S}: {format % args}", flush=True)
 
     def raspunde(self, cod, corp, tip="application/json; charset=utf-8", nonce=None):
         if not isinstance(corp, bytes):
