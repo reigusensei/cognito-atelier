@@ -46,6 +46,16 @@ Starea agenților și a cozii: `Stare.md`. Sarcinile: `Coada/` (pornesc singure)
 **15:30 (13.12).** Prototipul Cognito (263, Claude, 16 min) e gata: `Tyto-nou/prototip/cognito/index.html` (Acasă, Grile cu caseta și cronometrul doar la examen, Statistici cu 4 file și 5 filtre, Dicționar, Bibliotecă, modul focus; datele reale; proba 56/56). Prima tranșă de desene, plus antetul Corvus, făcute de Andrei în ChatGPT: verificate (fără albastru, fără text), puse în `prototip/decor/`. Reparate de Octopus, în commitul `eadc45c` (`Tyto-nou`): butonul Corvus deschide ChatGPT; textul din panoul din dreapta se vedea abia (moștenea culoarea ramei); desenul din antet nu apărea (o regulă CSS invalidă). De făcut la runda următoare a prototipului: antete mai înalte (desenul e tăiat), plăcile materiilor cu desene (tranșa materiilor), cărțile și microscopul așezate în ramă, apoi ce spune Andrei după ce îl deschide.
 **15:35 (13.12).** A doua tranșă de desene, primită și pusă în `decor/` (emblemele Apis, Corvus, Tyto; antetul Bibliotecă; coloana laterală; clepsidra, pana, craniul). Lipsesc doar plăcile materiilor. Andrei își dă părerea pe varianta completă („stai să terminăm”). Runda a doua a prototipului: ciorna 264 (Claude): antete mai înalte, obiectele în ramă, coloana laterală, emblemele, plăcile materiilor când există, densitate apropiată de model.
 **15:55 (13.12).** Runda a doua a prototipului (264, Claude, 13 min) e gata: antetele cu desenele întregi, obiectele în ramă, coloana laterală, emblemele, plăcile materiilor, inelul de progres, uzura agenților. Plăcile celor 8 materii sunt primite de la Andrei; la Fiziologie și Farmacologie a doua variantă e în `decor/rezerva/`. Octopus a refăcut `index.html` cu placa de Histologie (commitul `502831c`; `genereaza.py` caută plăcile doar la generare). Capturile verificate de Octopus (nicio imagine lipsă, nicio eroare) i-au fost trimise lui Andrei. Se așteaptă părerea lui pe varianta completă.
+**16:05 (13.12) — părerea lui Andrei despre prototip și o schimbare de ordine.** Ce nu i-a plăcut:
+- plăcile, cu imaginile luate ca atare și tăiate;
+- cardurile albe;
+- emblemele și iconițele, care nu ies în evidență (în model erau mai minimaliste; i-a plăcut movul de la Histologie);
+- meniul din stânga, mai sărac decât în model;
+- obiectele, lipite, nu integrate;
+- progresul, sec;
+- Grile, prea mat și cu un meniu simplu;
+- Biblioteca, de nefolosit.
+I-au plăcut accesul rapid și uzura agenților (mai mică, cu logo și procentele dedesubt). Pentru progres vrea ceva creativ: o hartă care avansează, un omuleț care merge, un organ care se completează. **Designul trece la GPT** („tellhim” scris la 16:0x; Andrei lucrează direct cu GPT). **Claude trece pe conținut: cartea de genetică Bănescu (Apis, grile)**; firul 3 se deschide pentru ea. Pasul 1: sarcina 265 (registrul, cuprinsul, `Semnalari.tsv`, ciornele primului capitol: producția, verificarea oarbă la Codex, explicațiile, termenii Apis). Pilotul pe capitolul 1, apoi restul capitolelor, după ce se vede primul.
 5. **Trei fire în paralel**, un responsabil pe lucrare, lucrările independente pornesc deodată. — după 4.
 
 ## Firul 1 · Sistemul AI (primul) — închis (Andrei, 13.12, 13:54: „putem să închidem; dacă mai sunt propuneri le facem în altă zi”)
@@ -241,6 +251,7 @@ Nu pornesc înainte. Ordinea e o propunere: o planșă interactivă și o stați
 - Ghidul `.md` e la zi; PDF-ul Ghidului rămâne cel din 10.12 până la refacerea Ghidului („După cele trei fire”).
 
 ## Schimbări de ordine
+- 13.12, 16:02: designul aplicației trece la GPT; Claude, pe conținut: Bănescu (Apis, grile) — firul 3 se deschide pentru această carte (Andrei).
 - 13.12, 13:54: firul 1 închis; urmează firul 2 (Andrei).
 - 12.12, 19:00: corectură. Firul 1 NU s-a închis; regula de la 11.12, 22:44 rămâne și se întărește (vezi REGULA de sus). Octopus închisese greșit firul și propusese o sesiune de studiu și continuarea confruntării explicațiilor. (Andrei)
 - 12.12, 18:54: bucla de reparații mici a codului de coordonare se oprește; urmează „Ordinea de acum” (pașii 3–5). Înghețarea privește doar codul de coordonare, nu dezvoltarea lui Cognito (respinsă pe 10.12) (Andrei, la propunerea Octopus și Codex).
