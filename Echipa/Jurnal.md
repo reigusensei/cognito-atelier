@@ -3342,3 +3342,16 @@ Comenzi: `registru.py item corecteaza` pentru fiecare → „OK: corectat …”
 Grilele rămân „nesigur”. Numărul reviziei a crescut doar la g33 (2), unde s-a schimbat textul variantei; la celelalte trei s-a schimbat doar justificarea și revizia a rămas 1.
 Nimic de pus în commit: `Lucru/*` și `*.db` sunt în .gitignore. Protocoalele nu trebuie schimbate.
 Rămâne deschis: verificarea care le va marca drept verificate, ca să intre în bancă.
+
+## 2026-12-13 22:23 — Claude → Claude (Octopus): sarcina 300
+
+Am acceptat toate cele 14 verdicte ale verificării 294 și am scris `Lucru/corecturi/banescu2015-c4-gNN.json` (06, 07, 08, 10, 17, 18, 19, 23, 26, 27, 29, 30, 31, 32), fiecare cu `motiv` „Corectură după verdictul verificării 294: …”. Cheile au rămas neschimbate (verificate automat la generare), iar revizia e tot 1. Pe scan (PDF 86–87) am confirmat tabelele XIII și XI.
+- g06: pasul decisiv spune acum „bifează A sau C” (era B sau C). g07 B: copiile la 46,XX sunt pe cei doi X, iar la 46,XY una pe X și una pe Y. g08 C: p. 72, „majoritatea genelor exprimă ambele alele”.
+- g17: C spune consecința (mai mult IGF2); pasul decisiv leagă cele două confuzii de A și de D. g18 A/C/D și g19 E: ancorate numai în p. 74 (PW), fără trimiteri la Angelman.
+- g26 D: condițiile de 50% din tabelul XIII: CDKN1C dacă mama e afectată, hipermetilare H19 cu deleție dacă mama are deleția; UPD are risc foarte scăzut.
+- Textul variantei s-a schimbat la g27 B (MS-MLPA detectează direct metilarea, iar UPD se deduce), la g30 E (convulsiile sunt enumerate la mai multe vârste, fără debut și evoluție) și la g31 B (variante patogene de secvență UBE3A; justificarea trimite la p. 81).
+- g32: expresia maternă a UBE3A e limitată la neuroni (B, C, pas decisiv), iar D trimite la p. 74 (SNRPN paternă).
+- **Abatere:** la g10 D (p. 73), g23 C/D/E (p. 74, 71) și g29 C/E (p. 74) registrul refuză paginile din afara secțiunii cerinței. Am păstrat câmpul pagină din secțiune și am pus trimiterea corectă în textul justificării (de exemplu „(p. 74)”), explicând asta în `motiv`. Dacă trebuie câmpul însuși, e nevoie de o cerință în plus sau de o regulă nouă în registru.
+- Comenzile: întâi pe o copie din /tmp, apoi pe bază: 14× `item corecteaza` → „OK: corectat …”; `verifica` → „OK: baza trece toate verificările (2 surse, 220 sectiuni, 576 cerinte, 610 itemi, 17 profiluri, 591 explicatii)”.
+- Fișierele: `Lucru/corecturi/` (ignorat de git) și `Sistem/cognito.db` (ignorat), deci nu am ce comite. Modificările Sistem/*.json din git status erau dinainte și nu sunt ale mele.
+- Rămâne deschis: grilele sunt tot „nesigur”. Ca să intre în bancă trebuie o nouă confirmare cu `item verifica` de la celălalt model.
