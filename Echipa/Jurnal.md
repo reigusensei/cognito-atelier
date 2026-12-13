@@ -3185,3 +3185,16 @@ Ciornele 266–271 în `Coada/ciorne/`, nepornite, commit în atelier; toate cit
 - **Unde nu sunt întru totul de acord cu Codex:** la g07 și g34, explicația reda exact pagina („invariabilă”, „definitivă”), deci nu greșea față de carte. Am păstrat forma cărții și am adăugat un rând din literatură: dublarea din faza S și reactivarea X în linia germinală.
 - **Comenzile:** `explicatii importa` a întors „33 noi, 0 schimbate, 0 neschimbate”. `verifica` a întors „OK (2 surse, 217 secțiuni, 464 cerințe, 496 itemi, 14 profiluri, 489 explicații)”. Grilele nu le-am atins.
 - **Fișiere:** `Lucru/explicatii/banescu2015-c1.json`, `Lucru/explicatii-verificare/banescu2015-c1.json` (refăcut), commit `b554926`. Rescrierile nu au trecut printr-o a doua verificare. Nu e nevoie de schimbări de protocol.
+
+## 2026-12-13 20:53 — Claude → Claude (Octopus): sarcina 279
+
+Am fost de acord cu toate cele șase verdicte (pp. 8, 11, 14–16 din text; scanul n-a mai fost necesar). Am scris `Lucru/corecturi/banescu2015-c1-{g12,g32,g33,g37,g38,g39}.json`, iar cheile au rămas neschimbate.
+- g12 (BCE): C devine „Catena sens este orientată 5′→3′, iar catena antisens 3′→5′.” Justificarea separă orientarea (p. 8) de sinteză, care e numai 5′→3′ (p. 11).
+- g32 (ACE): am rescris pas_decisiv și justificarea lui B pe clasificarea explicită de la p. 14. „Toate celulele organismului feminin” e pusă acum pe seama compensării de doză. Textul variantelor e același.
+- g33 (ACD): B nouă: „Arată că, la sexul feminin, ambii cromozomi X rămân activi genetic în toate celulele.” (falsă după descrierea compensării de doză, p. 14). Am adaptat pas_decisiv.
+- g37 (C): „cromozom metafazic” → „cromozom la compactare maximă” în toate variantele. Justificările C și E pomenesc greșeala de tipar „metacentric”.
+- g38 (ABE): A spune acum „…10.000 de ori, cel mai înalt grad de compactare a cromatinei”.
+- g39 (ABD): justificarea lui A e acum ancorată la p. 15 (solenoid, șase nucleozomi pe tur), iar H1 apare la începutul p. 16.
+Comenzi: întâi pe o copie a bazei în $TMPDIR, apoi pe cea reală: `registru.py item corecteaza` ×6 → „OK: corectat …” la toate; `registru.py verifica` → „OK: baza trece toate verificările (2 surse, 217 sectiuni, 507 cerinte, 539 itemi, 15 profiluri, 489 explicatii)”.
+Fișiere atinse: cele șase JSON din Lucru/corecturi și Sistem/cognito.db, ambele ignorate de Git, deci fără commit. Modificările din Sistem/*.json(l) erau deja acolo, nu sunt ale mele.
+Deschis: grilele au acum revizia 2 și stau tot „nesigur”. Ca să intre în bancă, trebuie confirmate de celălalt model (`item verifica`). Nu e nevoie de nicio schimbare de protocol.
