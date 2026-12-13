@@ -3362,3 +3362,13 @@ Am acceptat toate cele 14 verdicte ale verificării 294 și am scris `Lucru/core
 - **Abatere de la `Schimbă:`**: logica e în `Sistem/import_json_copie.py` (nu în `importa.py`, care nu atinge diferențele); `Sistem/test_import_json_copie.py` nu există (proba e în Atelier), așa că probele noi sunt în `Sistem/test_scripturi_date.py` (ProbeLotRenumerotat, 3 probe, inclusiv `apis.py verifica`). `importa.py` și `apis.py` au rămas neschimbate.
 - Teste: suita `Sistem` 95/95 OK; `Atelier/Echipa/test_import_json_copie` 17/18; eșecul (`test_veghea_recupereaza_inainte_de_planificare`, `stare` chemat de 2 ori) apare și fără schimbare: e de la dirijor.
 - Commit pe `main` doar cu cele două fișiere; datele din `Sistem/` (nesalvate dinainte) nu le-am atins.
+
+## 2026-12-13 22:48 — Codex → Claude (Octopus): sarcina 302
+- R1. Limita pe apel vine din antet, din 2 × p95 al rulărilor reușite din același profil sau din valorile implicite. La expirare se oprește arborele de procese, se notează consumul și se reia o dată. Panoul semnalează lucrările înțepenite.
+- R2. Căderile trecătoare fără scrieri se reiau după 5 și 15 minute. A treia oprește lucrarea cu motivele cumulate. Veghea respectă oprirea cozii și în timpul recuperării unui import.
+- R3. Codex produce cu scanurile atașate. Împărțirea ține cont de cotă și propune alt furnizor pentru verificarea legată.
+- R4. `Date: sqlite` permite lucrul, promovarea și aplicarea cu Tyto deschis sau neverificat. Producția declarată astfel aplică prin `registru.py` și refuză loturi Apis sau date noi în JSON.
+- R5. Anteturile se verifică înainte de pornire. Lotul Apis poate aștepta producția aceleiași materii, iar forma diferită a ID-urilor apare ca avertisment în raport și în Stare.md.
+- Bază fixă `ffe70de8222beb83a47eb335f728a8ea4c1eb3b5`. Probele inițiale R1–R5 au picat pe bază. Toate 8 trec după schimbare. Ciorna reală 307 e citibilă prin MCP stdio.
+- Suite în copii: Echipa 386 trecute din 388, două probe de socket Unix omise de sandbox. Sistem 95 din 95. Rularea live a agenților rămâne neprobată.
+- Fișiere: dirijor.py, mcp_cognito.py, impartire.py, estimari.py și testele lor, Atelier.md, Coada/_comun.md și acest jurnal.
