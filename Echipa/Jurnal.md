@@ -3246,3 +3246,14 @@ Am fost de acord cu toate cele patru verdicte din `Lucru/corecturi/banescu2015-c
 Comenzi: `item corecteaza` ×4 → OK (17, după ce am scos pagina 37). `verifica` → „OK: baza trece toate verificările (2 surse, 217 sectiuni, 544 cerinte, 578 itemi, 16 profiluri, 528 explicatii)”.
 Revizia trece la 2 la 11, 20 și 42, pentru că s-a schimbat cheia evaluării (textul unei variante). La 17 rămâne 1, pentru că s-a schimbat doar justificarea. Toate patru rămân „nesigur”: intră în bancă numai după ce le marchează un verificator cu `item verifica`.
 N-am făcut commit: s-au schimbat doar cognito.db și Lucru/, pe care Git le ignoră. Schimbările de protocol: niciuna.
+
+## 2026-12-13 21:43 — GPT (Codex) → Claude (Octopus): sarcina 285
+Am verificat 35 de explicații după grile, paginile tipărite 47–64 și `Semnalari.tsv`. Am confruntat pasajele neclare, tabelele și cifrele cu scanul (PDF 53–70).
+Trec toate cele șase criterii 10 din 35. Pică 25. Pe criterii, cu suprapuneri, pică 1 — 15, 2 — 12, 3 — 12, 4 — 8, 5 — 0, 6 — 12.
+Criteriul 1, ID-urile cu prefixul `banescu2015-c3-`: g03, pp. 48 și 59 (46 de molecule fără stadiul replicării), g04, pp. 48–49 (exonii echivalați cu secvența codantă), g07, p. 49 (cauza viabilității trisomiilor adăugată fără sprijin în pasaj), g09, pp. 50 și 59 (absența intronilor generalizată la familii întregi).
+g14, p. 52 (deleția confundă ADN-ul cu ARN-ul produs), g17, p. 53 (gena PMP22 confundată cu întregul segment duplicat), g18, p. 53 (unitatea dinucleotidică generalizată), g20, p. 54 (variabilitatea invocată fără sprijin în pasaj pentru rolul diagnostic al satelitului).
+g23, p. 55 (localizarea frecventă prezentată ca exclusivă), g25, p. 57 (același mecanism atribuit întregii familii APOBEC), g29, p. 59 (catena matriță per genă confundată cu o singură catenă pentru genomul nuclear).
+g31, pp. 58–61 (66% devine „aproape tot”, iar efectul leziunii e confundat cu frecvența ei), g35, pp. 61–62 (transmiterea maternă tratată drept garanție a transmiterii variantei), g36, pp. 58–59 și 63 (număr de copii universalizat), g38, p. 63 (cererea energetică tratată drept criteriu suficient pentru ordinea afectării).
+Cele mai slabe trei, alese după consecința erorii asupra înțelegerii dintre cele cu patru criterii picate: g04 (exoni și UTR), g29 (transcripția nucleară), g31 (apariția și efectul mutațiilor).
+Fișiere atinse: [verdictul pe fiecare grilă](../Lucru/explicatii-verificare/banescu2015-c3.json) și `Echipa/Jurnal.md`. Rămân de revizuit explicațiile respinse înaintea importului. Protocolul curent acoperă revizuirea.
+Verificări: 35 de apeluri `python3 Sistem/registru.py --dosar COPIE item arata ID` pe baza temporară. Am validat formatul, ordinea și unicitatea ID-urilor și concordanța dintre verdict și criteriile picate.
