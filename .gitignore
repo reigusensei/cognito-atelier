@@ -1,0 +1,8 @@
+Echipa/Coada/stare/
+Echipa/Coada/log/
+Echipa/Predari/
+Echipa/Imagini/
+*.lock
+*.log
+__pycache__/
+.DS_Store

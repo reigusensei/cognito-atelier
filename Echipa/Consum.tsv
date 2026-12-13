@@ -1,0 +1,305 @@
+data	sarcina	lucrator	efort	tokeni	minute	intrare_fara_cache	cache	iesire	rationament	rezultat	incercare	apeluri	tokeni_pe_apel	model	ocoliri_rtk	asteptare_min	motiv_asteptare
+2026-12-10 12:43	2-pachet-verificare	codex	high	108270	11												
+2026-12-10 12:52	3-loturi	codex	high	111543	9												
+2026-12-10 13:03	4-pregateste	codex	high	111033	11												
+2026-12-10 13:08	4b-productie-sectiune	codex	medium	69310	5												
+2026-12-10 13:13	7-text-pdf	codex	medium	66001	4												
+2026-12-10 13:17	6-tyto-logica-comuna	codex	high	103027	4												
+2026-12-10 14:51	6-tyto-logica-comuna	codex	high	155846	10												
+2026-12-10 15:00	5-dirijor	codex	high	128550	9												
+2026-12-10 19:02	10-dirijor-agy	codex	high	1484111	6												
+2026-12-10 19:08	9-capitolul-5	codex	medium	703215	5												
+2026-12-10 19:19	9b-capitolul-6	codex	medium	2601484	11												
+2026-12-10 19:49	11-verificare-c5	agy	xhigh	811110	5												
+2026-12-10 19:49	11b-verificare-c6	agy	xhigh	182285	0.508	70756	108925	1003	1601	neconfirmat	f4749604d2644b6288fa1729a13b8726						
+2026-12-10 21:01	12-verificare-robusta	codex	high	3151015	10												
+2026-12-11 13:04	15-verificare-c6	agy	xhigh	172027	5.581	71850	51914	2112	46151	chei_fixate	10052b381520406ebebe045d048e4772	2	86014				
+2026-12-11 13:09	15-verificare-c6	agy	xhigh	219745	5.725	93195	73509	5527	47514	produs	f09218b0a92043a9af8a6b58e429f76c	2	109872				
+2026-12-11 13:51	17-capitolul-7	agy	high	?	0.006	?	?	?	?	neconfirmat	6eceaf14c82d48dfb8c9e35a6d67c2e5	?	?				
+2026-12-11 13:51	19-verificare-c6-lmc	claude	high	10194	0.059	9975	0	219	?	chei_fixate	f78e6ebd99ac499cb83f61120d350171	1	10194				
+2026-12-11 13:51	19-verificare-c6-lmc	claude	high	11610	0.135	10814	0	796	?	produs	3508fbe9e5a244628de8384394babc0d	1	11610				
+2026-12-11 13:51	20-capitolul-8	agy	high	?	0.001	?	?	?	?	neconfirmat	481cea6458b74bbb966b40d5443cfdf4	?	?				
+2026-12-11 13:51	22-capitolul-9	agy	high	?	0.001	?	?	?	?	neconfirmat	1213ab5885aa4fc28dcf990b3d30946d	?	?				
+2026-12-11 13:51	24-capitolul-10	agy	high	?	0.001	?	?	?	?	neconfirmat	2839e2a87a7e41cca336dc2dd57a682c	?	?				
+2026-12-11 13:51	26-capitolul-11	agy	high	?	0.001	?	?	?	?	neconfirmat	534127d51a1d44479b4d4dad8d678f8e	?	?				
+2026-12-11 13:51	28-capitolul-12	agy	high	?	0.001	?	?	?	?	neconfirmat	d5e57b2f8f024bb2998d3917873290a7	?	?				
+2026-12-11 13:54	17-capitolul-7	agy	high	1867772	8.801	135633	1665359	30454	36326	produs	17f0cbecdfcd442e953cef51798af9ba	23	81207				
+2026-12-11 14:03	18-verificare-c7	claude	high	38040	0.233	36391	0	1649	?	chei_fixate	162d5968b7d74d8e88ff2f67b4448031	1	38040				
+2026-12-11 14:03	18-verificare-c7	claude	high	54252	0.515	50501	0	3751	?	produs	74b73b08343d4c1d920ba2ec4b6390df	1	54252				
+2026-12-11 14:04	20-capitolul-8	agy	high	2061124	7.776	129663	1880022	31931	19508	produs	6c0af2c7524346218ed583cea23523d9	26	79274				
+2026-12-11 14:11	21-verificare-c8	claude	high	47184	0.259	45403	0	1781	?	chei_fixate	86faf51bb8794b7ca25711050ce4fca8	1	47184				
+2026-12-11 14:12	21-verificare-c8	claude	high	66191	0.669	61369	0	4822	?	produs	d33e9c5831af4dd5b872c5ce33b78752	1	66191				
+2026-12-11 14:12	22-capitolul-9	agy	high	2886279	11.95	192570	2598328	73018	22363	produs	43c1b9a6d421430c9b4b1d961f9f3f39	25	115451				
+2026-12-11 14:24	23-verificare-c9	claude	high	62809	0.419	59818	0	2991	?	chei_fixate	34f52c5627194086975c445a85409bc6	1	62809				
+2026-12-11 14:25	23-verificare-c9	claude	high	87216	0.875	80686	0	6530	?	produs	532073852d4b4afe83804bc62fbb5746	1	87216				
+2026-12-11 14:26	24-capitolul-10	agy	high	2606246	11.518	186387	2324924	72091	22844	produs	6c22ecbca6134cea80bda6b02188fb11	25	104250				
+2026-12-11 14:37	25-verificare-c10	claude	high	63860	0.414	61082	0	2778	?	chei_fixate	7d7f1729747d40bfa30e387f0532e725	1	63860				
+2026-12-11 14:38	25-verificare-c10	claude	high	84790	0.839	78795	0	5995	?	produs	19b18854f30a48dc9a52aba4c4612be1	1	84790				
+2026-12-11 14:38	26-capitolul-11	agy	high	3151861	10.632	167709	2911621	47976	24555	produs	763ac640eb9d421e90be5b40f868a660	31	101673				
+2026-12-11 14:49	27-verificare-c11	claude	high	68021	0.402	65133	0	2888	?	chei_fixate	4f1829360e4448d79f6e6e42e27f519b	1	68021				
+2026-12-11 14:49	27-verificare-c11	claude	high	95002	0.672	89837	0	5165	?	produs	60f6c3925edf480ab7d0a80e2f9ef30f	1	95002				
+2026-12-11 14:50	28-capitolul-12	agy	high	3065940	11.793	176192	2803946	56049	29753	produs	40422a9871a54471a912c51aa89ec4ac	28	109498				
+2026-12-11 15:02	29-verificare-c12	claude	high	49156	0.279	47146	0	2010	?	chei_fixate	638bad6b9547493cacb547e65fd74c98	1	49156				
+2026-12-11 15:02	29-verificare-c12	claude	high	73456	0.752	67705	0	5751	?	produs	824a4817e7874e7cb0597b458843277b	1	73456				
+2026-12-11 15:31	31-verificare-rest-c3	claude	high	0	0.02	0	0	0	?	neconfirmat	42668e9698814223bd7265a630d7f368	1	0				
+2026-12-11 15:31	32-verificare-rest-c4	claude	high	0	0.015	0	0	0	?	neconfirmat	115bcb926c4c4ceb8830ee8001f4430c	1	0				
+2026-12-11 15:43	31-verificare-rest-c3	claude	high	9201	0.067	8926	0	275	?	chei_fixate	bdf592bb6cc34d68a1a08769b84840f1	1	9201				
+2026-12-11 15:43	31-verificare-rest-c3	claude	high	11147	0.228	9883	0	1264	?	produs	8fc94fcca8004d179e4c3e30f48f4872	1	11147				
+2026-12-11 15:43	32-verificare-rest-c4	claude	high	19765	0.118	19099	0	666	?	chei_fixate	4ba464a0b6ac420ca427b175efb09da0	1	19765				
+2026-12-11 15:43	32-verificare-rest-c4	claude	high	22132	0.221	20762	0	1370	?	produs	ff03f826aadc4538bfe797825975d82c	1	22132				
+2026-12-11 16:10	33-verificare-rest-c9	codex	high	22382	0.074	22352	0	30	0	chei_fixate	5d68c8763a874f288c21feab469d802a	1	22382				
+2026-12-11 16:10	33-verificare-rest-c9	codex	high	23281	0.159	22962	0	207	112	produs	c238bd47a8de4526957d0454869dddcc	1	23281				
+2026-12-11 16:15	34-capitolul-13	agy	high	1381358	8.031	122740	1199046	32518	27054	produs	d8a85268e6fd4ffbb65924bf8ebcb5ac	18	76742				
+2026-12-11 16:23	35-verificare-c13	claude	high	36080	0.185	34798	0	1282	?	chei_fixate	9874e697671f424da4aa3fc3a27382d6	1	36080				
+2026-12-11 16:23	35-verificare-c13	claude	high	52464	0.653	47727	0	4737	?	produs	851dbba9776345e49e231ba8eabeb739	1	52464				
+2026-12-11 16:50	37-verificare-rest-c13	codex	high	22894	0.08	22834	0	32	28	chei_fixate	c6eb1f9b3bc1467c938991bc17b2b3cb	1	22894				
+2026-12-11 16:50	37-verificare-rest-c13	codex	high	24168	0.292	23529	0	309	330	produs	cdecbcf41eb34604be2cfe8338ab1918	1	24168				
+2026-12-11 16:50	38-verificare-rest-c3	agy	high	35014	0.37	17861	14912	141	2100	chei_fixate	c03be14df8f44d039d0f26c47a0bd4ad	2	17507				
+2026-12-11 16:51	38-verificare-rest-c3	agy	high	36935	0.45	18362	15454	321	2798	produs	0fc7b19e313c4e1da6fa8cef6d4e2431	2	18468				
+2026-12-11 17:25	39-explicatii-in-registru-si-tyto	claude	high	223854	0.645	28107	191894	3853	?	produs	715cfe19bc7f47249013e49020fa0c4f	7	31979				
+2026-12-11 17:42	39-explicatii-in-registru-si-tyto	claude	high	18395606	16.152	246583	18075344	73679	?	produs	9cc366dd10624ae6803f8716debe4dd1	101	182135				
+2026-12-11 17:58	40-date-corecturi-c11-si-explicatii	claude	low	219523	0.463	19683	197476	2364	?	neconfirmat	4aeb1024e8684d989c7092116fe38eef	7	31360				
+2026-12-11 19:35	43b-a-doua-parere	agy	medium	116152	1.541	30187	77562	1303	7100	produs	2f37a8c41dee4336918dccf913245f27	5	23230				
+2026-12-11 19:36	44-doua-benzi-in-coada	claude	high	7130242	12.098	170884	6896452	62906	?	produs	06f65169b4d34972850feb94dc1f8fc6	55	129641				
+2026-12-11 19:49	41-verificare-rest-c11	codex	high	29659	0.092	29556	0	70	33	chei_fixate	0d974f67ec95447dab7bba6d8d4e34c2	1	29659				
+2026-12-11 19:49	41-verificare-rest-c11	codex	high	31743	0.284	31093	0	363	287	produs	4afdbab3739643d284f4b8434fa707a1	1	31743				
+2026-12-11 19:49	46-fara-terminal	claude	high	8093816	17.727	203831	7811169	78816	?	produs	920ca8f366a147e4a66af0eae5ba550a	51	158702				
+2026-12-11 20:16	48-uneltele-din-comunitate	agy	medium	783175	3.872	88851	683750	5369	5205	produs	0cfeb4fa6ade40f4a191d3c309ef3a5a	13	60244				
+2026-12-11 20:11	46b-paze-si-model	claude	high	8015648	21.77	161492	7803868	50288	?	produs	2e8dc4ca0a2044ceb69c743645da6cae	69	116169				
+2026-12-11 20:33	47-panoul-de-control	claude	high	2245518	8.397	105936	2092781	46801	?	neconfirmat	d35dae2b4701420aa2716fa465818d62	30	74851	claude-opus-5-5			
+2026-12-11 21:27	50-consumul-corvus-in-chat	agy	high	1250887	4.84	109862	1109661	10429	20935	produs	ef6d379181064129903bff5e2efd2b99	20	62544	implicit			
+2026-12-11 21:32	51-sondaj-explicatii	agy	high	2142716	6.555	153199	1942501	11053	35963	produs	1582cad8065346c69849c349f93e47ba	24	89280	implicit			
+2026-12-11 21:24	47-panoul-de-control	claude	high	4634497	14.909	118075	4482251	34171	?	produs	b278443ec9c34cefb208981f27d7c1c5	47	98606	claude-opus-5-5			
+2026-12-11 21:39	47b-limita-claude	claude	medium	2071886	5.29	68291	1989727	13868	?	produs	b485b10252704aa89d0476f0850475b2	32	64746	claude-opus-5-5			
+2026-12-11 21:44	49-consumul-unei-sarcini	claude	high	7800878	16.532	151926	7598836	50116	?	neconfirmat	846d778d4b004587bc8bb43c032e6582	73	106861	claude-opus-5-5			
+2026-12-11 22:05	52-panoul-cyberpunk	agy	high	616984	3.538	63257	527504	11527	14696	produs	6cbbfea9da4741eebe40676bff79d406	13	47460	implicit			
+2026-12-11 22:05	54-copiile-se-curata-singure	claude	medium	1003009	5.078	53450	934695	14864	?	produs	7c1d97df67cd4df5b27757a8639ff3c3	27	37148	claude-opus-5-5			
+2026-12-11 22:09	53-protocoale-pornire-si-la-nevoie	agy	high	2364422	6.546	164073	2148910	27509	23930	produs	7dcfd99bed0445b7a550e670cd16fdc8	19	124443	implicit			
+2026-12-11 22:11	42-mod-focus-si-lizibilitate	claude	high	10576293	16.562	227733	10264140	84420	?	produs	d852e4477c3044be9bf8f82f408e34c9	66	160247	claude-opus-5-5			
+2026-12-11 22:26	57-al-doilea-cititor-mcp	agy	medium	424099	1.891	72350	341494	2816	7439	produs	cb49be300ff94ea48329310a13cac065	8	53012	implicit			
+2026-12-11 22:28	55-mcp-cognito	claude	high	3503677	11.559	109792	3347278	46607	?	produs	7cca7ce521a048989d6ca532c398ede8	44	79629	claude-opus-5-5			
+2026-12-11 22:39	56-comparatia-verificatorilor	claude	high	8009495	11.347	185900	7760680	62915	?	neconfirmat	1184df63abeb479da0f55f9137f445f2	58	138095	claude-opus-5-5			
+2026-12-11 23:14	61-al-doilea-cititor-puntea-mcp	agy	medium	158015	1.615	32178	118934	1969	4934	produs	b695eee980e64662a215da300b63eb73	7	22574	implicit			
+2026-12-11 23:16	59-comparatie-c13	agy	high	73318	1.305	34862	25409	929	12118	chei_fixate	db53df44e600402c939bab1ab6151b57	2	36659	implicit			
+2026-12-11 23:07	58-commitul-aplicatiei-il-face-dirijorul	claude	medium	4015769	12.163	109011	3869146	37612	?	produs	dc10ca2fa0be4eb8a84e13e0ad00af41	49	81954	claude-opus-5-5			
+2026-12-11 23:19	59-comparatie-c13	claude	medium	34482	0.196	33173	0	1309	?	chei_fixate	ef0b6f8ccabc4a45a5a3a2fd07a47913	1	34482	claude-opus-5-5			
+2026-12-11 23:20	59-comparatie-c13	codex	high	42035	0.215	41595	0	340	100	chei_fixate	293e47f8bb0d403ea2de70f97318931d	1	42035	implicit			
+2026-12-11 23:39	65-revizia-mcp-cognito	codex	medium	203265	0.782	29361	172032	1273	599	neconfirmat	8264f938961446ff8515630c8bc2e4bc	1	203265	implicit			
+2026-12-11 23:39	63-proba-uscata-a-protocoalelor	agy	high	1158422	4.869	110559	1009113	5369	33381	produs	01a7f5bff83f46de8e4383b3510979d8	15	77228	implicit			
+2026-12-11 23:20	60-puntea-mcp-pentru-claude-desktop	claude	high	138931	33.084	2747	135882	302	?	produs	0915c05bb3364a8c9447e599316c882f	56	2481	claude-opus-5-5			
+2026-12-11 23:44	64-revizia-codului-de-coordonare	agy	high	2339285	9.772	224207	2035735	6809	72534	produs	4dc90ca00095486bb15666aef87cc675	13	179945	implicit			
+2026-12-11 23:53	62-rtk-masurat-in-coada	claude	medium	3497158	9.541	92744	3379321	25093	?	produs	656a93d21e3f4291a87b09d3bf5abccd	51	68572	claude-opus-5-5			
+2026-12-12 00:02	66-mcp-intarit-si-commitul-lui-codex	claude	medium	5648549	8.924	149707	5450543	48299	?	produs	8a56e2cb77f4427bb9d5314703f5af86	53	106576	claude-opus-5-5	2		
+2026-12-12 00:46	76-ghidul-partea-de-sistem	agy	medium	619229	1.849	79326	528715	5437	5751	produs	8a5502f6f217493099952bd258227d39	11	56294	implicit	?		
+2026-12-12 00:48	72-comparatie-c11	agy	medium	113671	1.739	58257	37222	2027	16165	chei_fixate	4865b9a74b71413089cac3d543e14d36	2	56836	implicit	?		
+2026-12-12 00:49	72-comparatie-c11	agy	high	117375	2.066	58387	37220	2027	19741	chei_fixate	3969d9728d7b4d28b2ea3d3f17e955fe	2	58688	implicit	?		
+2026-12-12 00:52	72-comparatie-c11	claude	low	65423	0.233	63761	0	1662	?	chei_fixate	32fd2e6877cd48d0b21130b360c800c6	1	65423	claude-opus-5-5	0		
+2026-12-12 00:52	72-comparatie-c11	claude	medium	66437	0.393	59867	3870	2700	?	chei_fixate	319c74cab26549d0aaca7e94c87f0085	1	66437	claude-opus-5-5	0		
+2026-12-12 00:52	72-comparatie-c11	claude	medium	66566	0.319	63632	0	2934	?	chei_fixate	9f36dadb09fe451cb34f770877d11f9f	1	66566	claude-sonnet-5-5	0		
+2026-12-12 00:53	72-comparatie-c11	claude	medium	72102	0.496	64471	0	7631	?	chei_fixate	895751f83362471c8f83421104f868fc	1	72102	claude-haiku-5-5	0		
+2026-12-12 00:53	73-comparatie-c10	agy	medium	106741	1.507	55118	36438	1707	13478	chei_fixate	885a47f47c07415f929c8c44e4b483c8	2	53370	implicit	?		
+2026-12-12 00:55	73-comparatie-c10	agy	high	113609	2.125	55169	36441	1692	20307	chei_fixate	a6c5716945c14c7598a62d414294ec5e	2	56804	implicit	?		
+2026-12-12 00:57	73-comparatie-c10	claude	low	61678	0.308	59644	0	2034	?	chei_fixate	9a9fcef869ce4278a0915b2163f74a4e	1	61678	claude-opus-5-5	0		
+2026-12-12 00:57	73-comparatie-c10	claude	medium	61950	0.352	56396	3222	2332	?	chei_fixate	1c1afe967e7947938bf4259dce1287fb	1	61950	claude-opus-5-5	0		
+2026-12-12 00:57	73-comparatie-c10	claude	medium	62473	0.365	59487	0	2986	?	chei_fixate	d11af7185a9e46c98f127bfba5a836e7	1	62473	claude-sonnet-5-5	0		
+2026-12-12 00:58	73-comparatie-c10	claude	medium	69689	0.666	60309	0	9380	?	chei_fixate	31d4f35b46b6472c8398f96142186793	1	69689	claude-haiku-5-5	0		
+2026-12-12 00:58	74-comparatie-c12	agy	medium	90143	1.495	43898	31356	1421	13468	chei_fixate	2c2de32b041246e7b731aa400310aae1	2	45072	implicit	?		
+2026-12-12 01:00	74-comparatie-c12	agy	high	95567	1.81	44101	31355	1401	18710	chei_fixate	d9ff505f5ca74708804f9613059942bb	2	47784	implicit	?		
+2026-12-12 01:02	74-comparatie-c12	claude	low	47206	0.227	45548	0	1658	?	chei_fixate	d0ae880b46444e1eacbf33cb3c2d5d0a	1	47206	claude-opus-5-5	0		
+2026-12-12 01:02	74-comparatie-c12	claude	medium	47431	0.247	41991	3546	1894	?	chei_fixate	8adb53097f4b44aca3f19f571293b101	1	47431	claude-opus-5-5	0		
+2026-12-12 01:02	74-comparatie-c12	claude	medium	47552	0.212	45436	0	2116	?	chei_fixate	59c60d783694412ea2632027e88e2ae1	1	47552	claude-sonnet-5-5	0		
+2026-12-12 01:02	74-comparatie-c12	claude	medium	52838	0.415	46269	0	6569	?	chei_fixate	46dfbaa5d5b945e38683a4dfed24ac10	1	52838	claude-haiku-5-5	0		
+2026-12-12 01:03	75-comparatie-c6	agy	medium	140878	1.722	71060	51309	2432	16077	chei_fixate	aea9e22a6d6e46c3a7ff3aaa47fc89a8	2	70439	implicit	?		
+2026-12-12 01:05	75-comparatie-c6	agy	high	148074	2.378	71268	51308	2400	23098	chei_fixate	acc458e9d9064f32b13e597a100f504b	2	74037	implicit	?		
+2026-12-12 01:07	75-comparatie-c6	claude	low	83154	0.391	80101	0	3053	?	chei_fixate	e8aaf6ac461d454d81d08fb25a99751f	1	83154	claude-opus-5-5	0		
+2026-12-12 01:07	75-comparatie-c6	claude	medium	83566	0.449	74141	5872	3553	?	chei_fixate	7f2e5eb0adaa4ba4ba448b1450727dab	1	83566	claude-opus-5-5	0		
+2026-12-12 01:08	75-comparatie-c6	claude	medium	84412	0.463	80087	0	4325	?	chei_fixate	6a45f8d663cd4a9cb994921ec46f9397	1	84412	claude-sonnet-5-5	0		
+2026-12-12 01:08	75-comparatie-c6	claude	medium	94004	0.885	80846	0	13158	?	chei_fixate	69e691d7864c4aed8d952d563c99c0c8	1	94004	claude-haiku-5-5	0		
+2026-12-12 01:09	67-reparatii-datele	claude	high	8750377	13.275	174716	8509017	66644	?	produs	57c0c96360f2497ebe73fdcd4929a225	78	112184	claude-opus-5-5	0		
+2026-12-12 01:27	77-revizia-puntii-mcp	agy	high	836925	6.514	103898	683259	6712	43056	produs	2d415e9cd1a94d8bafb5bc6134cb6666	12	69744	implicit	?		
+2026-12-12 01:23	68-reparatii-coada-blocata	claude	high	11998434	17.641	226863	11691502	80069	?	produs	70f02c4855e74c109e05700f3edac804	76	157874	claude-opus-5-5	11		
+2026-12-12 01:34	78-revizia-scripturilor-de-date	agy	high	3375303	8.37	257193	3054298	14449	49363	produs	4b652b20f93d415b8ba69cf256caf52b	18	187517	implicit	?		
+2026-12-12 01:40	69-reparatii-panoul-si-probele	claude	medium	2892125	2.59	133902	2741869	16354	?	limita	bc069f56eced4db9b97ed9a2d0413017	35	82632	claude-opus-5-5	0		
+2026-12-12 01:42	79-proba-uscata-runda-a-doua	agy	medium	919729	1.942	126487	778591	3781	10870	produs	cee1009e2c724788aa08af1c6e2cdafd	9	102192	implicit	?		
+2026-12-12 02:20	69-reparatii-panoul-si-probele	claude	medium	8074550	11.646	59111	7978564	36875	?	produs	aebac7a4bc134f26a2926bb7c9700964	46	175534	claude-opus-5-5	0		
+2026-12-12 02:32	70-reparatii-pachetul-de-verificare	claude	medium	1854076	3.711	67566	1770665	15845	?	produs	ec5db81fe7514f61b85c6dad8d1141fe	36	51502	claude-opus-5-5	0		
+2026-12-12 02:35	71-verificarea-reparatiilor	agy	high	5238860	7.333	356366	4834112	8129	40253	produs	556fb7d312d640c8b5411a4968154a96	25	209554	implicit	?		
+2026-12-12 02:35	114-inventarul-tyto-nou	claude	high	6815184	7.548	303788	6465611	45785	?	produs	82b3596e53c84a1fa973f3c254dfbef2	36	189311	claude-opus-5-5	0		
+2026-12-12 02:43	116-reparatii-scripturile-de-date-grave	claude	high	5680172	9.232	132951	5501926	45295	?	produs	0f9897f415cf490f9a510f57a15515e5	64	88753	claude-opus-5-5	10		
+2026-12-12 02:52	117-reparatii-scripturile-de-date-restul	claude	high	15478770	13.978	225576	15173351	79843	?	produs	61ef9ea840b7434490a3d59cd38d1cee	102	151753	claude-opus-5-5	0		
+2026-12-12 03:06	118-reparatii-puntea-mcp	claude	medium	3481427	11.468	123332	3309598	48497	?	produs	53e27f2741034c6e848f7037c046889d	39	89267	claude-opus-5-5	1		
+2026-12-12 03:18	119-verificarea-reparatiilor-la-date-si-la-punte	agy	high	6163142	7.497	314010	5800812	10678	37642	produs	f9c5af4e08514390bc46c786a13d957c	29	212522	implicit	?		
+2026-12-12 03:25	127-al-doilea-cititor-reparatiile-octopus	agy	medium	366474	2.041	62487	290689	3011	10287	produs	4f0ef3e6819342b38c7f7f248754ab05	7	52353	implicit	?		
+2026-12-12 03:22	120-reparatii-dupa-verificarea-lui-gemini	claude	medium	2390528	7.407	86830	2279688	24010	?	produs	92193681d9f1445390c4078b211ac731	35	68301	claude-opus-5-5	0		
+2026-12-12 03:29	131-dirijor-coada-amanari-si-paze	claude	high	3644887	9.824	106235	3491881	46771	?	produs	3bc4c4e908ec4d3f92fd34e6524b0d45	50	72898	claude-opus-5-5	1		
+2026-12-12 03:39	132-dirijor-afisarea-incercari-ore-jurnale	claude	medium	2789139	7.775	88204	2667902	33033	?	produs	40fea4f4e76a4d3d85633d8e66e3d6cb	48	58107	claude-opus-5-5	0		
+2026-12-12 03:47	80-explicatii-scriere-pilot-capitolele-3-si-9	claude	high	1945754	7.728	145320	1746436	53998	?	produs	2f331b3167fc4b92a43a90dd8f679535	24	81073	claude-opus-5-5	0		
+2026-12-12 04:01	128-banca-remapare-propunere	claude	medium	537489	1.84	55569	469627	12293	?	produs	caec34d8e427477db2e4b81064d9cfaf	13	41345	claude-opus-5-5	0		
+2026-12-12 03:55	81-explicatii-verificare-pilot-capitolele-3-si-9	agy	high	2693471	10.085	237197	2375541	10559	70174	produs	bbbf201704de435188008e2fd0c27bc3	20	134674	implicit	?		
+2026-12-12 04:05	82-explicatii-pragul-pilotului	claude	low	71093	0.335	11211	57983	1899	?	neconfirmat	8d7955a95ff94d7abe95ea5afab41ce1	4	17773	claude-opus-5-5	0		
+2026-12-12 04:05	129-banca-remapare-verificare	agy	medium	1285525	3.44	175876	1083762	5996	19891	produs	4d819fc3a83b4b3f9d9ef0c117ff1fc0	13	98887	implicit	?		
+2026-12-12 04:08	83-explicatii-indreptare-si-import-pilot-capitolele-3-si-9	claude	medium	724979	2.445	57942	650930	16107	?	produs	13c5de0b681140dcba8a8e1f137d6353	17	42646	claude-opus-5-5	0		
+2026-12-12 04:11	130-banca-remapare-aplicare	claude	medium	806695	2.01	50988	743938	11769	?	produs	37065bef83f44148b5f07697c59d1b34	19	42458	claude-opus-5-5	0		
+2026-12-12 04:13	144-reparatii-dupa-verificarea-119	claude	medium	730126	4.194	43312	673595	13219	?	neconfirmat	097dba399ab34b3485171c7ea8bce567	20	36506	claude-opus-5-5	0		
+2026-12-12 04:17	133-registru-curatenia-datelor	claude	medium	6136093	8.959	127279	5972474	36340	?	produs	1d422dc53282460a832ba9d934963d7d	65	94401	claude-opus-5-5	0		
+2026-12-12 03:44	134-apis-local-pascanu-i-iv	ollama	medium	?	0.0	?	?	?	?	neconfirmat	0df3498c7a194e31bca346ea63399f41	?	?	implicit	?		
+2026-12-12 04:27	144-reparatii-dupa-verificarea-119	claude	medium	819130	3.449	47996	758224	12910	?	produs	2e20fc4c420044b2888309fc92e306b3	20	40956	claude-opus-5-5	0		
+2026-12-12 04:30	82-explicatii-pragul-pilotului	claude	low	70793	0.279	11150	58047	1596	?	neconfirmat	28cdeb8b14bc4624b684306ac3639c9c	4	17698	claude-opus-5-5	0		
+2026-12-12 04:30	145-banca-deltaf508-la-69	claude	low	269671	0.755	24402	241257	4012	?	produs	1803990d3aa042b98baa03b96b0f4431	10	26967	claude-opus-5-5	0		
+2026-12-12 04:55	146-apis-local-fara-scrieri	claude	medium	4633220	10.094	113538	4478053	41629	?	produs	f0ffaddbfe2c4ca987e2ef590821586d	63	73543	claude-opus-5-5	0		
+2026-12-12 12:40	84-explicatii-scriere-capitolul-1-prima-parte	claude	high	1133599	3.753	86919	1022439	24241	?	produs	1236a1a8667a4286915b6510ada8f8db	20	56680	claude-opus-5-5	0		
+2026-12-12 12:40	135-apis-local-pascanu-v-viii	ollama	medium	?	9.916	?	?	?	?	neconfirmat	c0ca6874027c44a89364502ee340cffa	?	?	implicit	?		
+2026-12-12 12:44	87-explicatii-scriere-capitolul-1-a-doua-parte	claude	high	1427988	6.209	108617	1276481	42890	?	produs	4d9f869844e04974b06043e12afa9114	22	64909	claude-opus-5-5	0		
+2026-12-12 12:44	85-explicatii-verificare-capitolul-1-prima-parte	agy	high	2556133	10.084	189471	2288841	8082	69739	produs	717bd177ebd8461fae82d05bd39dbe0d	28	91290	implicit	?		
+2026-12-12 12:50	90-explicatii-scriere-capitolul-2	claude	high	1689074	6.002	100314	1550927	37833	?	produs	0042555ee21348929c838165955ae136	26	64964	claude-opus-5-5	1		
+2026-12-12 12:54	88-explicatii-verificare-capitolul-1-a-doua-parte	agy	high	1609282	7.946	171433	1372912	8584	56353	produs	e97a39c906f7410b9d17b864fe430419	18	89405	implicit	?		
+2026-12-12 12:56	93-explicatii-scriere-capitolul-4	claude	high	1737886	6.498	113259	1580612	44015	?	produs	b135df191a604f1ca76ff7b44d66ccb3	23	75560	claude-opus-5-5	0		
+2026-12-12 12:50	136-apis-local-pascanu-ix-x	ollama	medium	?	13.601	?	?	?	?	neconfirmat	89fbc31148da44afbc478f3d3d9585ef	?	?	implicit	?		
+2026-12-12 13:03	96-explicatii-scriere-capitolul-5	claude	high	747444	4.983	78352	634436	34656	?	produs	97fdc1360c66464ebcbce32feb30f93f	14	53389	claude-opus-5-5	0		
+2026-12-12 13:02	91-explicatii-verificare-capitolul-2	agy	high	2875168	9.881	218371	2577230	8574	70993	produs	72eecc2669104c9b8da527cde5b66e9e	21	136913	implicit	?		
+2026-12-12 13:08	99-explicatii-scriere-capitolul-6	claude	high	1161020	5.331	110359	1012564	38097	?	produs	f820314368c241268c8de478add3a60e	17	68295	claude-opus-5-5	0		
+2026-12-12 13:04	137-apis-local-pascanu-xi	ollama	medium	27255	11.305	13539	?	13716	?	produs	d7b826a23c1f49cb8c4aeb7357501a69	1	27255	apis-local-v2:latest	?		
+2026-12-12 13:15	138-apis-local-pascanu-xii-xiii	ollama	medium	?	1.517	?	?	?	?	neconfirmat	aecbd18fb4b64878a424158c948f34cb	?	?	implicit	?		
+2026-12-12 13:17	139-apis-local-banescu-p5-54	ollama	medium	?	0.002	?	?	?	?	neconfirmat	c08c9e2d4bf5487cafb7fdf2a5d74385	?	?	implicit	?		
+2026-12-12 13:17	140-apis-local-banescu-p55-104	ollama	medium	?	0.001	?	?	?	?	neconfirmat	f477cf529ac8446191097bf13b3257c9	?	?	implicit	?		
+2026-12-12 13:17	141-apis-local-banescu-p105-154	ollama	medium	?	0.001	?	?	?	?	neconfirmat	3f2a7574096b416bbfd9ce6f5573613d	?	?	implicit	?		
+2026-12-12 13:17	142-apis-local-banescu-p155-204	ollama	medium	?	0.001	?	?	?	?	neconfirmat	f2f0acd1e0524136ac23a80a4337d63e	?	?	implicit	?		
+2026-12-12 13:17	143-apis-local-banescu-p205-250	ollama	medium	?	0.001	?	?	?	?	neconfirmat	9204506686dd499f8163ea61b6f722a8	?	?	implicit	?		
+2026-12-12 13:17	134-apis-local-pascanu-i-iv	ollama	medium	?	0.001	?	?	?	?	neconfirmat	b96f2ec091564dd49182c198544c6605	?	?	implicit	?		
+2026-12-12 13:42	105-explicatii-scriere-capitolul-10	claude	high	1277176	5.152	88261	1154653	34262	?	produs	e7c872567cc64c10a93fd705b557b4a3	22	58053	claude-opus-5-5	0		
+2026-12-12 13:42	97-explicatii-verificare-capitolul-5	agy	high	1842692	7.986	165202	1609042	6281	62167	produs	e5a71a0e199945a98cbe3bdfb437aa47	18	102372	implicit	?		
+2026-12-12 13:50	148-discutia-in-trei-si-intrebarea-directa	codex	high	5518512	18.215	138785	5330176	28555	20996	produs	fcf201399aa84788ac2670dc95380551	1	5518512	implicit	?		
+2026-12-12 14:10	20261212-141041-ce-faceti-e0722ae5d0aa	codex	?	?	0.002	?	?	?	?	eroare	56646a02b3304dbc99192a901766d2ab	?	?	?	?		
+2026-12-12 14:10	20261212-141041-ce-faceti-e0722ae5d0aa	claude	?	54856	0.267	13583	39664	1609	?	gata	a9c5f98e0089439180d22f3f55a2dc2b	4	13714	claude-opus-5-5	0		
+2026-12-12 14:14	20261212-141041-ce-faceti-e0722ae5d0aa	claude	?	103443	0.6	16256	83783	3404	?	gata	68465b5c14cb4ece95a0f80402e76202	4	25861	claude-opus-5-5	0		
+2026-12-12 14:14	20261212-141041-ce-faceti-e0722ae5d0aa	codex	?	191696	0.687	27611	163200	885	0	gata	aa32daf2cd784865abb086b5953b15f8	1	191696	gpt-6.2-sol	?		
+2026-12-12 14:17	20261212-141041-ce-faceti-e0722ae5d0aa	claude	?	36498	0.199	2342	33045	1111	?	gata	a0d0e0b12c28472e9ffd6aee97e4ac8d	1	36498	claude-opus-5-5	0		
+2026-12-12 14:17	20261212-141041-ce-faceti-e0722ae5d0aa	codex	?	272944	0.289	30074	241536	1334	0	gata	0fa57852f6ab41cc890b6925c145830d	1	272944	gpt-6.2-sol	?		
+2026-12-12 14:08	149-verificarea-discutiei	claude	medium	94942	19.957	2363	92273	306	?	produs	c266a9e86b4047dc97592c0418df857f	33	2877	claude-opus-5-5	0		
+2026-12-12 13:13	102-explicatii-scriere-capitolele-7-si-8	claude	high	789902	3.169	84698	705014	190	?	neconfirmat	7fe7afac792b4c7785369511c622af22	15	52660	claude-opus-5-5	0		
+2026-12-12 14:30	147-coada-nu-mai-sta	codex	medium	6171109	14.8	146031	5986048	28079	10951	produs	86d4eca40f224dc4b56d46707a005912	1	6171109	implicit	?		
+2026-12-12 14:44	86-explicatii-indreptare-si-import-capitolul-1-prima-parte	claude	medium	529687	1.48	35843	484845	8999	?	produs	9933db140a1a4ee5a921236fb2045bdb	17	31158	claude-opus-5-5	0		
+2026-12-12 13:12	94-explicatii-verificare-capitolul-4	agy	high	668738	1.447	103332	560379	2593	2434	neconfirmat	1e63efb265ef489c93ecd870f1b71f62	13	51441	implicit	?		
+2026-12-12 14:46	108-explicatii-scriere-capitolul-11	claude	high	1320164	5.497	107398	1176298	36468	?	produs	02b1a744217c41e1a5342e4f40339e4c	20	66008	claude-opus-5-5	0		
+2026-12-12 14:46	100-explicatii-verificare-capitolul-6	agy	high	1885851	8.743	209697	1603431	6779	65944	produs	c23bcfd713424361a810d76182548765	17	110932	implicit	?		
+2026-12-12 14:55	111-explicatii-scriere-capitolele-12-si-13	claude	high	997399	6.352	121124	831355	44920	?	produs	eda77044f2f04ad0a7c6f1ba70cb1dcb	16	62337	claude-opus-5-5	0		
+2026-12-12 14:55	106-explicatii-verificare-capitolul-10	agy	high	1974144	7.243	160963	1753766	6380	53035	produs	9d87eb80b66947348a89202c2ff13548	19	103902	implicit	?		
+2026-12-12 15:01	102-explicatii-scriere-capitolele-7-si-8	claude	high	1385980	5.181	104913	1246139	34928	?	produs	654154d0c3a84bf587db50d9903a6b61	20	69299	claude-opus-5-5	0		
+2026-12-12 15:02	109-explicatii-verificare-capitolul-11	agy	high	1654178	6.836	154490	1443877	5556	50255	produs	34f6991237954bf3b43fa32148694d6d	16	103386	implicit	?		
+2026-12-12 15:09	110-explicatii-indreptare-si-import-capitolul-11	claude	medium	567041	1.785	45879	509915	11247	?	produs	f46bc7a44a1443869e48368e96107265	15	37803	claude-opus-5-5	0		
+2026-12-12 14:30	134-apis-local-pascanu-i-iv	ollama	medium	93399	44.858	37364	?	56035	?	produs	8d0de8a159d94a0b9a91af2d0ec24f1f	1	93399	apis-local-v2:latest	?		
+2026-12-12 15:11	112-explicatii-verificare-capitolele-12-si-13	agy	high	1485160	8.17	150763	1266711	8499	59187	produs	c63b7ae4ffe04e828913add33a604248	15	99011	implicit	?		
+2026-12-12 15:19	94-explicatii-verificare-capitolul-4	agy	high	1988657	8.927	179533	1738173	7309	63642	produs	60f1c08b0c3e479d9094fae2ede8248c	25	79546	implicit	?		
+2026-12-12 15:28	103-explicatii-verificare-capitolele-7-si-8	agy	high	2502263	8.363	297113	2137332	8023	59795	produs	dc44848290574d328db75364794d1a5a	21	119155	implicit	?		
+2026-12-12 15:12	150-verificarea-reparatiei-cozii	claude	medium	132243	29.686	2334	129665	244	?	produs	74f7dceb4aa241a88dc34c7bd2092740	73	1812	claude-opus-5-5	0		
+2026-12-12 15:41	151-model-explicatii-sonnet-c5	claude	high	401966	2.446	86672	294247	21047	?	produs	fa5573de15894a29879d549e880be083	9	44663	claude-sonnet-5-5	0		
+2026-12-12 15:44	153-modelul-dupa-felul-lucrarii	claude	high	5672955	11.532	156043	5461961	54951	?	produs	ebf1cbf7ac754198a441f6315c967c38	53	107037	claude-opus-5-5	0		
+2026-12-12 15:19	135-apis-local-pascanu-v-viii	ollama	medium	94162	45.908	38411	?	55751	?	neconfirmat	c64ff77cd83c424e81c7c909449492e0	1	94162	implicit	?		
+2026-12-12 15:44	152-model-explicatii-verificare-oarba	codex	medium	1160929	35.093	81343	1065984	8533	5069	produs	3b9ed88a72bd49fca9ebda2d3c7b63d6	1	1160929	implicit	?		
+2026-12-12 16:01	154-rotirea-jurnalului	claude	high	8464091	22.743	175936	8209346	78809	?	produs	17a3bb573cf84508a8c7879abda83fba	70	120916	claude-opus-5-5	0		
+2026-12-12 16:24	89-explicatii-indreptare-si-import-capitolul-1-a-doua-parte	claude	medium	510836	1.143	33734	469615	7487	?	produs	f365973a35754fc1820af56a5a85eb65	17	30049	claude-opus-5-5	0		
+2026-12-12 16:25	92-explicatii-indreptare-si-import-capitolul-2	claude	medium	648853	1.322	41007	599843	8003	?	produs	15bd6d26563e446fa52371caa0f0e540	17	38168	claude-opus-5-5	0		
+2026-12-12 16:27	95-explicatii-indreptare-si-import-capitolul-4	claude	medium	545765	1.497	40150	496346	9269	?	produs	b977ed27318f455599340c769ddd28ae	15	36384	claude-opus-5-5	0		
+2026-12-12 16:28	98-explicatii-indreptare-si-import-capitolul-5	claude	medium	730804	1.849	47232	671878	11694	?	produs	e3f4ce3d79a14f13a48bf1892f9179ba	18	40600	claude-opus-5-5	0		
+2026-12-12 16:30	101-explicatii-indreptare-si-import-capitolul-6	claude	medium	686428	1.796	53563	621468	11397	?	produs	65d14f3ee4ad4b63aa62327e2d1dd640	16	42902	claude-opus-5-5	0		
+2026-12-12 16:32	104-explicatii-indreptare-si-import-capitolele-7-si-8	claude	medium	749014	1.801	60018	677406	11590	?	produs	f285ef6bbe2249cb9763a53cd40f1668	16	46813	claude-opus-5-5	0		
+2026-12-12 16:34	107-explicatii-indreptare-si-import-capitolul-10	claude	medium	643210	1.412	44930	589317	8963	?	produs	b1c372d5e183402a859a15c6d5b1ac6d	16	40201	claude-opus-5-5	0		
+2026-12-12 16:35	113-explicatii-indreptare-si-import-capitolele-12-si-13	claude	medium	576728	1.661	40503	525885	10340	?	produs	d6a77ffd49934f25b15e4e03613d5b3b	18	32040	claude-opus-5-5	0		
+2026-12-12 16:05	136-apis-local-pascanu-ix-x	ollama	medium	66262	42.133	26861	?	39401	?	neconfirmat	31ae0432ff2b4173b958b86247d363f9	1	66262	implicit	?		
+2026-12-12 17:03	155-explicatii-c5-cinci-de-confruntat	claude	high	1201287	2.596	59043	1127015	15229	?	produs	0128e6f8d8674ebb8547495075ae1ff5	26	46203	claude-opus-5-5	0		
+2026-12-12 16:47	138-apis-local-pascanu-xii-xiii	ollama	medium	39330	21.532	15276	?	24054	?	produs	61c607a93db243af8d4e6abf52344ba6	1	39330	apis-local-v2:latest	?		
+2026-12-12 17:06	156-verificarea-rotirii-jurnalului	codex	medium	1032204	3.887	51492	973056	6510	1146	produs	f509af25faa14225840b21b918b6199c	1	1032204	implicit	?		
+2026-12-12 17:24	161-explicatii-corectitudine-c1	codex	medium	1373095	3.388	110760	1254016	5477	2842	produs	7c9a0cf60043441ea0deea4b3c392bd8	1	1373095	implicit	?		
+2026-12-12 17:28	162-explicatii-corectitudine-c2-c3	codex	medium	2352484	17.189	126323	2216192	6983	2986	produs	9f553aefa6164ace835bb856b1c5d1d5	1	2352484	implicit	?		
+2026-12-12 17:45	163-explicatii-corectitudine-c4-c6	codex	medium	2272548	4.263	134987	2128512	5713	3336	produs	8b808cf77fa9494ea85fa2fe343255c1	1	2272548	implicit	?		
+2026-12-12 17:16	157-repara-rotirea-jurnalului	claude	high	12754141	33.601	222862	12413199	118080	?	produs	0fd6660137e64ee88b4993671461522f	82	155538	claude-opus-5-5	11		
+2026-12-12 17:49	164-explicatii-corectitudine-c7-c9	codex	medium	?	0.804	?	?	?	?	limita	f55a6b16e9d745038f28d51c46027edd	1	?	implicit	?		
+2026-12-12 17:08	139-apis-local-banescu-p5-54	ollama	medium	96503	57.188	40231	?	56272	?	produs	bc5b932b05114bf9b09bd2b8f6ed5859	1	96503	apis-local-v2:latest	?		
+2026-12-12 18:00	158-reverificarea-rotirii-jurnalului	codex	medium	4832315	6.376	108746	4709504	10183	3882	produs	67e752528b8947099c0d52fc24f9791a	1	4832315	implicit	?	2.407	limita lui codex (până la 18:00) (2 min)
+2026-12-12 18:07	164-explicatii-corectitudine-c7-c9	codex	medium	2493788	3.987	146326	2336768	7894	2800	produs	cce6dcc585fc448e985ed089fd7f5802	1	2493788	implicit	?	8.787	banda de date, ținută de 158-reverificarea-rotirii-jurnalului (5 min); limita lui codex (până la 18:00) (2 min); Tyto deschis (scrie în date) (14 s); la rând în banda de date (11 s)
+2026-12-12 18:11	165-explicatii-corectitudine-c10-c11	codex	medium	1486431	3.39	113438	1364736	5241	3016	produs	e1481b35ed494ba7b6320d3dadee9fb9	1	1486431	implicit	?	12.778	banda de date, ținută de 158-reverificarea-rotirii-jurnalului (5 min); banda de date, ținută de 164-explicatii-corectitudine-c7-c9 (3 min); limita lui codex (până la 18:00) (2 min); Tyto deschis (scrie în date) (14 s); la rând în banda de date (11 s)
+2026-12-12 17:50	159-verificarile-in-afara-benzii-de-date	claude	high	13891566	25.013	252912	13537748	100906	?	produs	6e6975d52fc24130add77b27a6c1dba5	76	182784	claude-opus-5-5	1	?	?
+2026-12-12 18:14	166-explicatii-corectitudine-c12-c13	codex	medium	1773010	4.494	129920	1633280	6730	3080	produs	bc0e85ab0163447a85d82768c7749d56	1	1773010	implicit	?	16.178	banda de date, ținută de 158-reverificarea-rotirii-jurnalului (5 min); banda de date, ținută de 164-explicatii-corectitudine-c7-c9 (3 min); banda de date, ținută de 165-explicatii-corectitudine-c10-c11 (3 min); limita lui codex (până la 18:00) (2 min); Tyto deschis (scrie în date) (15 s); la rând în
+2026-12-12 18:25	174-verificarea-lucrarilor-doar-citire	codex	medium	2562161	5.453	95972	2453504	10371	2314	produs	ad963c7a9a544c6eb2602494175b59d6	1	2562161	implicit	?	0.003	la rând în banda lui codex (0 s)
+2026-12-12 18:18	160-doua-actiuni-in-panou	claude	high	18406424	24.752	288906	18005374	112144	?	produs	6893e25d7cb94fcb8ce2dc52a5fc3dec	99	185923	claude-opus-5-5	8	20.683	dependențe: 158, 159 (19 min); dependențe: 158 (53 s)
+2026-12-12 18:43	167-explicatii-arbitraj-c1	claude	high	1202887	2.943	72860	1110446	19581	?	produs	06bba4febd8949319c34ba735e417bc4	22	54677	claude-opus-5-5	0	45.448	Tyto deschis (scrie în date) (41 min); banda de date, ținută de 166-explicatii-corectitudine-c12-c13 (3 min)
+2026-12-12 18:43	173-verificarea-butoanelor-si-a-benzii	codex	medium	2296939	5.245	98019	2187008	8668	3244	produs	15ab0e89d710483190585a7ef01f3bc8	1	2296939	implicit	?	20.82	dependențe: 160 (20 min)
+2026-12-12 18:46	168-explicatii-arbitraj-c2-c3	claude	high	1504000	3.841	86913	1391380	25707	?	produs	bad745f82f76489ea111e3f26ec598c0	24	62667	claude-opus-5-5	0	48.398	Tyto deschis (scrie în date) (41 min); banda de date, ținută de 166-explicatii-corectitudine-c12-c13 (3 min); banda de date, ținută de 167-explicatii-arbitraj-c1 (2 min)
+2026-12-12 18:50	169-explicatii-arbitraj-c4-c6	claude	high	1654605	3.293	84449	1549301	20855	?	produs	45b5b4115e3b4d5c98d6dc965d7d0785	28	59093	claude-opus-5-5	0	52.253	Tyto deschis (scrie în date) (41 min); banda de date, ținută de 168-explicatii-arbitraj-c2-c3 (3 min); banda de date, ținută de 166-explicatii-corectitudine-c12-c13 (3 min); banda de date, ținută de 167-explicatii-arbitraj-c1 (2 min)
+2026-12-12 18:53	170-explicatii-arbitraj-c7-c9	claude	high	1239099	3.11	73403	1144977	20719	?	produs	e2fff77bb9ef43c88a1299bbd865df32	22	56323	claude-opus-5-5	0	55.553	Tyto deschis (scrie în date) (38 min); dependențe: 164 (7 min); banda de date, ținută de 168-explicatii-arbitraj-c2-c3 (3 min); banda de date, ținută de 169-explicatii-arbitraj-c4-c6 (2 min); banda de date, ținută de 167-explicatii-arbitraj-c1 (2 min)
+2026-12-12 18:56	171-explicatii-arbitraj-c10-c11	claude	high	1626481	3.907	98515	1502485	25481	?	produs	8191db5d93e8418186209512aa4a120e	24	67770	claude-opus-5-5	0	58.673	Tyto deschis (scrie în date) (38 min); dependențe: 165 (6 min); banda de date, ținută de 168-explicatii-arbitraj-c2-c3 (3 min); banda de date, ținută de 170-explicatii-arbitraj-c7-c9 (3 min); banda de date, ținută de 169-explicatii-arbitraj-c4-c6 (2 min); banda de date, ținută de 167-explicatii-arbi
+2026-12-12 19:00	172-explicatii-arbitraj-c12-c13	claude	high	1577525	3.238	88091	1467605	21829	?	produs	d6a3690f0a29421d83590754e7608c62	24	65730	claude-opus-5-5	0	62.59	Tyto deschis (scrie în date) (39 min); dependențe: 166 (6 min); banda de date, ținută de 171-explicatii-arbitraj-c10-c11 (3 min); banda de date, ținută de 168-explicatii-arbitraj-c2-c3 (3 min); banda de date, ținută de 170-explicatii-arbitraj-c7-c9 (3 min); banda de date, ținută de 169-explicatii-ar
+2026-12-12 19:04	175-copii-de-baza-si-atelier-separat	codex	high	5295071	15.822	182059	5071360	24814	16838	produs	fa34f6b8f2a34d55bcc79a8fc626b85a	1	5295071	implicit	?	0.867	banda de date, ținută de 172-explicatii-arbitraj-c12-c13 (52 s)
+2026-12-12 20:03	177-verificatorul-pe-sqlite-nou	codex	medium	2293559	6.54	76166	2207232	7326	2835	produs	99f8b5ec28154cd8bb9af4be672ffa36	1	2293559	implicit	?	0.008	
+2026-12-12 20:03	176-verificarea-175-si-proba-nativa	claude	high	7518366	19.68	160867	7285177	72322	?	produs	3b2602a534ee41e7b5982eb5ac18541e	77	97641	claude-opus-5-5	0	0.007	la rând în banda lui claude (0 s)
+2026-12-12 20:20	178-import-controlat-si-pentru-fisierele-json	codex	high	4081084	12.581	173777	3873280	23076	10951	produs	a77e33fef9a54822872cb0cbfbf9b08a	1	4081084	implicit	?	0.005	
+2026-12-12 20:44	180-instantaneul-fara-wal	codex	medium	3436723	8.388	80467	3335936	11897	8423	produs	6d2582291f184093bb27d12c87bfa794	1	3436723	implicit	?	15.298	dependențe: 178 (10 min); Tyto deschis (scrie în date) (4 min)
+2026-12-12 20:28	179-atelier-caile-ramase-si-drepturile	claude	high	7430281	25.649	169135	7177356	83790	?	produs	bea7c93c12fc47ecba4351bfbc1ad3c9	77	96497	claude-opus-5-5	4	0.008	la rând în banda lui claude (0 s)
+2026-12-12 20:59	182-verificarea-179	codex	high	2124116	5.174	103329	2007424	9581	3782	produs	3c5a98f5367741909b595c89d09c3120	1	2124116	implicit	?	14.788	Tyto deschis (scrie în date) (7 min); dependențe: 180 (5 min); dependențe: 179, 180 (1 min)
+2026-12-12 20:59	181-verificarea-178-si-180	claude	high	11207872	24.805	249633	10853557	104682	?	produs	c7d7024b65ad46e7886d863f87a2fcfd	74	151458	claude-fable-5-2	24	15.007	dependențe: 179, 180 (9 min); dependențe: 180 (5 min)
+2026-12-12 21:13	186-ramura-unita-si-mutarea-ca-script	codex	high	4971174	14.582	116278	4815744	26696	12456	produs	a1bddeb140e9455a85f8caffc8967609	1	4971174	implicit	?	0.007	la rând în banda de date (0 s)
+2026-12-12 21:28	189-verificarea-186	claude	high	0	5.926	0	0	0	?	limita	70466edaaaf14105bd448ed550a712a8	21	0	claude-fable-5-2	0	14.647	dependențe: 186 (14 min)
+2026-12-12 21:28	183-unirea-ramurilor-atelier-si-proba-nativa	codex	high	2457226	8.019	123306	2312064	15712	6144	produs	813c72703ab94d7eb08f20b22b353b07	1	2457226	implicit	?	28.295	dependențe: 181 (19 min); dependențe: 181, 182 (5 min); banda de date, ținută de 186-ramura-unita-si-mutarea-ca-script (3 min); Tyto deschis (scrie în date) (12 s)
+2026-12-12 21:36	187-estimarea-vie-modul-separat	codex	high	1697111	8.427	81197	1593856	16137	5921	produs	6be7bb3813c345079d05384587e9dabe	1	1697111	implicit	?	22.723	dependențe: 186 (14 min); banda de date, ținută de 183-unirea-ramurilor-atelier-si-proba-nativa (7 min); Tyto deschis (scrie în date) (22 s)
+2026-12-12 22:26	191-importul-json-reparatiile-din-verificare	codex	high	9437666	13.281	160861	9243008	19782	14015	produs	3eac362cfb714e7ca4a81309439b8672	1	9437666	implicit	?	0.008	la rând în banda de date (0 s)
+2026-12-12 22:40	193-impartirea-lucrarilor-modul-separat	codex	high	3741501	11.941	117273	3593344	20906	9978	produs	957c194171f44d4b8e61d6ceb93f30b3	1	3741501	implicit	?	13.347	dependențe: 191 (12 min); Tyto deschis (scrie în date) (21 s)
+2026-12-12 22:24	184-atelier-fara-opriri-false	claude	high	16820802	37.234	308288	16363752	148762	?	produs	25928ae3f9a648aca111dbb5f7fd2513	87	193343	claude-opus-5-5	0	85.003	limita lui claude (până la 22:20) (48 min); dependențe: 183 (36 min)
+2026-12-12 22:52	195-oprirea-panoului-si-revenirea-nativ	codex	high	9311659	19.306	128073	9139200	23867	20519	produs	c2d68a30dea0470ca70232b272a1bfc9	1	9311659	implicit	?	8.348	Tyto deschis (scrie în date) (8 min)
+2026-12-12 23:02	189-verificarea-186	claude	high	4497169	15.775	165067	4272223	59879	?	produs	ef0de17e38f34a0881d556a7ed1afbbb	38	118347	claude-fable-5-2	0	88.033	limita lui claude (până la 22:20) (50 min); agentul claude lucrează la 184-atelier-fara-opriri-false (36 min); la rând în banda lui claude (39 s)
+2026-12-12 23:11	185-verificarea-184	codex	high	2826782	7.224	101186	2707200	13865	4531	produs	3d866f4e95d94871af8e07f3dc30cc11	1	2826782	implicit	?	131.685	dependențe: 184 (2 h 01 min); banda de date, ținută de 195-oprirea-panoului-si-revenirea-nativ (9 min); Tyto deschis (scrie în date) (1 min)
+2026-12-12 23:17	190-verificarea-187	claude	high	1610653	8.953	84140	1495184	31329	?	produs	dbd023a0cba4450e9f0c7545f1277e49	33	48808	claude-opus-5-5	0	124.382	limita lui claude (până la 22:20) (40 min); agentul claude lucrează la 184-atelier-fara-opriri-false (36 min); dependențe: 187 (31 min); agentul claude lucrează la 189-verificarea-186 (15 min); la rând în banda lui claude (39 s)
+2026-12-12 23:31	196-ramura-finala-pentru-mutare	codex	high	26356312	25.952	303882	25987840	34134	30456	produs	3231d4f4ec924c0ab350f223adef013a	1	26356312	implicit	?	0.012	la rând în banda de date (1 s)
+2026-12-12 23:26	192-verificarea-191	claude	high	7660453	39.085	228983	7339621	91849	?	produs	1c17f8cacfaf4efa97b0a148431eeef2	57	134394	claude-fable-5-2	8	59.933	agentul claude lucrează la 184-atelier-fara-opriri-false (21 min); agentul claude lucrează la 189-verificarea-186 (15 min); dependențe: 191 (13 min); agentul claude lucrează la 190-verificarea-187 (8 min)
+2026-12-13 00:07	198-sfatul-in-panou	codex	high	19998964	29.778	184826	19754368	35995	23775	produs	852ad8f05a254f98bf447924e8c58157	1	19998964	implicit	?	0.005	la rând în banda de date (0 s)
+2026-12-13 00:07	197-verificarea-ramurii-finale	claude	high	19595662	52.262	312716	19162865	120081	?	produs	2b29ea7a477444ecac7838ec12933ca1	105	186625	claude-fable-5-2	9	35.66	dependențe: 196 (35 min)
+2026-12-13 00:48	200-marunte-afisajul-si-recuperarea	codex	high	14923561	23.516	185172	14694400	26796	17193	produs	c574270c136d4b879d4707cfd71b33b5	1	14923561	implicit	?	0.008	la rând în banda de date (1 s)
+2026-12-13 00:59	199-verificarea-198	claude	high	0	15.437	0	0	0	?	limita	70f7e50077cb4ffbb85bee00fe6e97d0	71	0	claude-opus-5-5	0	13.463	dependențe: 197 (13 min)
+2026-12-13 01:11	201-sarcini-fara-agent-impus	codex	high	9552727	15.8	162270	9350912	23488	16057	produs	25b0b35270474a588a19d2b9164cd76d	1	9552727	implicit	?	23.57	dependențe: 200 (23 min); Tyto deschis (scrie în date) (22 s)
+2026-12-13 03:24	199-verificarea-198	claude	high	2098657	3.629	181814	1907780	9063	?	produs	b3ec504b60574d239e40cd1fa2ba8bff	12	174888	claude-opus-5-5	0	129.92	limita lui claude (până la 03:20) (2 h 09 min)
+2026-12-13 03:28	203-verificarea-200-201	claude	high	0	0.02	0	0	0	?	limita	d51e774412664c7896283d92f766afb8	1	0	claude-fable-5-2	0	3.172	dependențe: 199 (3 min)
+2026-12-13 03:25	202-proba-nativa-completa	codex	high	4189175	10.953	127567	4031360	21205	9043	produs	ad1ff1ca32a6424dbd5cd07e4031473a	1	4189175	implicit	?	0.007	
+2026-12-13 03:36	206-inventarul-mutarii-si-documentele	codex	high	2677091	9.351	101280	2550912	20108	4791	produs	80a26733ab084e909acf9a87afe38b21	1	2677091	implicit	?	11.037	dependențe: 202 (9 min); Tyto deschis (scrie în date) (1 min)
+2026-12-13 03:53	203-verificarea-200-201	claude	high	3591175	20.181	110239	3446383	34553	?	produs	050c714a60a242998b43a316178fab23	52	69061	claude-opus-5-5	0	25.19	limita lui claude (până la 10:00) (25 min)
+2026-12-13 03:48	204-muta-atelier-dupa-mutare	codex	high	8643641	26.216	135022	8455424	24737	28458	produs	12597d9a0de54c3c96c5986c31a8e8ff	1	8643641	implicit	?	23.652	dependențe: 203 (13 min); Tyto deschis (scrie în date) (7 min); dependențe: 206 (3 min)
+2026-12-13 04:13	216-consumul-de-unde-vin-tokenii	claude	high	2857932	13.917	111614	2705393	40925	?	produs	ac017590a5cd46b7a5718cd419ac3cb7	37	77241	claude-opus-5-5	1	8.07	dependențe: 203 (8 min)
+2026-12-13 04:15	210-limita-pe-model-si-sfatul	codex	high	8427324	12.952	211509	8183040	23334	9441	produs	7149a07dcaf547c78320dcdee757c932	1	8427324	implicit	?	36.665	banda de date, ținută de 204-muta-atelier-dupa-mutare (24 min); Tyto deschis (scrie în date) (8 min); dependențe: 206 (3 min)
+2026-12-13 04:28	211-proba-nativa-ultimul-punct	codex	high	5259033	11.235	85920	5150848	11813	10452	produs	976309eee8314ac08317d93d09d93e1f	1	5259033	implicit	?	40.493	banda de date, ținută de 204-muta-atelier-dupa-mutare (24 min); banda de date, ținută de 210-limita-pe-model-si-sfatul (12 min); Tyto deschis (scrie în date) (1 min); dependențe: 206 (1 min)
+2026-12-13 04:39	207-verificarea-202-si-206	agy	medium	1342652	3.253	108471	1212628	10238	11315	produs	5601e4675e054a62959057c76447f972	18	74592	implicit	?	74.035	dependențe: 204, 206 (23 min); banda de date, ținută de 204-muta-atelier-dupa-mutare (14 min); banda de date, ținută de 210-limita-pe-model-si-sfatul (12 min); dependențe: 204 (11 min); banda de date, ținută de 211-proba-nativa-ultimul-punct (11 min)
+2026-12-13 04:27	221-ajutorul-din-panou	claude	high	4053487	16.856	117386	3890164	45937	?	produs	1448e238e98144948381ec64df8d199a	53	76481	claude-opus-5-5	0	17.115	dependențe: 216 (17 min)
+2026-12-13 04:44	230-prima-saptamana-in-atelier	claude	high	9104076	14.203	198211	8824848	81017	?	produs	7cb6f86fe67c4c5383b4f7f7d90d31a0	82	111025	claude-opus-5-5	34	30.405	agentul claude lucrează la 221-ajutorul-din-panou (16 min); agentul claude lucrează la 216-consumul-de-unde-vin-tokenii (13 min)
+2026-12-13 04:42	208-accesul-mcp-si-jurnalul	codex	high	9385387	21.513	161451	9165952	29653	28331	produs	40ed2fdd05aa48dda1f09f85631c8894	1	9385387	implicit	?	77.295	dependențe: 204 (34 min); Tyto deschis (scrie în date) (30 min); dependențe: 207 (13 min)
+2026-12-13 05:04	222-verificarea-220-221	codex	medium	1505664	2.557	94379	1404800	5736	749	produs	fffaa064332541b3b713b3abe898b338	1	1505664	implicit	?	53.43	Tyto deschis (scrie în date) (29 min); banda de date, ținută de 208-accesul-mcp-si-jurnalul (19 min); dependențe: 221 (5 min)
+2026-12-13 04:58	231-sanatatea-git	claude	high	3600972	11.992	122162	3418721	60089	?	produs	5445c728a2e7480f8788d732bd222c28	48	75020	claude-opus-5-5	0	44.587	agentul claude lucrează la 221-ajutorul-din-panou (16 min); agentul claude lucrează la 230-prima-saptamana-in-atelier (14 min); agentul claude lucrează la 216-consumul-de-unde-vin-tokenii (13 min)
+2026-12-13 05:06	224-recuperarea-dupa-dezastru	codex	high	2101617	9.812	71841	2003200	17736	8840	produs	67915d9417e54aee8c94a43e8602dea1	1	2101617	implicit	?	52.652	Tyto deschis (scrie în date) (25 min); banda de date, ținută de 208-accesul-mcp-si-jurnalul (21 min); banda de date, ținută de 207-verificarea-202-si-206 (3 min); banda de date, ținută de 222-verificarea-220-221 (2 min)
+2026-12-13 05:16	225-repornirea-macului	codex	high	7316953	11.338	169300	7117824	18033	11796	produs	74f19e7e77db45d194de766168bf5d3b	1	7316953	implicit	?	62.447	Tyto deschis (scrie în date) (25 min); banda de date, ținută de 208-accesul-mcp-si-jurnalul (21 min); banda de date, ținută de 224-recuperarea-dupa-dezastru (9 min); banda de date, ținută de 207-verificarea-202-si-206 (3 min); banda de date, ținută de 222-verificarea-220-221 (2 min)
+2026-12-13 05:27	226-cota-terminata-in-lucru	codex	high	8122517	13.865	167606	7918720	22337	13854	produs	06b91f2cc1414a67b04f168e7768c3f7	1	8122517	implicit	?	73.768	Tyto deschis (scrie în date) (26 min); banda de date, ținută de 208-accesul-mcp-si-jurnalul (21 min); banda de date, ținută de 225-repornirea-macului (10 min); banda de date, ținută de 224-recuperarea-dupa-dezastru (9 min); banda de date, ținută de 207-verificarea-202-si-206 (3 min); banda de date,
+2026-12-13 05:10	236-ora-si-fusul-orar	claude	high	5796123	33.056	115180	5637639	43304	?	produs	b7838b41d4ae4779aad7c1444a77473c	73	79399	claude-opus-5-5	0	53.088	agentul claude lucrează la 221-ajutorul-din-panou (16 min); agentul claude lucrează la 230-prima-saptamana-in-atelier (14 min); agentul claude lucrează la 231-sanatatea-git (12 min); agentul claude lucrează la 216-consumul-de-unde-vin-tokenii (10 min)
+2026-12-13 05:41	227-discul-si-cresterea	codex	medium	4937423	10.598	120644	4790272	16592	9915	produs	b013f814503c4ec582957bde64391b26	1	4937423	implicit	?	87.618	Tyto deschis (scrie în date) (26 min); banda de date, ținută de 208-accesul-mcp-si-jurnalul (21 min); banda de date, ținută de 226-cota-terminata-in-lucru (13 min); banda de date, ținută de 225-repornirea-macului (10 min); banda de date, ținută de 224-recuperarea-dupa-dezastru (9 min); banda de date
+2026-12-13 05:52	228-sincronizarea-straina	codex	medium	3727856	7.062	103589	3606400	13317	4550	produs	81f13a5cd6b54602a65bd6916af0c054	1	3727856	implicit	?	98.197	Tyto deschis (scrie în date) (26 min); banda de date, ținută de 208-accesul-mcp-si-jurnalul (21 min); banda de date, ținută de 226-cota-terminata-in-lucru (13 min); banda de date, ținută de 225-repornirea-macului (10 min); banda de date, ținută de 227-discul-si-cresterea (10 min); banda de date, țin
+2026-12-13 05:43	237-scrieri-simultane	claude	high	9746222	24.558	163487	9512845	69890	?	produs	5061c034924142f697138019d4e396db	91	107101	claude-opus-5-5	27	86.14	agentul claude lucrează la 236-ora-si-fusul-orar (33 min); agentul claude lucrează la 221-ajutorul-din-panou (16 min); agentul claude lucrează la 230-prima-saptamana-in-atelier (14 min); agentul claude lucrează la 231-sanatatea-git (12 min); agentul claude lucrează la 216-consumul-de-unde-vin-tokeni
+2026-12-13 05:59	229-contractul-uneltelor	codex	medium	10671051	18.529	179332	10443008	34327	14384	produs	1083279780814a7aa4221a3ef821d408	1	10671051	implicit	?	105.238	Tyto deschis (scrie în date) (26 min); banda de date, ținută de 208-accesul-mcp-si-jurnalul (21 min); banda de date, ținută de 226-cota-terminata-in-lucru (13 min); banda de date, ținută de 225-repornirea-macului (10 min); banda de date, ținută de 227-discul-si-cresterea (10 min); banda de date, țin
+2026-12-13 06:18	235-verificarea-230-231	codex	high	1876101	4.947	92417	1770752	8915	4017	produs	eb80db0f72ca44eca51a3724c2b25e07	1	1876101	implicit	?	123.615	dependențe: 231 (31 min); Tyto deschis (scrie în date) (26 min); banda de date, ținută de 229-contractul-uneltelor (18 min); banda de date, ținută de 226-cota-terminata-in-lucru (13 min); banda de date, ținută de 225-repornirea-macului (10 min); banda de date, ținută de 227-discul-si-cresterea (10 m
+2026-12-13 06:23	212-ramura-de-aplicare-dupa-mutare	codex	high	4331909	9.069	97325	4214912	12042	7630	produs	7536254daf6f4341bfa686511449dfe8	1	4331909	implicit	?	141.815	Tyto deschis (scrie în date) (1 h 59 min); dependențe: 208, 211 (13 min); dependențe: 208, 210, 211 (8 min)
+2026-12-13 06:08	238-cheile-si-secretele	claude	high	238462	36.052	2394	235731	337	?	produs	dc88fbb6abfb425486184a0be67a74e9	119	2004	claude-opus-5-5	0	110.693	agentul claude lucrează la 236-ora-si-fusul-orar (33 min); agentul claude lucrează la 237-scrieri-simultane (24 min); agentul claude lucrează la 221-ajutorul-din-panou (16 min); agentul claude lucrează la 230-prima-saptamana-in-atelier (14 min); agentul claude lucrează la 231-sanatatea-git (12 min);
+2026-12-13 06:32	213-actiunea-nativa-prin-dirijor	codex	high	4670760	13.051	136923	4497920	18454	17463	produs	c72fb14df61a4035a3018e7b0fbc3821	1	4670760	implicit	?	150.777	Tyto deschis (scrie în date) (1 h 58 min); dependențe: 212 (31 min)
+2026-12-13 06:45	239-verificarea-236-238	codex	high	2227921	7.249	90323	2119936	11327	6335	produs	a4f2febd19e846e39d39ea85c173c00c	1	2227921	implicit	?	147.302	dependențe: 238 (2 h 03 min); Tyto deschis (scrie în date) (23 min); banda de date, ținută de 213-actiunea-nativa-prin-dirijor (33 s)
+2026-12-13 06:59	215-grafice-consum-in-panou	codex	high	14586780	19.276	159419	14384000	25321	18040	produs	48951d38565a4d13a851523399e6f3c8	1	14586780	implicit	?	173.882	Tyto deschis (scrie în date) (1 h 54 min); dependențe: 213 (59 min); la rând în banda de date (1 s)
+2026-12-13 07:22	217-verificarea-216	codex	medium	877772	3.34	57298	811392	7694	1388	produs	a3cdaa6c64d34c2a8707dd7cdb514850	1	877772	implicit	?	197.003	Tyto deschis (scrie în date) (1 h 54 min); dependențe: 215 (1 h 19 min); dependențe: 216, 215 (2 min)
+2026-12-13 07:26	218-marunte-ramase-sistem	codex	high	10266113	17.651	149106	10077184	21551	18272	produs	cf0baedf3b304585a0add7ef6ea897df	1	10266113	implicit	?	200.23	Tyto deschis (scrie în date) (1 h 54 min); dependențe: 217 (1 h 25 min)
+2026-12-13 06:44	205-verificarea-204	claude	high	10101656	65.718	168215	9873265	60176	?	produs	86cc143cb89a429abc14c4abcbd44f89	92	109801	claude-opus-5-5	0	199.282	dependențe: 204 (1 h 17 min); agentul claude lucrează la 238-cheile-si-secretele (36 min); agentul claude lucrează la 236-ora-si-fusul-orar (33 min); agentul claude lucrează la 237-scrieri-simultane (24 min); agentul claude lucrează la 230-prima-saptamana-in-atelier (14 min); agentul claude lucrează
+2026-12-13 07:50	209-verificarea-208	claude	high	5619445	23.306	144012	5419857	55576	?	produs	0bfc9cf573de4347844978397a56bd5a	56	100347	claude-opus-5-5	0	264.95	dependențe: 208 (1 h 38 min); agentul claude lucrează la 205-verificarea-204 (1 h 05 min); agentul claude lucrează la 238-cheile-si-secretele (36 min); agentul claude lucrează la 236-ora-si-fusul-orar (33 min); agentul claude lucrează la 237-scrieri-simultane (24 min); agentul claude lucrează la 231
+2026-12-13 07:43	220-proba-de-rezistenta-simulata	codex	high	19711238	31.657	213483	19426688	41588	29479	produs	689fb9699ccc427383fb940f80acc82b	1	19711238	implicit	?	213.287	Tyto deschis (scrie în date) (1 h 50 min); dependențe: 218 (1 h 43 min)
+2026-12-13 08:13	240-ajutorul-din-panou-corectat	claude	high	5466467	18.164	149300	5260981	56186	?	produs	127abc7e352e40c2893932f78e8e3856	57	95903	claude-opus-5-5	0	180.262	agentul claude lucrează la 205-verificarea-204 (1 h 05 min); agentul claude lucrează la 238-cheile-si-secretele (36 min); agentul claude lucrează la 236-ora-si-fusul-orar (30 min); agentul claude lucrează la 237-scrieri-simultane (24 min); agentul claude lucrează la 209-verificarea-208 (23 min)
+2026-12-13 08:27	248-revino-fara-atelier	codex	high	3664431	10.257	90405	3547136	15501	11389	produs	b16e667eb9b443a480b4e1653ed8862d	1	3664431	implicit	?	0.01	
+2026-12-13 08:37	241-reverificarea-240	codex	medium	1591291	2.346	97440	1488640	4750	461	produs	d0ec9acdc6cc40c2941a622f04d15b8a	1	1591291	implicit	?	204.312	dependențe: 240 (2 h 07 min); Tyto deschis (scrie în date) (1 h 11 min); banda de date, ținută de 248-revino-fara-atelier (5 min)
+2026-12-13 08:31	232-verificarea-224-225	claude	high	3688865	15.017	98712	3550536	39617	?	produs	7a4e2fb3b72a459e93bcbe04f47512c4	54	68312	claude-opus-5-5	1	257.502	dependențe: 225 (2 h 08 min); agentul claude lucrează la 205-verificarea-204 (1 h 05 min); agentul claude lucrează la 209-verificarea-208 (23 min); agentul claude lucrează la 238-cheile-si-secretele (21 min); agentul claude lucrează la 240-ajutorul-din-panou-corectat (18 min)
+2026-12-13 08:46	233-verificarea-226-227	claude	high	5585180	14.589	139884	5401451	43845	?	produs	746d567fbdeb495381c8600df8b368b1	65	85926	claude-opus-5-5	0	272.507	dependențe: 227 (2 h 08 min); agentul claude lucrează la 205-verificarea-204 (1 h 05 min); agentul claude lucrează la 209-verificarea-208 (23 min); agentul claude lucrează la 238-cheile-si-secretele (21 min); agentul claude lucrează la 240-ajutorul-din-panou-corectat (18 min); agentul claude lucreaz
+2026-12-13 09:01	242-planul-mutarii	claude	high	2744579	6.362	101416	2603930	39233	?	produs	add397de47b54df097cb84d5e2615431	38	72226	claude-opus-5-5	0	143.057	agentul claude lucrează la 205-verificarea-204 (1 h 05 min); agentul claude lucrează la 209-verificarea-208 (23 min); agentul claude lucrează la 240-ajutorul-din-panou-corectat (18 min); agentul claude lucrează la 232-verificarea-224-225 (15 min); agentul claude lucrează la 233-verificarea-226-227 (
+2026-12-13 09:07	243-verificarea-planului-mutarii	codex	high	535181	2.335	79579	449280	4986	1336	produs	1428e23f39674d50b69c191919bd959a	1	535181	implicit	?	149.413	dependențe: 242 (2 h 14 min); Tyto deschis (scrie în date) (15 min)
+2026-12-13 09:07	234-verificarea-228-229	claude	medium	67928	12.941	1449	66299	180	?	produs	6c4cc26123c74774aeb23b2d2aac62ca	31	2191	claude-opus-5-5	0	293.46	dependențe: 229 (2 h 38 min); agentul claude lucrează la 205-verificarea-204 (57 min); agentul claude lucrează la 209-verificarea-208 (23 min); agentul claude lucrează la 240-ajutorul-din-panou-corectat (18 min); agentul claude lucrează la 232-verificarea-224-225 (15 min); agentul claude lucrează la
+2026-12-13 09:20	214-verificarea-212-213	claude	high	3164301	12.253	97346	3037654	29301	?	produs	07e9cab44dec4a73adde30a2751b68d1	44	71916	claude-opus-5-5	0	319.373	dependențe: 213 (2 h 58 min); agentul claude lucrează la 205-verificarea-204 (50 min); agentul claude lucrează la 209-verificarea-208 (23 min); agentul claude lucrează la 240-ajutorul-din-panou-corectat (18 min); agentul claude lucrează la 232-verificarea-224-225 (15 min); agentul claude lucrează la
+2026-12-13 09:31	250-planul-mutarii-doar-cai	codex	high	1247099	4.944	89075	1144320	11218	2486	produs	58658c2c3a4d4925a16a96e6f5d810b6	1	1247099	implicit	?	0.012	
+2026-12-13 09:33	244-reparatii-dupa-235	claude	high	5218574	17.025	149204	5008184	61186	?	produs	306fd85f0210414eabdcb243eaa09e7b	50	104371	claude-opus-5-5	0	151.77	agentul claude lucrează la 205-verificarea-204 (49 min); agentul claude lucrează la 209-verificarea-208 (23 min); agentul claude lucrează la 240-ajutorul-din-panou-corectat (18 min); agentul claude lucrează la 232-verificarea-224-225 (15 min); agentul claude lucrează la 233-verificarea-226-227 (14 m
+2026-12-13 09:50	245-reverificarea-244	codex	high	1536880	4.885	73964	1450240	10424	2252	produs	b313e7984caf4b2f87a767b684f2221a	1	1536880	implicit	?	168.778	dependențe: 244 (2 h 30 min); Tyto deschis (scrie în date) (18 min)
+2026-12-13 09:50	246-reparatii-dupa-239	claude	high	8570257	39.546	177149	8324063	69045	?	produs	21a439de80804dda943a1737530fe6fe	69	124207	claude-opus-5-5	0	168.738	agentul claude lucrează la 205-verificarea-204 (48 min); agentul claude lucrează la 209-verificarea-208 (23 min); agentul claude lucrează la 240-ajutorul-din-panou-corectat (18 min); agentul claude lucrează la 244-reparatii-dupa-235 (17 min); agentul claude lucrează la 232-verificarea-224-225 (15 mi
+2026-12-13 10:29	247-reverificarea-246	codex	high	2918558	5.748	92219	2812544	9716	4079	produs	6152f98dabf04f5b8137d386035d6d88	1	2918558	implicit	?	208.265	dependențe: 246 (3 h 09 min); Tyto deschis (scrie în date) (18 min)

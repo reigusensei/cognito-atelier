@@ -1,0 +1,87 @@
+{
+  "despre": "Sarcina 153. Modelul și efortul implicite pe lucrător și fel de lucrare (câmpul „Fel:” al sarcinii; sarcinile cu „Tip:” au tipul drept fel). „Model:” și „Efort:” din antet rămân peste tabel. „implicit” = modelul implicit al CLI-ului. Modelul se alege doar la claude și codex, la felurile fără Tip. Valorile de pornire sunt cele de dinainte de tabel; le schimbă Octopus, cu acordul lui Andrei, după măsurători (`dirijor.py consum-modele`).",
+  "alegeri": {
+    "claude": {
+      "cod": {
+        "model": "implicit",
+        "efort": "medium"
+      },
+      "verificare-cod": {
+        "model": "implicit",
+        "efort": "medium"
+      },
+      "explicatii": {
+        "model": "sonnet",
+        "efort": "high"
+      },
+      "import": {
+        "model": "implicit",
+        "efort": "medium"
+      },
+      "raport": {
+        "model": "implicit",
+        "efort": "medium"
+      },
+      "verificare": {
+        "efort": "medium"
+      },
+      "productie": {
+        "efort": "medium"
+      }
+    },
+    "codex": {
+      "cod": {
+        "model": "implicit",
+        "efort": "medium"
+      },
+      "verificare-cod": {
+        "model": "implicit",
+        "efort": "medium"
+      },
+      "explicatii": {
+        "model": "implicit",
+        "efort": "medium"
+      },
+      "import": {
+        "model": "implicit",
+        "efort": "medium"
+      },
+      "raport": {
+        "model": "implicit",
+        "efort": "medium"
+      },
+      "verificare": {
+        "efort": "medium"
+      }
+    },
+    "agy": {
+      "cod": {
+        "efort": "medium"
+      },
+      "verificare-cod": {
+        "efort": "medium"
+      },
+      "explicatii": {
+        "efort": "medium"
+      },
+      "import": {
+        "efort": "medium"
+      },
+      "raport": {
+        "efort": "medium"
+      },
+      "verificare": {
+        "efort": "medium"
+      },
+      "productie": {
+        "efort": "medium"
+      }
+    }
+  },
+  "agent_liber": {
+    "despre": "Agentul liber de atâtea minute, cu cota rămasă (%) peste ambele praguri, e anunțat o dată.",
+    "minute": 5,
+    "sesiune": 15,
+    "saptamana": 10
+  }
+}

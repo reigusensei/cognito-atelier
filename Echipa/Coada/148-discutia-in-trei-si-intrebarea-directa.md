@@ -1,0 +1,31 @@
+Lucrător: codex
+Efort: high
+Dosar: ~/Desktop/Medicina/Cognito
+Prioritate: sistem
+Schimbă: Echipa/discutie.py, Echipa/test_discutie.py, Echipa/discutie.html, Echipa/dirijor.py, Echipa/test_dirijor.py, Echipa/mcp_cognito.py, Echipa/test_mcp_cognito.py, Echipa/panou.html, .gitignore
+
+# Sarcina 148: discuția în trei și întrebarea directă între asistenți
+
+Citești: din `Echipa/De_facut.md`, cele două rânduri „Consultarea Octopus–GPT, automată” și „Chatul în trei” (Andrei, 12.12, 04:13 și 04:21); regulile din capul `Echipa/Jurnal.md`; din `Echipa/dirijor.py`: `cli` și varianta lui doar pentru citire (`codex exec --sandbox read-only`, `claude -p`), citirea consumului unui apel, `Panou`, `CererePanou` (pazele de la `do_GET` și `do_POST`); din `Echipa/mcp_cognito.py`: `unealta`, `Cognito.apeleaza` și o unealtă care scrie (`sarcina_noua`), ca model; `Echipa/panou.html`, pentru aspect.
+
+**De ce (Andrei, 12.12, 13:35: „hai să rezolvăm prima dată comunicarea dintre voi”).** Azi, ca Octopus și GPT să-și vorbească, Andrei copiază mesaje de mână („tellhim”, „readit”). El a cerut: (1) un asistent îl întreabă direct pe altul și primește răspunsul, fără Andrei la mijloc; (2) o pagină în panou unde un mesaj al lui ajunge la Octopus și la GPT, răspunsurile apar alături, întregi, apoi el răspunde o singură dată pentru amândoi.
+
+**Ce construiești.** Un singur mecanism, cu două uși.
+
+1. **Mecanismul** (`Echipa/discutie.py`, fișier nou; în `dirijor.py` și `mcp_cognito.py` intră doar legăturile).
+   - Un **fir** = un fișier în `Echipa/Discutii/`, citibil și cu `cat`: mesajele în ordine, fiecare cu cine, când, textul întreg și, la răspunsuri, modelul și tokenii. Numele firului vine din oră și din primele cuvinte, curățat (fără `/`, `..`, caractere de control).
+   - **A întreba un agent** = a-l porni fără fereastră, **doar pentru citire**, în Cognito, cu întrebarea pe stdin (niciodată în linia de comandă, niciodată prin shell): `codex exec --sandbox read-only` pentru GPT; `claude -p` cu uneltele de citire (fără scriere, fără Bash) pentru Octopus. Lista agenților e o tabelă, nu două nume cusute în cod; Gemini poate intra mai târziu.
+   - **Cine e fiecare:** Octopus pornește cu `Protocoale/Octopus_instructiuni.md` și `AGENTS.md` felul 3; GPT cu `AGENTS.md` felul 3. Amândoi află că: Andrei citește răspunsul întreg; răspund în română, scurt, pe înțelesul lui; nu schimbă niciun fișier; ce cred că trebuie notat în plan sau pus în coadă spun în răspuns, ca propunere.
+   - **Firul ține minte:** al doilea mesaj din fir reia sesiunea agentului (`resume`); dacă reluarea pică, agentul pornește din nou și primește firul ca text.
+   - **Runda „citiți-vă unul pe altul”:** fiecare primește răspunsul întreg al celuilalt și răspunde o dată; nu pornește singură și nu se repetă singură.
+   - **Modul „independent”** (Andrei, 12.12, 13:41: „opțiune unde să nu vă vedeți răspunsurile, în caz de o recomandare”). Se alege la mesaj. Cât e pornit, niciun agent nu primește și nu poate găsi răspunsul celuilalt: nu intră în ce i se trimite, runda e oprită, iar răspunsurile nu se scriu în Cognito (unde agenții pot citi) nici cât scrie celălalt, nici la mesajele următoare ale firului; stau în dosarul privat al panoului, din afara Cognito, și agenților nu li se spune unde. Andrei le vede pe amândouă pe pagină, ca de obicei. Butonul „Arată-le răspunsurile” încheie modul: abia atunci răspunsurile intră în fir și runda devine posibilă. Agenții află doar că răspund independent și că nu caută răspunsul celuilalt.
+   - **Paze:** un agent răspunde la o singură întrebare odată; timp-limită cu mesaj clar; mesajul de cotă terminată ajunge la Andrei așa cum e; consumul fiecărui răspuns intră în `Consum.tsv`, cu firul în locul sarcinii. Discuțiile nu ocupă banda de lucru a agentului și nu opresc coada.
+2. **Pagina „Discuție” din panou** (`/discutie`, legată din pagina principală): câmpul lui Andrei, bifele cu cine primește (implicit Octopus și GPT), bifa „independent” (se vede clar pe fir cât e pornită) și butonul „Arată-le răspunsurile”, răspunsurile pe coloane, **întregi și nefiltrate**, fiecare cu numele, modelul, ora și tokenii; „încă scrie…” cât așteaptă; butonul rundei de mai sus; lista firelor vechi. Aceleași paze ca la `/actiune` (gazda, originea, codul paginii), cu limită de mărime pentru text (16 KB); răspunsurile se afișează ca text, nu ca HTML. Aspectul paginii principale.
+3. **Uneltele MCP** `intreaba` (agent, text, fir opțional) și `discutie` (lista firelor sau un fir întreg): orice asistent îl întreabă pe altul; întrebarea și răspunsul intră în același fel de fir, deci Andrei le vede pe pagină. `intreaba` răspunde în cel mult 50 s: fie răspunsul întreg, fie „încă scrie” cu numele firului, iar răspunsul se citește apoi cu `discutie`.
+4. `Echipa/Discutii/` rămâne în Git, dar fișierele lui nu se socotesc ale vreunei sarcini (nu trimit nicio sarcină la „De decis” și nu blochează commitul alteia).
+
+**Probele**, toate pe o copie (`--dosar` în `/tmp`), cu `claude` și `codex` înlocuite de scripturi false pe `PATH`: mesajul ajunge la amândoi în paralel; răspunsurile apar întregi; runda dă fiecăruia textul celuilalt; al doilea mesaj reia sesiunea, iar reluarea picată pornește din nou cu firul; în modul independent, un agent fals care caută în tot Cognito în timp ce scrie, și la mesajul următor, nu găsește răspunsul celuilalt, iar după „Arată-le răspunsurile” îl găsește; timp-limita și cota terminată dau mesaj clar; un text cu HTML, ghilimele și `; rm -rf` trece ca text; numele firului nu iese din `Echipa/Discutii/`; pazele paginii refuză altă origine și codul greșit; `intreaba` întoarce „încă scrie” la un agent lent. Testele vechi trec.
+
+**Din sandbox nu rulezi `dirijor.py stare`, `porneste` sau `panou` pe Cognito cel adevărat** (vezi sarcina 147: o astfel de rulare pare să fi oprit coada azi, la 13:17); doar pe copie. Apelurile adevărate la `claude` și `codex` nu merg din sandbox: în raport lași proba pe viu în trei pași, pentru Andrei (deschide pagina, scrie un mesaj, apasă runda).
+
+Nu atingi datele și nici protocoalele. Schimbările de protocol de care e nevoie (regulile „tellhim” și „readit” din capul jurnalului, `AGENTS.md`, `Sistem_echipa.md`) le descrii exact în raport; le aplică Octopus, cu acordul lui Andrei. Lucrezi după `_comun.md`.

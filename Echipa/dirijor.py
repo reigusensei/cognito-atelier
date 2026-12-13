@@ -1,0 +1,8674 @@
+#!/usr/bin/env python3
+"""Coadă Cognito peste Pueue. Starea locală păstrează încercările și publicarea."""
+import argparse
+import base64
+from collections import Counter
+from contextlib import ExitStack, contextmanager, nullcontext
+import csv
+import ctypes
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta, timezone
+import difflib
+import errno
+import fcntl
+import hashlib
+import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shlex
+import shutil
+import signal
+import socket
+import stat
+import struct
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from uuid import uuid4
+
+
+SCRIPT = Path(__file__).resolve()
+VAR_COGNITO = "COGNITO_ROOT"
+COGNITO_CONFIGURAT = os.environ.get(VAR_COGNITO)
+COGNITO = Path(COGNITO_CONFIGURAT).expanduser().resolve() if COGNITO_CONFIGURAT else SCRIPT.parent.parent
+# Sarcina 179: Echipa/ din atelier, dată de dirijor scripturilor din Sistem/ (pregateste.py) și agenților.
+VAR_ECHIPA = "COGNITO_ECHIPA"
+# Sarcina 179: marcajul pus în Cognito/Echipa veche la mutare; primul rând e calea Echipa/ din atelier.
+MARCAJ_MUTARE = "MUTAT_IN_ATELIER.md"
+# Sarcina 179: marcajul din rădăcina atelierului (lângă Echipa/), pus la mutare: dirijorul de acolo cere COGNITO_ROOT.
+MARCAJ_ATELIER = "ATELIER_COGNITO.md"
+NUMAR = re.compile(r"[0-9]+[a-z]?")
+LIMITA = re.compile(
+    r"usage limit|rate.limit(?:ed| exceeded)?|quota (?:has been )?exceeded|"
+    r"try again at|hit your (?:[\w-]+ )?limit|(?:HTTP |status(?: code)? )429\b", re.I
+)
+# Rezultatul lui `claude` la limita contului (11.12, 20:42): aceste câmpuri spun limita, oricare ar fi textul.
+LIMITA_API = {"api_error_status": 429, "api_error_type": "rate_limit_error", "api_error": "usage_limit_reached"}
+ORA = re.compile(r"(?:try again at|resets? (?:at )?)[ \t]*(\d{1,2}):(\d{2})\s*(am|pm)?\s*(utc|gmt)?\b", re.I)
+COLOANE_VECHI = "data\tsarcina\tlucrator\tefort\ttokeni\tminute"
+CAMPI_CONSUM = ("intrare_fara_cache", "cache", "iesire", "rationament")
+COLOANE_V2 = "\t".join((COLOANE_VECHI, *CAMPI_CONSUM, "rezultat", "incercare"))
+COLOANE_V3 = COLOANE_V2 + "\tapeluri\ttokeni_pe_apel"
+COLOANE_V4 = COLOANE_V3 + "\tmodel"
+# Sarcina 62: de câte ori a scris agentul claude `rtk bypass` / `rtk proxy` (RTK i-a ascuns ceva de care avea nevoie).
+COLOANE_V5 = COLOANE_V4 + "\tocoliri_rtk"
+# Sarcina 159: cât a așteptat rularea înainte să pornească (minute) și de ce; rândurile vechi se citesc completate.
+COLOANE = COLOANE_V5 + "\tasteptare_min\tmotiv_asteptare"
+COL_INCERCARE = COLOANE.split("\t").index("incercare")
+RELUA = ("Continuă sarcina din această sesiune după expirarea limitei. "
+         "Verifică rezultatele și importurile deja făcute înainte de orice scriere. "
+         "Finalizează raportul cerut o singură dată.")
+VERDICTE = "verdicte.json"
+CHEIE = re.compile(r"A?B?C?D?E?")
+IMAGINE = re.compile(r"!\[[^\]\n]*\]\(\s*(?:<([^>\n]+)>|([^\s)]+))")
+PROMPT_VERIFICARE = """Ești verificatorul orb al grilelor din pachetul de mai jos. Ai în acest mesaj
+tot textul pachetului; nu căuta, nu rula și nu edita fișiere. Răspunzi o singură dată, numai cu
+JSON după schema dată; dirijorul scrie verdicte.json din răspunsul tău, așa că pașii din pachet
+care spun să scrii în verdicte.json se îndeplinesc prin acest răspuns. Păstrează ID-urile exact.
+"""
+PROMPT_CHEI = """Etapa 1 — rezolvă fiecare grilă numai din sursă (pasul 1 din pachet). Pentru fiecare ID dai
+cheia_din_sursa: literele corecte în ordine alfabetică, de exemplu AC, sau "" dacă sursa nu
+susține nicio variantă. Propunerea producătorului nu îți este arătată în această etapă.
+"""
+PROMPT_COMPARA = """Etapa 2 — cheile tale din sursă sunt fixate mai jos și nu le mai schimbi. Compară-le cu
+propunerea producătorului (pașii 2 și 3 din pachet). Pentru fiecare ID dai verdict (ok, corectura
+sau respinsa), motiv, pagina (numărul tipărit) și variante_corectate: lista variantelor schimbate
+la corectura, altfel null.
+"""
+PROMPT_CORECTIE = """Răspunsul anterior nu respectă schema. Erorile:
+{erori}
+Trimite din nou întregul răspuns JSON, corectat, pentru aceeași etapă. Nu adăuga alt text.
+"""
+IMAGINI_ATASATE = "Scanurile citate în pachet sunt atașate acestui mesaj, în ordine: {nume}.\n"
+IMAGINI_AGY = ("Scanurile citate în pachet sunt fișiere în directorul curent: {nume}. Citește-le pe toate "
+               "într-un singur pas, cu citiri în paralel, și nu deschide alte fișiere.\n")
+# agy nu poate atașa imagini în -p: citește doar PNG-urile; scrierea, comenzile și rețeaua sunt refuzate.
+SETARI_AGY = json.dumps({"permissions": {"deny": ["command(*)", "write_file(**)", "read_url(*)"]}})
+VERIFICATORI = {"agy": "Gemini Neon", "claude": "Claude Opus", "codex": "GPT (Codex)"}
+LITERE = ["A", "B", "C", "D", "E"]
+# Semnalele de format, pagină (și orice categorie necunoscută) opresc promovarea; cele de justificare
+# sunt indicii pe care verificatorul le cântărește. Semnalul OCR apare doar când scanul paginii e în
+# pachet (verificatorul rezolvă din scan): nu oprește promovarea, dar grila intră la „de sondat pe scan”.
+SEMNALE_INDICII = ("justificare", "OCR")
+# API-urile (Claude, OpenAI) cer chei de schemă de forma ^[a-zA-Z0-9_.-]{1,64}$; ID-urile vechi au „:”.
+CHEIE_SIGURA = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+UNELTE_CLAUDE = ("Bash", "Read", "Edit", "Write", "Glob", "Grep")
+# Sarcina 49: singurele unelte pe care sesiunea le primește (--tools; --allowedTools doar le scutește de întrebări).
+# Copiile de lucru se fac cu EnterWorktree/ExitWorktree, încărcate prin ToolSearch (39, 44, 46, 46b, 47, 47b).
+# Restul (Agent, Workflow, ScheduleWakeup, Skill, lista de skills și de agenți) costa ~17 k tokeni la fiecare apel.
+UNELTE_SESIUNE = UNELTE_CLAUDE + ("EnterWorktree", "ExitWorktree", "ToolSearch")
+# Memoria automată (instrucțiunile și indexul ei) nu intră în sesiunile din coadă: comunicarea e în Echipa/.
+FARA_MEMORIE = {"autoMemoryEnabled": False}
+
+# Unde scrie o sarcină de cod, pe lângă folderul de deasupra lui Cognito (Tyto-nou, worktree-urile):
+# copiile de test din /tmp, pachetele Node și construcțiile Tyto, cache-ul npm, $TMPDIR (electron-packager).
+SCRIERI_COD = tuple(dict.fromkeys(str(Path(x).expanduser()) for x in (
+    "/tmp", "/private/tmp", "~/.tyto-build", "~/.tyto-nou-build", "~/.npm",
+    os.environ.get("TMPDIR") or "/tmp")))
+NODE_LOCAL = Path("~/.local/node/bin").expanduser()
+# Sarcina 62: evidența RTK a sesiunilor claude. Baza implicită (~/Library/Application Support/rtk) e în afara
+# sandboxului („unable to open database file”); RTK_DB_PATH o mută în Lucru/ (în Git nu intră).
+RTK_BAZA = "Lucru/rtk/evidenta.db"
+OCOLIRE_RTK = re.compile(r"\brtk\s+(?:bypass|proxy)\b")
+
+
+def mediu_lucrator():
+    """Node-ul local în PATH și arhiva Electron din cache (construie-nou.sh o ia din TYTO_ELECTRON_ZIP_DIR):
+    sandboxul n-are rețea, iar electron-packager ar descărca altfel Electron de pe github.com (proba din 11.12)."""
+    mediu = {**os.environ, "PATH": f"{NODE_LOCAL}:{os.environ.get('PATH', '')}"}
+    if "TYTO_ELECTRON_ZIP_DIR" not in mediu:
+        arhive = sorted(Path("~/Library/Caches/electron").expanduser().glob("*/electron-v*-darwin-arm64.zip"),
+                        key=lambda f: f.stat().st_mtime)
+        if arhive:
+            mediu["TYTO_ELECTRON_ZIP_DIR"] = str(arhive[-1].parent)
+    return mediu
+
+
+def mediu_rtk(radacina):
+    """Mediul sesiunilor claude: RTK își scrie evidența în Lucru/rtk/ (sandboxul are voie acolo)."""
+    baza = Path(radacina).resolve() / RTK_BAZA
+    try:
+        baza.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    return {**mediu_lucrator(), "RTK_DB_PATH": str(baza)}
+
+
+def total_rtk(radacina):
+    """Totalul din evidența RTK a cozii: {comenzi, intrare, scutiti}; None fără `rtk`, fără bază sau cu baza goală."""
+    baza = Path(radacina) / RTK_BAZA
+    if not shutil.which("rtk") or not baza.is_file():
+        return None
+    try:
+        # Nu mode=ro: baza e în WAL, iar fără -shm pe disc SQLite refuză deschiderea doar pentru citire.
+        con = sqlite3.connect(baza, timeout=2)
+        try:
+            con.execute("PRAGMA query_only = ON")
+            comenzi, intrare, scutiti = con.execute(
+                "SELECT COUNT(*), COALESCE(SUM(input_tokens), 0), COALESCE(SUM(saved_tokens), 0) "
+                "FROM commands").fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    if not comenzi:
+        return None
+    return {"comenzi": comenzi, "intrare": intrare, "scutiti": scutiti}
+
+
+def setari_claude(*scrieri, interzise=()):
+    """Sandboxul lui Bash: fără comenzi în afara lui; scrie doar în directoarele de lucru și în `scrieri`
+    (--add-dir nu ajunge: proba din 11.12 a refuzat `mkdir /tmp/…` până la filesystem.allowWrite).
+    `interzise` (sarcina 46b): directoare în care nu scrie nici Bash (sandbox.filesystem.denyWrite, care
+    bate allowWrite), nici Edit/Write (regula de refuz Edit(//cale/**), care bate --allowedTools)."""
+    setari = {**FARA_MEMORIE,
+              "sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False,
+                          "filesystem": {"allowWrite": list(scrieri)}}}
+    if interzise:
+        setari["sandbox"]["filesystem"]["denyWrite"] = list(interzise)
+        setari["permissions"] = {"deny": [f"Edit(/{cale}/**)" for cale in interzise]}
+    return json.dumps(setari)
+
+
+def setari_agy_doar_citire(interzise):
+    """Sarcina 159: agy nu scrie în dosarele interzise, nici cu unealta de scriere, nici din comenzi (regulile
+    write_file intră și în sandboxul terminalului). Aceeași formă de regulă ca la verificare (`write_file(**)`)."""
+    return json.dumps({"permissions": {"deny": [f"write_file({cale}/**)" for cale in interzise]}})
+
+
+# Sarcina 160: uneltele MCP Cognito care nu schimbă nimic (restul sunt doar ale lui Octopus, prin punte).
+UNELTE_MCP_CITIRE = ("stare", "sarcina", "jurnal")
+RE_MCP_COGNITO_CODEX = re.compile(r'^[ \t]*(?:\[[ \t]*mcp_servers[ \t]*\.[ \t]*"?cognito"?[ \t]*[\].]'
+                                  r'|mcp_servers[ \t]*\.[ \t]*"?cognito"?[ \t]*=)', re.M)
+
+
+def mcp_codex_doar_citire():
+    """Sarcina 160: opțiunile `-c` care fac serverul MCP Cognito „doar citire” într-o sesiune Codex din coadă
+    (variabila citită de mcp_cognito.py, plus filtrul de unelte al lui Codex), doar dacă e legat în configurarea
+    lui Codex: altfel `-c` ar face o intrare fără comandă și Codex n-ar mai porni („invalid transport”)."""
+    cale = Path(os.environ.get("CODEX_HOME") or "~/.codex").expanduser() / "config.toml"
+    try:
+        text = cale.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    if not RE_MCP_COGNITO_CODEX.search(text):
+        return []
+    return ["-c", 'mcp_servers.cognito.env.COGNITO_MCP_DOAR_CITIRE="1"',
+            "-c", "mcp_servers.cognito.enabled_tools=" + json.dumps(list(UNELTE_MCP_CITIRE))]
+
+
+def in_dosar(cale, dosar):
+    """`cale` e `dosar` sau e în el, fără deosebire de majuscule (APFS nu le deosebește)."""
+    a, b = str(cale).casefold().rstrip("/"), str(dosar).casefold().rstrip("/")
+    return a == b or a.startswith(b + "/")
+
+
+# Sarcinile cu text liber încheie răspunsul cu această linie (Echipa/Coada/_comun.md).
+LINIE_REZULTAT = re.compile(r"REZULTAT:\s*(făcut|nefăcut)\b\s*(?:[—–-]\s*)?(.*)", re.I)
+# Câmpul din antet prin care o sarcină cu text liber își declară scrierile în Sistem/ (cere Tyto închis).
+CAMP_SCRIERI = "Scrie în Sistem"
+CAMP_BAZA_SEPARATA = "Bază separată"
+CAMP_DATE_SEPARATE = "Date separate"
+DATE_SEPARABILE = ("cognito.db", "lexic.json", "registru_apis.json", "date.json")
+FURNIZORI = {"codex": "openai", "claude": "anthropic", "agy": "google", "ollama": "local"}
+AGENTI = (("claude", "Claude"), ("codex", "GPT/Codex"), ("agy", "Gemini/agy"), ("ollama", "Model local"))
+# Două benzi (sarcina 44, hotărârea din 11.12). Banda de date: tot ce scrie în Sistem/ (promovarea după verificare,
+# aplicarea producției, sarcinile cu „Scrie în Sistem: da”), o sarcină odată. Banda de lucru: un grup Pueue pe agent,
+# cu câte o sarcină, deci agenții lucrează în paralel; pasul de scriere al unei sarcini trece prin banda de date.
+BANDA_DATE = "date"
+GRUPURI_LUCRU = {agent: f"lucru-{agent}" for agent, _ in AGENTI}
+# Comparația verificatorilor (sarcina 56) cheamă pe rând mai mulți agenți, fiecare sub lacătul lui: are grupul ei din
+# banda de lucru, ca să nu țină locul unui agent cât lucrează altul.
+GRUP_COMPARATIE = "lucru-comparatie"
+GRUPURI_BANDA_LUCRU = (*GRUPURI_LUCRU.values(), GRUP_COMPARATIE)
+NUME_BANDA = {"date": "banda de date", "lucru": "banda de lucru"}
+CU_PAS_DE_SCRIERE = ("verificare", "productie")     # lucrul fără unelte de scriere, apoi o scriere a dirijorului
+SUFIX_SCRIERE = " · scriere"                         # eticheta Pueue a pasului de scriere
+SUFIX_PAZA = " · paza datelor"                      # eticheta Pueue a pazei amânate din banda de lucru (150)
+CAMP_PRIORITATE = "Prioritate"                       # „Prioritate: sistem” pornește înaintea celorlalte
+FAZE_OPRITE = ("neconfirmat",)
+RAMURA_PRINCIPALA = "main"                           # unde trebuie să fie munca unei copii de lucru ca să se șteargă
+# Construirea și instalarea aplicațiilor le face dirijorul, în afara sandboxului (sarcina 46): „Construiește: …” în
+# antet. Scripturile se pot înlocui în probe cu variabilele de mediu din a treia coloană (fără instalări reale).
+CAMP_CONSTRUIRE = "Construiește"
+CONSTRUIRI = {"tyto": ("tyto",), "tyto-nou": ("tyto-nou",), "ambele": ("tyto", "tyto-nou")}
+APLICATII = {"tyto": ("Tyto", "Aplicatia/construieste.sh", "COGNITO_CONSTRUIESTE_TYTO"),
+             "tyto-nou": ("Tyto nou", "../Tyto-nou/construieste-nou.sh", "COGNITO_CONSTRUIESTE_TYTO_NOU")}
+# Sarcina 46b: scriptul construiește cu --fara-instalare (fără lacătul datelor) și spune unde („construit: …”);
+# înlocuirea din /Applications o face dirijorul, cu banda de date ținută. În probe, alt folder prin variabilă.
+CONSTRUIT = re.compile(r"^construit: (.+\.app)\s*$", re.M)
+# Sarcina 58: după construire, dirijorul face commitul în depozitul aplicației (doar fișierele schimbate de sarcină,
+# față de starea de dinainte) și rulează proba Electron, dacă există, pe o copie a datelor, pentru capturi.
+OPERATII_GIT = (("MERGE_HEAD", "un merge"), ("rebase-merge", "un rebase"), ("rebase-apply", "un rebase sau am"),
+                ("CHERRY_PICK_HEAD", "un cherry-pick"), ("REVERT_HEAD", "un revert"), ("BISECT_LOG", "un bisect"),
+                ("index.lock", "altă comandă git (index.lock)"))
+LIPSA = "-"
+PROBA_ELECTRON = "test_electron_nou.cjs"
+DATE_PROBA = ("registru_apis.json", "lexic.json", "date.json")     # ce citește proba din Sistem/ (pe copie)
+VAR_ELECTRON = "COGNITO_ELECTRON"
+TIMP_PROBA = 300
+VAR_APLICATII = "COGNITO_APLICATII"
+# „Model: …” în antet (sarcina 46b): merge la CLI ca --model (claude) sau -m (codex); fără câmp, modelul implicit.
+CAMP_MODEL = "Model"
+CU_MODEL = ("claude", "codex")
+MODEL_VALID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:\[\]-]*")
+MODEL_IMPLICIT = "implicit"
+# Sarcina 153: „Fel: …” în antet alege modelul și efortul din Echipa/modele.json; „Model:” și „Efort:” rămân peste
+# tabel. Sarcinile cu „Tip:” își păstrează tipul drept fel (comparația și Apis local n-au rând: le aleg configurațiile,
+# respectiv modelul local).
+CAMP_FEL = "Fel"
+FELURI = ("cod", "verificare-cod", "explicatii", "import", "raport")
+FELURI_TIP = ("verificare", "productie")
+MODELE = "modele.json"
+AGENTI_TABEL = ("claude", "codex", "agy")
+# Agentul liber (sarcina 153): după câte minute libere și peste ce cotă rămasă (%) e întrebat Andrei.
+PRAGURI_LIBER = {"minute": 5, "sesiune": 50, "saptamana": 30}
+COTE_ISTORIC = "cote.jsonl"          # citirile cotei, pentru consumul pe model (Coada/stare/)
+COTE_ISTORIC_ZILE = 14
+COTE_DISTANTA = 30 * 60              # o citire „înainte” sau „după” o rulare: cel mult atât de departe de ea
+TIMP_CONSTRUIRE = 1800
+# „Tip: comparatie” (sarcina 56): același pachet orb, rezolvat de mai multe configurații, comparate cu cheia verificată.
+# „Configurații: agy/high, claude/medium/sonnet, codex/high”: agent/efort[/model]; modelul doar la claude și codex.
+CAMP_CONFIGURATII = "Configurații"
+EFORTURI = ("low", "medium", "high", "xhigh")
+EFORT_ROMANESC = {"low": "efort mic", "medium": "efort mediu", "high": "efort mare", "xhigh": "efort foarte mare"}
+COMPARATII = "Lucru/comparatii"
+RANDURI_EROARE = 12
+# Rândul pentru Andrei din răspunsul lucrătorului (Echipa/Coada/_comun.md), înaintea liniei REZULTAT.
+LINIE_ANDREI = re.compile(r"PENTRU ANDREI:\s*(.+)", re.I)
+ULTIMELE = 5
+# Sarcina 132: jurnalele de încercare ale sarcinilor publicate de peste 7 zile păstrează doar ultimele 200 de rânduri.
+JURNALE_ZILE = 7
+JURNALE_RANDURI = 200
+# Copiile de lucru ale sarcinilor: .claude/worktrees/sarcina-N, ramura worktree-sarcina-N (sau sarcina-N).
+COPIE_SARCINA = re.compile(r"(?:worktree-)?sarcina-([0-9]+[a-z]?)(?:-[A-Za-z0-9][A-Za-z0-9._-]*)?")
+# Sarcina 131: și cu un nume după număr (`sarcina-62-rtk`), cum le face Claude Code; altfel nu se curățau.
+JOBURI_NEINCEPUTE = ("Queued", "Stashed", "Locked")   # stările Pueue ale unui job care n-a pornit încă
+# Cât de des (secunde) se uită veghea dacă dirijor.py s-a schimbat pe disc.
+PAS_VEGHE = float(os.environ.get("COGNITO_VEGHE_PAS", "10"))
+# Un eșec al CLI-ului fără fișiere schimbate, în acest interval, se poate relua fără control.
+PRAG_FARA_SCRIERI = 120
+PILOT_EXPLICATII = "82-explicatii-pragul-pilotului"
+APROBARE_PILOT_0426 = "Decizia lui Andrei (12.12, 04:26), după prima rulare (54/72 = 75%, 0 greșeli de fapt)"
+REPAUS_COADA = 300
+VEGHE = int(os.environ.get("COGNITO_VEGHE", "300"))
+# Panoul de control (sarcina 47): o pagină locală, doar pe 127.0.0.1, la o adresă fixă.
+GAZDA_PANOU = "127.0.0.1"
+PORT_PANOU = int(os.environ.get("COGNITO_PANOU_PORT", "8747"))
+ADRESA_PANOU = f"http://{GAZDA_PANOU}:{PORT_PANOU}/"
+PAGINA_PANOU = Path(__file__).resolve().with_name("panou.html")
+# Panoul ține și puntea MCP pentru Claude Desktop (sarcina 60) și se repornește când se schimbă oricare din acestea.
+FISIERE_PANOU = (SCRIPT, SCRIPT.with_name("mcp_cognito.py"), SCRIPT.with_name("punte_mcp.py"))
+# Panoul se oprește singur după atâtea verificări la rând (una pe minut) în care daemonul Pueue nu răspunde.
+PANOU_FARA_COADA = 3
+COPII_PASTRATE = 10
+FISIERE_DATE = ("Sistem/cognito.db", "Sistem/cognito.db-wal", "Sistem/registru_apis.json",
+                "Sistem/date.json", "Sistem/lexic.json")
+# Arhiva jurnalului (sarcina 154) o scrie numai dirijorul, la rotire: nu e o scriere a vreunei sarcini.
+FARA_AMPRENTA = ("Echipa/Stare.md", "Echipa/Consum.tsv", "Echipa/Coada/stare/", "Echipa/PAUZA",
+                 "Echipa/Jurnal_arhiva/")
+# Sarcina 66: sandboxul lui Codex nu scrie în .git, deci commitul unei sarcini codex cu text liber îl face dirijorul,
+# doar dacă sarcina a schimbat numai fișierele permise: jurnalul (raportul) și cele din „Schimbă: a, b/”
+# (căi față de dosarul sarcinii; cu „/” la final, tot dosarul). Ce scrie dirijorul însuși, datele (păzite separat)
+# și urmele sesiunilor (.claude/) nu se socotesc ale sarcinii.
+CAMP_FISIERE = "Schimbă"
+PERMISE_CODEX = ("Echipa/Jurnal.md",)
+NESOCOTITE_CODEX = FARA_AMPRENTA + FISIERE_DATE + (".claude/",)
+# Sarcina 159: „Doar citire: da” în antet. Lucrarea schimbă doar jurnalul și ce are în „Schimbă:” (care nu poate
+# numi dosarele de mai jos), nu ține banda de date și rulează în banda agentului, în paralel cu scrierile. După ea,
+# dirijorul caută ce a schimbat: datele și fișierele din afara celor permise o opresc la „De decis”.
+CAMP_DOAR_CITIRE = "Doar citire"
+DOSARE_PROTEJATE = ("Sistem", "Harta", "Materii")
+# Sarcina 184: o lucrare Codex cu text liber lucrează în copia ei de Git (`stare/N/copie`, un worktree al dosarului),
+# deci ce s-a schimbat acolo e numai al ei; ce scriu între timp alții în dosarul comun nu i se mai pune în seamă.
+# Din copie se aduc înapoi doar fișierele din „Schimbă:” și intrările ei din jurnal. Fișierele ignorate de Git din
+# Lucru/ (clonele, probele) rămân cele reale, prin legături; datele (cognito.db) sunt o copie de citit.
+COPIE_LUCRARE = "copie"
+JURNAL_COPIE = "jurnal-inainte.md"
+# În atelier, fișierele pe care le scriu Octopus și dirijorul cât rulează o lucrare: nu se pun în seama ei. Codex nu
+# le poate scrie oricum (atelierul nu e printre dosarele lui cu drept de scriere când lucrează în copie).
+ATELIER_AL_ALTORA = ("Echipa/De_facut.md", "Echipa/Coada/", "Echipa/Jurnal.md")
+# Titlul unei intrări din jurnal numește lucrarea: „… → Claude (Octopus): sarcina 184”, „sarcinile 181 și 182”.
+SARCINI_TITLU = re.compile(r"\bsarcin(?:a|ii|ile|ilor)?\s+([0-9]+[a-z]?(?:\s*(?:,|și|si)\s*[0-9]+[a-z]?)*)",
+                           re.IGNORECASE)
+# Cât de departe (secunde) de o ținere a benzii de date poate fi ora unei schimbări ca s-o socotim a acelei scrieri.
+TOLERANTA_BANDA = 2.0
+ISTORIC_BANDA = "banda_date_istoric.jsonl"
+ISTORIC_BANDA_ZILE = 3
+# Ce scrie Tyto (și Tyto nou) cât e deschis: lexic.json și runda în curs, în cognito.db (Aplicatia/fisiere.js, runde.js).
+SCRIE_TYTO = ("Sistem/lexic.json", "Sistem/cognito.db", "Sistem/cognito.db-wal")
+# Motivul așteptării unei lucrări (Consum.tsv): cel mult atâtea caractere.
+LIMITA_MOTIV_ASTEPTARE = 300
+# Producția în apeluri fără unelte (sarcina 36). Numele merg în `generat_de`, ca verificarea să afle furnizorul.
+PRODUCATORI = {"agy": "Gemini", "claude": "Claude"}
+# Câmpurile capitolului pe părți: „una” cere tot capitolul într-un răspuns; „feluri” îl cere în trei apeluri.
+PARTI = {
+    "tot": (("materie", "sectiuni", "lot", "cerinte", "grile", "date"), ("surse", "texte")),
+    "structura": (("materie", "sectiuni", "lot"), ("surse", "texte")),
+    "grile": (("cerinte", "grile"), ()),
+    "date": (("date",), ()),
+}
+IMPARTIRI = {"una": ("tot",), "feluri": ("structura", "grile", "date")}
+# Măsurat 11.12 (sarcina 36): agy (gemini-4-neon-high) se oprește la ~65,5 k tokeni de ieșire într-un răspuns,
+# cu ERROR și fără nimic parțial, după ~28 min (~38 tokeni/s). Capitolul XII are ~110 KB JSON (~31 k tokeni plus
+# raționamentul): un singur răspuns e la limită, deci implicit trei apeluri; „una” pentru capitole mici.
+IMPARTIRE_IMPLICITA = "feluri"
+CORECTURI_PROBA = 2
+CAPITOL = "capitol.json"
+TIPURI_APIS = ["parte", "termen", "notiune", "capcana"]      # apis.TIPURI
+TIPURI_DATE = ["valoare", "nume", "lista", "ordine", "formula"]  # tyto.verifica_banca
+RANGURI_GRILA = [r + s for r in ("D", "C", "B", "A", "S") for s in ("", "!")]
+SCAN = re.compile(r"\]\(\s*<?(pagini/[^)>\s]+\.png)>?\s*\)")
+PROMPT_PRODUCTIE = """Ești producătorul capitolului din pachetul de mai jos. Ai în acest mesaj tot textul pachetului;
+nu căuta, nu rula și nu edita fișiere. Răspunzi numai cu JSON după schema dată. Dirijorul scrie
+capitol.json din răspunsurile tale și rulează el proba importului: pașii din pachet și din instrucțiune
+care spun să scrii capitol.json sau să rulezi importa.py se îndeplinesc prin răspunsul tău. Dacă proba
+găsește erori, primești înapoi doar lista lor.
+Câmpurile pe care le completează dirijorul: `generat_de` la fiecare grilă ({producator}) și `profil`
+(`{profil}`, cu secțiunile de vârf ale capitolului). Nu le trimite. Grilele intră ca nesigure.
+"""
+PROMPT_PARTE = {
+    "tot": "## Ce trimiți acum\n\nCapitolul întreg, într-un singur răspuns: materie, sectiuni, lot (Apis), "
+           "cerinte, grile și date; surse și texte doar dacă adaugi ceva nou.\n",
+    "structura": "## Ce trimiți acum (partea 1 din 3)\n\nMateria, secțiunile și lotul Apis (surse și texte doar "
+                 "dacă adaugi ceva nou). Cerințele, grilele și datele le ceri în apelurile următoare; "
+                 "lotul cuprinde toți termenii de care vor avea nevoie.\n",
+    "grile": "## Ce trimiți acum (partea 2 din 3)\n\nCerințele și grilele capitolului. Secțiunile și lotul Apis "
+             "de mai jos sunt fixate: folosește-le ID-urile.\n",
+    "date": "## Ce trimiți acum (partea 3 din 3)\n\nDatele capitolului (`date`). Restul capitolului, de mai jos, "
+            "e fixat.\n",
+}
+PROMPT_CORECTIE_PROBA = """Proba importului (`importa.py --proba`) a refuzat capitolul. Erorile și avertismentele:
+{erori}
+Trimite numai ce schimbi, ca JSON după schema dată. La sectiuni, cerinte, grile, texte și date.itemi,
+fiecare obiect trimis îl înlocuiește întreg pe cel cu același `id` (sau se adaugă); la lot.elemente,
+pe cel cu același `element`. În `elimina` dai ID-urile (sau, la Apis, numele elementelor) de scos.
+Restul capitolului rămâne cum l-ai trimis. Nu adăuga alt text.
+"""
+
+
+def comanda(*args, **kw):
+    kw.setdefault("timeout", 30)
+    return subprocess.run(args, text=True, capture_output=True, **kw)
+
+
+def eroare_la_incarcare(cale):
+    """Sarcina 68 (defectul 7): None dacă scriptul se încarcă (importurile și definițiile, fără main) într-un
+    proces separat; altfel ultima linie a erorii. Compilarea singură nu prinde un import stricat, care după
+    os.execv omora veghea sau panoul."""
+    try:
+        r = comanda(sys.executable, "-c", "import runpy, sys; runpy.run_path(sys.argv[1], run_name='proba')",
+                    str(cale), cwd=Path(cale).parent, timeout=60, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as e:
+        return str(e) or type(e).__name__
+    if r.returncode == 0:
+        return None
+    return (r.stderr.strip().splitlines() or [f"cod {r.returncode}"])[-1]
+
+
+def cheie_nr(nr):
+    m = re.fullmatch(r"([0-9]+)([a-z]?)", nr)
+    return (int(m[1]), m[2]) if m else (10 ** 9, nr)
+
+
+def chei_schema(ids):
+    """ID → cheia din schema JSON. ID-urile refuzate de API (de ex. cu „:”) primesc g1, g2…"""
+    folosite = {i for i in ids if CHEIE_SIGURA.fullmatch(i)}
+    harta, n = {}, 0
+    for i in ids:
+        if i in folosite and i not in harta.values():
+            harta[i] = i
+            continue
+        n += 1
+        while f"g{n}" in folosite:
+            n += 1
+        harta[i] = f"g{n}"
+        folosite.add(harta[i])
+    return harta
+
+
+def amprenta_fisier(cale):
+    """Conținutul unui fișier din copia de lucru, ca sumă (LIPSA dacă nu există), pentru starea depozitului."""
+    try:
+        if cale.is_symlink():
+            return "legatura:" + os.readlink(cale)
+        if cale.is_dir():
+            return "dosar"
+        h = hashlib.sha1()
+        with cale.open("rb") as f:
+            for bucata in iter(lambda: f.read(1 << 20), b""):
+                h.update(bucata)
+        return h.hexdigest()
+    except FileNotFoundError:
+        return LIPSA
+
+
+def git_depozit(top, *args, timeout=120):
+    r = comanda("git", "-C", str(top), *args, timeout=timeout, env={**os.environ, "GIT_LITERAL_PATHSPECS": "1"})
+    if r.returncode != 0:
+        raise RuntimeError(f"git {args[0]} în {top}: " + (r.stderr.strip() or r.stdout.strip())[-400:])
+    return r.stdout
+
+
+def stare_depozit(top):
+    """{ramura, fisiere: {cale: amprentă}}: fișierele modificate, șterse sau neurmărite (nu cele ignorate)."""
+    iesire = git_depozit(top, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames")
+    fisiere = {}
+    for intrare in iesire.split("\0"):
+        if len(intrare) > 3:
+            fisiere[intrare[3:]] = amprenta_fisier(Path(top) / intrare[3:])
+    return {"ramura": git_depozit(top, "rev-parse", "--abbrev-ref", "HEAD").strip(), "fisiere": fisiere}
+
+
+def instantaneu_dosar_git(dosar):
+    """Sarcina 66: {top, ramura, fisiere} al depozitului Git al dosarului, sau None dacă dosarul nu e în Git."""
+    r = comanda("git", "-C", str(dosar), "rev-parse", "--show-toplevel", timeout=60)
+    if r.returncode:
+        return None
+    top = r.stdout.strip()
+    return {"top": top, **stare_depozit(top)}
+
+
+def operatie_git(top):
+    """Ce operație Git e în mijloc în depozit (merge, rebase…), sau None."""
+    dosar = Path(git_depozit(top, "rev-parse", "--absolute-git-dir").strip())
+    return next((nume for marcaj, nume in OPERATII_GIT if (dosar / marcaj).exists()), None)
+
+
+@contextmanager
+def lacat_publicare_git(top):
+    """Același lacăt pentru toate publicările în depozit, inclusiv din worktree-uri."""
+    comun = git_depozit(top, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    fd = os.open(comun, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def git_cu_intrare(top, intrare, *args, env=None):
+    r = subprocess.run(["git", "-C", str(top), *args], input=intrare, text=True, capture_output=True, timeout=120,
+                       env={**os.environ, "GIT_LITERAL_PATHSPECS": "1", **(env or {})})
+    if r.returncode != 0:
+        raise RuntimeError(f"git {args[0]} în {top}: " + (r.stderr.strip() or r.stdout.strip())[-400:])
+    return r.stdout
+
+
+def comite_continut(top, rel, continut_pentru, mesaj, incercari=8):
+    """Sarcina 184: un commit care schimbă doar fișierul `rel`, la `continut_pentru(textul din HEAD)`, fără să
+    atingă copia de lucru: arborele e al lui HEAD plus noul conținut, făcut cu un index temporar. HEAD avansează
+    numai dacă nu l-a mișcat altcineva între timp (update-ref cu valoarea veche); altfel se reface pe noul HEAD.
+    Apoi indexul depozitului primește același conținut, ca un commit al altcuiva să nu-l readucă la forma veche.
+    Întoarce commitul, sau None dacă HEAD are deja acest conținut."""
+    for _ in range(incercari):
+        head = git_depozit(top, "rev-parse", "--verify", "HEAD").strip()
+        arbore = git_depozit(top, "ls-tree", "-z", head, "--", rel)
+        mod, _, rest = arbore.partition(" ")
+        vechi_blob = rest.split("\t", 1)[0].split(" ")[-1] if arbore else None
+        vechi = git_depozit(top, "cat-file", "blob", vechi_blob) if vechi_blob else ""
+        blob = git_cu_intrare(top, continut_pentru(vechi), "hash-object", "-w", "--stdin").strip()
+        if blob == vechi_blob:
+            return None
+        mod = mod if arbore else "100644"
+        with tempfile.TemporaryDirectory(prefix="cognito-index-") as tmp:
+            index = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
+            git_cu_intrare(top, "", "read-tree", head, env=index)
+            git_cu_intrare(top, "", "update-index", "--add", "--cacheinfo", f"{mod},{blob},{rel}", env=index)
+            arbore_nou = git_cu_intrare(top, "", "write-tree", env=index).strip()
+        commit = git_cu_intrare(top, mesaj, "commit-tree", arbore_nou, "-p", head, "-F", "-").strip()
+        r = comanda("git", "-C", str(top), "update-ref", "-m", mesaj, "HEAD", commit, head, timeout=60)
+        if r.returncode != 0:
+            time.sleep(0.2)                       # HEAD s-a mișcat (commitul altcuiva): refac pe noul HEAD
+            continue
+        for _ in range(50):
+            r = comanda("git", "-C", str(top), "update-index", "--add", "--cacheinfo", f"{mod},{blob},{rel}",
+                        timeout=60)
+            if r.returncode == 0:
+                break
+            time.sleep(0.2)                       # index.lock al altui proces git
+        else:
+            raise RuntimeError(f"commitul {commit[:9]} e făcut, dar indexul nu s-a putut pune la zi pentru {rel}: "
+                               + (r.stderr.strip() or r.stdout.strip())[-200:])
+        return commit
+    raise RuntimeError(f"HEAD din {top} s-a mișcat la fiecare din cele {incercari} încercări")
+
+
+def sarcinile_intrarii(intrare):
+    """Numerele lucrărilor numite în titlul unei intrări din jurnal."""
+    titlu = intrare.split("\n", 1)[0]
+    return {n for m in SARCINI_TITLU.finditer(titlu) for n in re.findall(r"[0-9]+[a-z]?", m[1])}
+
+
+def jurnal_de_comis(text_head, text_acum, ale_lucrarii):
+    """Sarcina 184: textul jurnalului de pus în commitul unei lucrări: cel din HEAD, plus intrările noi sau
+    schimbate din copia de lucru pentru care `ale_lucrarii(intrare)` spune da. Intrările altora rămân necomise
+    în copia de lucru (le comite lucrarea lor), iar ce au schimbat sau șters alții din intrările deja comise rămâne
+    ca în HEAD. Intrările neschimbate se iau din copia de lucru, ca rândurile goale dintre ele să fie aceleași."""
+    cap_h, vechi = bucati_jurnal(text_head)
+    cap_a, noi = bucati_jurnal(text_acum)
+    potrivire = difflib.SequenceMatcher(None, [cheie_intrare(x) for x in vechi], [cheie_intrare(x) for x in noi],
+                                        autojunk=False)
+    rezultat = []
+    for fel, i1, i2, j1, j2 in potrivire.get_opcodes():
+        if fel == "equal":
+            rezultat += noi[j1:j2]
+            continue
+        ale = [x for x in noi[j1:j2] if ale_lucrarii(x)]
+        # O intrare a lucrării deja comisă și schimbată acum (ora din titlu, sarcina 132) se înlocuiește.
+        rezultat += [x for x in vechi[i1:i2] if not (ale and ale_lucrarii(x))]
+        rezultat += ale
+    text = cap_a if cheie_intrare(cap_a) == cheie_intrare(cap_h) else cap_h
+    for x in rezultat:
+        if text and not text.endswith("\n"):
+            text += "\n"
+        if text.strip() and not text.endswith("\n\n"):
+            text += "\n"
+        text += x
+    return text
+
+
+def stat_fisier(cale):
+    try:
+        st = cale.stat()
+    except OSError:
+        return None
+    return [st.st_mtime_ns, st.st_size]
+
+
+def instantaneu_date(dosar):
+    """Fișierele de date și copiile bazei: semnul că o sarcină a scris în date."""
+    copii = dosar / "Sistem/.copii"
+    return {"fisiere": {f: stat_fisier(dosar / f) for f in FISIERE_DATE},
+            "copii": sorted(x.name for x in copii.glob("cognito-*.db")) if copii.is_dir() else []}
+
+
+def amprenta(dosar):
+    """Ce s-a schimbat în dosar: Git (Cognito și Aplicatia), datele și Lucru/."""
+    rezultat = dict(instantaneu_date(dosar)["fisiere"])
+    for repo in (dosar, dosar / "Aplicatia"):
+        if not (repo / ".git").exists():
+            continue
+        try:
+            head = comanda("git", "-C", str(repo), "rev-parse", "HEAD").stdout.strip()
+            status = comanda("git", "-C", str(repo), "status", "--porcelain", "-z",
+                             "--untracked-files=all").stdout
+        except (OSError, subprocess.SubprocessError):
+            rezultat[f"{repo}?"] = uuid4().hex          # necunoscut: se socotește schimbat
+            continue
+        rezultat[f"{repo}@HEAD"] = head
+        for intrare in filter(None, status.split("\0")):
+            cale = intrare[3:] if intrare[2:3] == " " else intrare
+            if repo == dosar and cale.startswith(FARA_AMPRENTA):
+                continue
+            rezultat[f"{repo}/{intrare}"] = stat_fisier(repo / cale)
+    lucru = dosar / "Lucru"
+    if lucru.is_dir():
+        for cale in lucru.rglob("*"):
+            # Evidența RTK (sarcina 62) se scrie la orice comandă a sesiunii: nu e o scriere a sarcinii.
+            if cale.relative_to(dosar).as_posix().startswith(str(Path(RTK_BAZA).parent)):
+                continue
+            rezultat[str(cale)] = stat_fisier(cale)
+    return rezultat
+
+
+def ora_scurta(ts, acum=None):
+    moment = datetime.fromtimestamp(ts)
+    azi = datetime.fromtimestamp(acum or time.time()).date()
+    return f"{moment:%H:%M}" if moment.date() == azi else f"{moment:%d.%m %H:%M}"
+
+
+def tokeni_scurt(n):
+    if not isinstance(n, int):
+        return "?"
+    return f"{n / 1e6:.1f} M" if n >= 10 ** 6 else f"{n / 1e3:.0f} k" if n >= 1000 else str(n)
+
+
+def ora_sursa():
+    return datetime.now().astimezone().strftime("%H:%M:%S %z")
+
+
+def obiect(text):
+    try:
+        rezultat = json.loads(text)
+    except ValueError:
+        return {}
+    return rezultat if isinstance(rezultat, dict) else {}
+
+
+def obiect_fara_dubluri(perechi):
+    rezultat = {}
+    for cheie, valoare in perechi:
+        if cheie in rezultat:
+            raise ValueError(f"Câmp duplicat în verdicte: {cheie!r}")
+        rezultat[cheie] = valoare
+    return rezultat
+
+
+def scrie(cale, continut):
+    temporar = cale.with_name(f".{cale.name}.{uuid4().hex}.tmp")
+    with temporar.open("x", encoding="utf-8") as f:
+        f.write(continut)
+        f.flush()
+        os.fsync(f.fileno())
+    # Păstrează fișierele existente în caz de întrerupere în timpul scrierii.
+    temporar.replace(cale)
+
+
+def recupereaza_jurnalul(log, cale):
+    """Sarcina 146: dacă fișierul de la `cale` nu mai e cel deschis în `log` (înlocuit sau șters cât a rulat
+    procesul), ieșirea procesului, rămasă în fișierul deschis, se pune înapoi la `cale`. Întoarce True atunci."""
+    deschis = os.fstat(log.fileno())
+    try:
+        acum = os.stat(cale)
+        if (acum.st_dev, acum.st_ino) == (deschis.st_dev, deschis.st_ino):
+            return False
+    except FileNotFoundError:
+        pass
+    bucati, pozitie = [], 0
+    while bucata := os.pread(log.fileno(), 1 << 20, pozitie):
+        bucati.append(bucata)
+        pozitie += len(bucata)
+    scrie_binar(cale, b"".join(bucati))
+    return True
+
+
+def continut_fd(fd):
+    """Tot conținutul fișierului deschis `fd` (și dacă între timp numele lui arată spre alt fișier)."""
+    bucati, pozitie = [], 0
+    while bucata := os.pread(fd, 1 << 20, pozitie):
+        bucati.append(bucata)
+        pozitie += len(bucata)
+    return b"".join(bucati)
+
+
+def scrie_binar(cale, continut):
+    """Ca `scrie`, pentru octeți."""
+    temporar = cale.with_name(f".{cale.name}.{uuid4().hex}.tmp")
+    with temporar.open("xb") as f:
+        f.write(continut)
+        f.flush()
+        os.fsync(f.fileno())
+    temporar.replace(cale)
+
+
+def ultimele_randuri(cale, n, bloc=1 << 16):
+    """Ultimele `n` rânduri ale unui fișier (octeți), citite de la sfârșit."""
+    with open(cale, "rb") as f:
+        f.seek(0, os.SEEK_END)
+        poz = f.tell()
+        bucati, linii = [], 0
+        while poz > 0 and linii <= n:
+            pas = min(bloc, poz)
+            poz -= pas
+            f.seek(poz)
+            bucata = f.read(pas)
+            bucati.append(bucata)
+            linii += bucata.count(b"\n")
+    text = b"".join(reversed(bucati))
+    final = text.endswith(b"\n")
+    parti = (text[:-1] if final else text).split(b"\n")
+    return b"\n".join(parti[-n:]) + (b"\n" if final else b"") if text else b""
+
+
+# --- Rotirea jurnalului (sarcinile 154 și 157) ---------------------------------------------------
+# În Echipa/Jurnal.md rămân intrările din ultimele JURNAL_ZILE zile; cele mai vechi trec în
+# Echipa/Jurnal_arhiva/AAAA-LL.md (luna din titlul intrării), fără să se șteargă nimic.
+JURNAL_ZILE = 7
+JURNAL_ARHIVA = "Jurnal_arhiva"
+ARHIVA_LUNA = re.compile(r"(\d{4})-(\d{2})\.md")
+# Data (și ora) de la începutul titlului: „2026-12-12 14:46”, „12.12.2026 15:06”, „2026-12-11 23:40 EET”,
+# „2026-12-09” (fără oră), opțional între paranteze drepte („## [2026-12-12 14:46] — …”).
+TITLU_DATA = re.compile(r"##[ \t]+\[?[ \t]*(?:(\d{4})-(\d{1,2})-(\d{1,2})|(\d{1,2})\.(\d{1,2})\.(\d{4}))"
+                        r"(?:(?:[ \t]+|T|,[ \t]*)(\d{1,2}):(\d{2})(?::(\d{2}))?)?(?![\d.:-])")
+TITLURI_FIXE = ("## Rezumat",)          # secțiuni care nu se mută niciodată, chiar dacă ar avea o dată
+# După înlocuirea jurnalului, cât se mai urmărește pe loc fișierul vechi (restul îl fac trecerile veghei).
+JURNAL_URMARIRE = float(os.environ.get("COGNITO_JURNAL_URMARIRE", "1"))
+# Sarcina 157: jurnalul scos de la cale la rotire nu se șterge: rămâne, cu același inode, în
+# Coada/stare/jurnal-vechi/. Ce scrie în el un agent care îl ținea deschis (oricât de târziu) se pune înapoi în
+# Jurnal.md la trecerea următoare a veghei sau la rotirea următoare. Sarcina 160: nu se mai șterge după 24 h, ci
+# doar la următoarea rotire reușită, după ce aceasta a recuperat din el.
+JURNAL_VECHI = "jurnal-vechi"
+# Sarcina 160: rotirea e doar la cerere și refuză dacă Jurnal.md s-a schimbat în ultimele JURNAL_LINISTE secunde
+# (un agent poate fi chiar în mijlocul scrierii raportului).
+JURNAL_LINISTE = float(os.environ.get("COGNITO_JURNAL_LINISTE", "120"))
+# Blocurile de cod îngrădite (CommonMark): ``` sau ~~~, cel mult trei spații în față.
+GARD = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
+GARD_INCHIS = re.compile(r" {0,3}(`{3,}|~{3,})[ \t]*")
+# Arhiva lunară (sarcina 157): fiecare intrare are în față lungimea ei în octeți, iar la sfârșit stă un rând cu
+# numărul intrărilor și amprenta a tot ce e deasupra. Așa se păstrează orice intrare octet cu octet (și fără rând
+# nou la final), iar o arhivă trunchiată sau scrisă de mână se recunoaște și se refuză.
+MARCAJ_INTRARE = "<!-- intrare: {} octeți -->\n"
+RE_MARCAJ = re.compile(r"<!-- intrare: (\d+) octeți -->\n".encode("utf-8"))
+SFARSIT_ARHIVA = "<!-- sfârșitul arhivei; intrări: {}; sha256: {} -->\n"
+INCEPUT_SFARSIT = "<!-- sfârșitul arhivei;".encode("utf-8")
+RE_SFARSIT = re.compile(r"<!-- sfârșitul arhivei; intrări: (\d+); sha256: ([0-9a-f]{64}) -->\n".encode("utf-8"))
+
+
+class ArhivaStricata(ValueError):
+    """O arhivă lunară care nu e întreagă (trunchiată, schimbată de mână, alt format): rotirea n-o atinge."""
+
+
+def moment_titlu(titlu):
+    """Momentul din titlul unei intrări (datetime local, fără fus) sau None dacă nu are o dată citibilă.
+    O intrare fără oră se socotește la sfârșitul zilei ei."""
+    m = TITLU_DATA.match(titlu)
+    if not m:
+        return None
+    an, luna, zi = (m[1], m[2], m[3]) if m[1] else (m[6], m[5], m[4])
+    try:
+        if m[7] is None:
+            return datetime(int(an), int(luna), int(zi)) + timedelta(days=1) - timedelta(microseconds=1)
+        return datetime(int(an), int(luna), int(zi), int(m[7]), int(m[8]), int(m[9] or 0))
+    except ValueError:
+        return None
+
+
+def randuri(text):
+    """Rândurile textului, fiecare cu „\\n”-ul lui (doar „\\n” desparte; lipite, dau exact textul)."""
+    parti = text.split("\n")
+    return [p + "\n" for p in parti[:-1]] + ([parti[-1]] if parti[-1] else [])
+
+
+def randuri_de_cod(linii):
+    """Indicii rândurilor din blocurile de cod îngrădite, cu tot cu garduri. Un gard fără pereche mai jos nu
+    deschide niciun bloc (rămâne text)."""
+    cod, i, n = set(), 0, len(linii)
+    while i < n:
+        m = GARD.fullmatch(linii[i].rstrip("\r\n"))
+        if m and not (m[1][0] == "`" and "`" in m[2]):
+            semn, lungime = m[1][0], len(m[1])
+            for j in range(i + 1, n):
+                z = GARD_INCHIS.fullmatch(linii[j].rstrip("\r\n"))
+                if z and z[1][0] == semn and len(z[1]) >= lungime:
+                    cod.update(range(i, j + 1))
+                    i = j
+                    break
+        i += 1
+    return cod
+
+
+def e_titlu(linie, anterioara):
+    """Un rând „## …” e titlul unei intrări dacă vine după un rând gol (sau e primul) și începe cu o dată,
+    are „→” (De → Către) sau e o secțiune fixă. Altfel e un subtitlu din corpul intrării de deasupra."""
+    if not linie.startswith("## ") or (anterioara is not None and anterioara.strip()):
+        return False
+    return bool(linie.startswith(TITLURI_FIXE) or TITLU_DATA.match(linie) or "→" in linie or "->" in linie)
+
+
+def bucati_jurnal(text):
+    """(cap, [intrare]): o intrare ține de la titlul ei până la titlul următor. Rândurile „## …” din blocurile
+    de cod și subtitlurile (vezi `e_titlu`) rămân în intrarea lor. Fără pierderi: cap + intrările, lipite, dau
+    exact textul."""
+    linii = randuri(text)
+    cod = randuri_de_cod(linii)
+    cap, intrari = [], []
+    for i, linie in enumerate(linii):
+        if i not in cod and e_titlu(linie, linii[i - 1] if i else None):
+            intrari.append([linie])
+        else:
+            (intrari[-1] if intrari else cap).append(linie)
+    return "".join(cap), ["".join(x) for x in intrari]
+
+
+def cheie_intrare(intrare):
+    """Identitatea unei intrări: textul ei, fără rândurile noi de la sfârșit, și doar ele (sarcina 157). Cine
+    scrie o intrare după ultima lasă întâi un rând gol, care cade la sfârșitul intrării de deasupra: e aceeași
+    intrare. Spațiile de la sfârșit contează: două intrări care diferă prin ele sunt două intrări. Textul mutat
+    rămâne oricum octet cu octet; cheia servește doar la recunoaștere."""
+    return intrare.rstrip("\n")
+
+
+def amprenta_text(text):
+    return hashlib.sha256(text if isinstance(text, bytes) else text.encode("utf-8")).hexdigest()
+
+
+def cate_intrari(n):
+    """„o intrare”, „6 intrări”, „32 de intrări” (româna cere „de” de la 20 în sus)."""
+    if n == 1:
+        return "o intrare"
+    return f"{n} de intrări" if n % 100 >= 20 or (n and n % 100 == 0) else f"{n} intrări"
+
+
+def scrise_puse(n):
+    """„o intrare scrisă”, „3 intrări scrise”."""
+    return "o intrare scrisă" if n == 1 else f"{cate_intrari(n)} scrise"
+
+
+def mutabila(intrare, prag):
+    """Momentul intrării, dacă e mai veche decât `prag` și se poate muta; altfel None."""
+    titlu = intrare.split("\n", 1)[0]
+    if titlu.startswith(TITLURI_FIXE):
+        return None
+    moment = moment_titlu(titlu)
+    return moment if moment is not None and moment < prag else None
+
+
+def text_arhiva(cap, intrari):
+    """Textul unei arhive lunare: capul, apoi fiecare intrare, exact, cu lungimea ei în față (și un rând nou
+    după ea dacă nu se termina cu unul), apoi rândul de sfârșit cu numărul intrărilor și amprenta."""
+    corp = "".join(MARCAJ_INTRARE.format(len(x.encode("utf-8"))) + x + ("" if x.endswith("\n") else "\n")
+                   for x in intrari)
+    continut = cap + corp
+    return continut + SFARSIT_ARHIVA.format(len(intrari), amprenta_text(continut))
+
+
+def citeste_arhiva(brut):
+    """(cap, [intrare]) dintr-o arhivă lunară (octeți), verificată întreagă: rândul de sfârșit, amprenta,
+    lungimile și numărul intrărilor. Altfel ArhivaStricata."""
+    poz_sfarsit = brut.rfind(INCEPUT_SFARSIT)
+    m = RE_SFARSIT.fullmatch(brut, poz_sfarsit) if poz_sfarsit >= 0 else None
+    if m is None or (poz_sfarsit and brut[poz_sfarsit - 1:poz_sfarsit] != b"\n"):
+        raise ArhivaStricata("nu se termină cu rândul de sfârșit al arhivei (trunchiată sau scrisă de mână)")
+    continut = brut[:poz_sfarsit]
+    if amprenta_text(continut) != m[2].decode():
+        raise ArhivaStricata("amprenta nu se potrivește (textul a fost schimbat)")
+    primul = re.search(rb"(?m)^<!-- intrare: ", continut)
+    poz = primul.start() if primul else len(continut)
+    cap, intrari = continut[:poz], []
+    while poz < len(continut):
+        mm = RE_MARCAJ.match(continut, poz)
+        if not mm or mm.end() + int(mm[1]) > len(continut):
+            raise ArhivaStricata(f"intrarea {len(intrari) + 1} nu are lungimea întreagă")
+        x = continut[mm.end():mm.end() + int(mm[1])]
+        poz = mm.end() + len(x)
+        if not x.endswith(b"\n"):
+            if continut[poz:poz + 1] != b"\n":
+                raise ArhivaStricata(f"după intrarea {len(intrari) + 1} lipsește rândul nou")
+            poz += 1
+        intrari.append(x)
+    if len(intrari) != int(m[1]):
+        raise ArhivaStricata(f"are {len(intrari)} intrări, iar rândul de sfârșit spune {int(m[1])}")
+    try:
+        return cap.decode("utf-8"), [x.decode("utf-8") for x in intrari]
+    except UnicodeDecodeError as e:
+        raise ArhivaStricata(f"nu e UTF-8 valid ({e})") from None
+
+
+def cap_arhiva(luna):
+    return (f"# Jurnalul echipei Cognito — arhiva {luna}\n\n"
+            "Intrările din `Echipa/Jurnal.md` mai vechi de 7 zile, mutate de `dirijor.py roteste-jurnalul`, "
+            "în ordinea orei din titlu. Nu se scrie de mână aici: fiecare intrare are în față lungimea ei, iar "
+            "rândul de la sfârșit verifică tot fișierul (o arhivă schimbată nu mai e primită de rotire).\n\n")
+
+
+def schimba_nume(a, b):
+    """Schimbă între ele, atomic, numele `a` și `b` (amândouă există): niciun fișier nu rămâne fără nume, deci
+    nimic din ce era la `b` (oricine l-ar fi pus acolo o clipă înainte) nu se pierde. macOS: renamex_np
+    (RENAME_SWAP); Linux: renameat2 (RENAME_EXCHANGE)."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    x, y = os.fsencode(a), os.fsencode(b)
+    if sys.platform == "darwin" and hasattr(libc, "renamex_np"):
+        f = libc.renamex_np
+        f.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+        r = f(x, y, 0x2)
+    elif hasattr(libc, "renameat2"):
+        f = libc.renameat2
+        f.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        r = f(-100, x, -100, y, 0x2)
+    else:
+        raise OSError(errno.ENOTSUP, "schimbul atomic de nume nu e disponibil pe acest sistem", str(a))
+    if r != 0:
+        e = ctypes.get_errno()
+        raise OSError(e, os.strerror(e), str(a))
+
+
+def fsync_dosar(dosar):
+    """Numele noi (după `replace`) ajung pe disc și după o cădere a sistemului."""
+    try:
+        fd = os.open(dosar, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def lacat(cale, impartit=False):
+    with cale.open("a") as f:
+        fcntl.flock(f, fcntl.LOCK_SH if impartit else fcntl.LOCK_EX)
+        yield
+
+
+def lacat_liber_acum(cale):
+    """True dacă lacătul exclusiv e liber în clipa asta (îl ia și îl lasă pe loc); False dacă îl ține altcineva."""
+    try:
+        with lacat_liber(cale) as liber:
+            return liber
+    except OSError:
+        return True
+
+
+def lacat_impartit_liber(cale):
+    """True dacă lacătul împărțit se poate lua acum (nimeni nu-l ține exclusiv)."""
+    try:
+        with cale.open("a") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return False
+            return True
+    except OSError:
+        return True
+
+
+def obiect_sigur(text):
+    """Un obiect JSON dintr-un rând, sau {} dacă rândul nu e unul."""
+    try:
+        x = json.loads(text)
+    except ValueError:
+        return {}
+    return x if isinstance(x, dict) else {}
+
+
+@contextmanager
+def lacat_liber(cale):
+    """Lacătul exclusiv, fără așteptare: dă True dacă l-a luat, False dacă îl ține alt proces."""
+    with cale.open("a") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+
+
+class Pauza(RuntimeError):
+    """Marcajul Echipa/PAUZA: oprește tot, dar nu e o eroare a sarcinii (care rămâne cum era)."""
+
+
+TYTO_DETALIU = threading.local()
+
+
+TYTO_PROCESE = ("Tyto", "Tyto nou")
+
+
+def tyto_deschis():
+    """True dacă o aplicație rulează, False dacă sunt ambele închise, None dacă nu se poate verifica."""
+    erori = []
+    for nume in TYTO_PROCESE:
+        try:
+            r = subprocess.run(["pgrep", "-l", "-x", nume], text=True, capture_output=True, timeout=5)
+        except (OSError, subprocess.SubprocessError) as e:
+            erori.append(str(e))
+            continue
+        gasite = [x.strip() for x in r.stdout.splitlines()
+                  if x.strip() and not re.fullmatch(r"\d+\s+pgrep(?:\s.*)?", x.strip())]
+        if r.returncode not in (0, 1):
+            erori.append(f"pgrep -x {nume}: cod {r.returncode}, {' '.join(r.stderr.split())[:300]}")
+        elif gasite:
+            TYTO_DETALIU.text = f"pgrep -x {nume}: cod 0, " + " | ".join(gasite[:3])
+            return True
+    TYTO_DETALIU.text = " / ".join(erori)
+    return None if erori else False
+
+
+def motiv_tyto(stare):
+    baza = ("Nu pot verifica dacă Tyto și Tyto nou sunt închise" if stare is None
+            else "Tyto sau Tyto nou este deschis")
+    detalii = getattr(TYTO_DETALIU, "text", "")
+    return baza + (f" ({detalii})" if detalii else "")
+
+
+def proces_viu(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+# --- Oprirea unei singure lucrări (sarcina 160) -----------------------------------------------
+class OpritaDeAndrei(BaseException):
+    """Jobul unei lucrări a primit SIGTERM (de la `opreste-lucrarea` sau din afară). BaseException, ca niciun
+    `except Exception` din drum (pregătiri, citiri) să n-o înghită: ajunge la `ruleaza`, care o oprește la
+    „De decis” și face paza datelor înainte să elibereze banda de date."""
+
+    def __init__(self, text, de_andrei):
+        super().__init__(text)
+        self.de_andrei = de_andrei
+
+
+OPRIRE_RAGAZ = 5                 # secunde între SIGTERM și SIGKILL pentru procesele agentului
+OPRIRE_ASTEPTARE = 120           # cât așteaptă `opreste-lucrarea` să se încheie jobul (cu paza datelor)
+
+
+_LIBPROC = []
+
+
+def libproc():
+    """libproc (macOS), pentru copiii și starea proceselor fără `ps` (pe care sandboxul nu-l lasă să ruleze);
+    None în altă parte."""
+    if not _LIBPROC:
+        try:
+            lib = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+            lib.proc_listchildpids.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+            lib.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+            _LIBPROC.append(lib)
+        except (OSError, AttributeError):
+            _LIBPROC.append(None)
+    return _LIBPROC[0]
+
+
+def tabel_procese():
+    """{pid: (ppid, stare)} pentru procesele văzute de `ps` (stare: Z = zombi); rezerva fără libproc."""
+    r = comanda("/bin/ps", "-axo", "pid=,ppid=,stat=", timeout=15)
+    tabel = {}
+    for linie in r.stdout.splitlines():
+        p = linie.split()
+        if len(p) >= 2 and p[0].isdigit() and p[1].isdigit():
+            tabel[int(p[0])] = (int(p[1]), p[2] if len(p) > 2 else "")
+    return tabel
+
+
+def info_proces(pid):
+    """(ppid, pornit) pentru un proces viu (nu zombi), cu `pornit` = ora pornirii (secunde, microsecunde);
+    None dacă nu (mai) există. Fără libproc: ora pornirii None."""
+    lib = libproc()
+    if lib is None:
+        try:
+            rand = tabel_procese().get(pid)
+        except (OSError, subprocess.SubprocessError):
+            return (None, None) if proces_viu(pid) else None
+        return None if rand is None or rand[1].startswith("Z") else (rand[0], None)
+    info = ctypes.create_string_buffer(136)                     # struct proc_bsdinfo
+    if lib.proc_pidinfo(pid, 3, 0, info, 136) != 136:           # PROC_PIDTBSDINFO; 0 la zombi sau mort
+        return None
+    return struct.unpack_from("I", info.raw, 16)[0], list(struct.unpack_from("QQ", info.raw, 120))
+
+
+def copii_directi(pid):
+    lib = libproc()
+    if lib is None:
+        return [p for p, (pp, _) in tabel_procese().items() if pp == pid]
+    loc = 256
+    while True:
+        buf = (ctypes.c_int * loc)()
+        n = lib.proc_listchildpids(pid, buf, ctypes.sizeof(buf))
+        if n < loc or loc >= 65536:
+            return [x for x in buf[:max(0, min(n, loc))] if x > 0]
+        loc *= 4
+
+
+def descendenti(pid):
+    """Toți urmașii procesului `pid` (copii, nepoți…), în ordinea găsirii."""
+    gasiti, stiva = [], [pid]
+    while stiva:
+        for c in copii_directi(stiva.pop()):
+            if c not in gasiti and c != pid:
+                gasiti.append(c)
+                stiva.append(c)
+    return gasiti
+
+
+def opreste_procesele(pids, ragaz=None):
+    """SIGTERM (și SIGCONT, dacă erau pe pauză) fiecăruia, apoi SIGKILL celor încă vii după `ragaz` secunde.
+    Zombii (morți, neculeși încă de părinte) nu mai contează. Întoarce câte procese au primit SIGKILL."""
+    ragaz = OPRIRE_RAGAZ if ragaz is None else ragaz
+    pids = [p for p in pids if p > 1 and p != os.getpid()]
+    for semnal in (signal.SIGTERM, signal.SIGCONT):
+        for p in pids:
+            try:
+                os.kill(p, semnal)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+    def vii():
+        return [p for p in pids if info_proces(p) is not None]
+    termen = time.monotonic() + ragaz
+    ramasi = vii()
+    while ramasi and time.monotonic() < termen:
+        time.sleep(0.1)
+        ramasi = vii()
+    for p in ramasi:
+        try:
+            os.kill(p, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    return len(ramasi)
+
+
+def verdict_lucrator(text):
+    """(True, "") la „REZULTAT: făcut” pe ultima linie nevidă; altfel (False, motivul)."""
+    linii = [x.strip().strip("*`_ ") for x in (text or "").splitlines() if x.strip()]
+    m = LINIE_REZULTAT.fullmatch(linii[-1]) if linii else None
+    if not m:
+        return False, "Răspunsul nu se încheie cu „REZULTAT: făcut” sau „REZULTAT: nefăcut — motivul”."
+    if m[1].casefold() == "făcut":
+        return True, ""
+    return False, "Lucrătorul raportează: nefăcut" + (f" — {m[2].strip()}" if m[2].strip() else "") + "."
+
+
+def reluare_la(text, acum):
+    m = ORA.search(text)
+    if m:
+        h, minut = map(int, m.group(1, 2))
+        ampm, zona = (x.lower() if x else None for x in m.group(3, 4))
+        if minut < 60 and (1 <= h <= 12 if ampm else h < 24):
+            h = h if not ampm else h % 12 + (12 if ampm == "pm" else 0)
+            local = datetime.fromtimestamp(acum, timezone.utc if zona else None)
+            reluare = local.replace(hour=h, minute=minut, second=0, microsecond=0)
+            if reluare <= local:
+                reluare += timedelta(days=1)
+            return reluare.timestamp()
+    return acum + 30 * 60
+
+
+@dataclass
+class Sarcina:
+    nr: str
+    fisier: Path
+    lucrator: str
+    efort: str
+    dosar: Path
+    depinde: list
+    tip: str = ""
+    profil: str = ""
+    numar: str = ""
+    text_ocr: str = ""
+    pagini: str = ""
+    producator: str = ""
+    sursa: str = ""
+    impartire: str = ""
+    scrie_sistem: bool = False
+    prioritate: bool = False
+    construieste: tuple = ()
+    model: str = ""
+    configuratii: tuple = ()
+    fisiere: tuple = ()                   # „Schimbă:” (sarcina 66)
+    fel: str = ""                         # „Fel:” sau tipul (sarcina 153)
+    model_din: str = ""                   # de unde vin modelul și efortul: „antet”, „tabel” sau „implicit”
+    efort_din: str = ""
+    doar_citire: bool = False             # „Doar citire: da” (sarcina 159)
+    baza_separata: bool = False
+    date_separate: tuple = ()
+
+    @property
+    def text_liber(self):
+        return self.tip not in ("verificare", "productie", "apis-local", "comparatie")
+
+    @property
+    def pas_de_scriere(self):
+        """După lucrul agentului, dirijorul programează scrierea în banda de date."""
+        return self.baza_separata or self.tip in CU_PAS_DE_SCRIERE
+
+    def cli(self, prompt, sesiune, interzise=(), rtk=None, reluare_apis=None, atelier=None, blocate=(),
+            in_copie=None):
+        """`interzise`: directoarele de date în care sesiunea nu are voie să scrie. Claude le exclude din sandbox;
+        agy, doar la „Doar citire” (sarcina 159), prin regulile lui de refuz; la codex rămâne paza de după sarcină.
+        Sarcina 179: `atelier` (rădăcina atelierului separat) devine dosar cu drept de scriere la toți trei, ca
+        raportul să ajungă în jurnalul de acolo; `blocate` (Echipa veche din Cognito) se interzice la Claude și la
+        agy, oricare ar fi felul lucrării; Codex nu are reguli de refuz, deci acolo o blochează drepturile pe disc.
+        Sarcina 184: `in_copie` (lista dosarelor reale în care scrie, pe lângă copie: Lucru/ ignorat) înseamnă că
+        Codex lucrează în copia lui (`self.dosar`); atelierul nu mai e printre dosarele lui, raportul merge în
+        jurnalul din copie."""
+        if in_copie is not None:
+            adaugate = [str(x) for x in in_copie]
+        else:
+            adaugate = [str(atelier)] if atelier and not Path(atelier).is_relative_to(self.dosar) else []
+        if self.lucrator == "ollama":
+            reluare = ["--reluare", str(reluare_apis)] if reluare_apis is not None else []
+            return [sys.executable, "-B", str(self.dosar / "Sistem/local/apis_local.py"),
+                    "--text-ocr", self.text_ocr, "--pagini", self.pagini, *reluare,
+                    "--registru", str(self.dosar / "Sistem/registru_apis.json")]
+        if self.lucrator == "codex":
+            opt = ["--json", "--skip-git-repo-check", "-c", 'approval_policy="never"',
+                   "-c", f'model_reasoning_effort="{self.efort}"', *mcp_codex_doar_citire()] + (
+                       ["-m", self.model] if self.model else [])
+            scrieri = ["--sandbox", "workspace-write", "-C", str(self.dosar)]
+            scrieri += [x for cale in adaugate for x in ("--add-dir", cale)]
+            if sesiune:
+                return ["codex", "exec", *scrieri, "resume", *opt, sesiune, RELUA]
+            return ["codex", "exec", *scrieri, *opt, prompt]
+        if self.lucrator == "claude":
+            # 11.12 (sarcina 39): în dontAsk, fără unelte permise, sesiunea n-a avut Bash și Edit. Acum are
+            # uneltele de lucru, fără întrebări; Bash rulează în sandbox și scrie doar în directoarele de lucru.
+            # --add-dir: folderul de deasupra (Tyto-nou, worktree-urile Cognito-sNN) și /tmp (testele, pe copii).
+            # Sarcina 49: --tools, --disable-slash-commands și --strict-mcp-config scot din pornire ce sesiunea
+            # nu folosește (~30,7 k → ~13 k tokeni la primul apel). --disable-slash-commands fără --tools ar umfla
+            # descrierea lui Workflow (5,7 k → 23,5 k caractere). Opțiunile variadice stau înaintea lui --effort.
+            opt = ["claude", "-p", "--output-format", "stream-json", "--verbose",
+                   "--permission-mode", "dontAsk", "--allowedTools", ",".join(UNELTE_CLAUDE),
+                   "--add-dir", *([str(self.dosar)] if self.baza_separata
+                                  else [str(self.dosar.parent), "/tmp", *adaugate]),
+                   "--tools", ",".join(UNELTE_SESIUNE), "--disable-slash-commands", "--strict-mcp-config",
+                   "--effort", self.efort,
+                   "--settings", setari_claude(*((str(self.dosar),) if self.baza_separata
+                                                  else (str(self.dosar.parent), *SCRIERI_COD, *adaugate)),
+                                               *([str(Path(rtk).parent)] if rtk else []),
+                                               interzise=tuple(dict.fromkeys((*interzise, *blocate))))]
+            if self.model:
+                opt += ["--model", self.model]
+            return opt + (["--resume", sesiune, RELUA] if sesiune else [prompt])
+        verificare = self.tip == "verificare"
+        mod = "accept-edits" if verificare else "auto"
+        opt = ["--output-format", "stream-json", "--mode", mod, "--sandbox", "--effort", self.efort]
+        refuzate = tuple(interzise) if self.doar_citire and not verificare else ()
+        refuzate = tuple(dict.fromkeys((*refuzate, *blocate)))
+        if refuzate:
+            # Sarcina 159: regulile write_file(…) ale lui agy opresc și unealta de scriere, și sandboxul comenzilor.
+            opt += ["--settings", setari_agy_doar_citire(refuzate)]
+        if not verificare:
+            opt += [x for cale in adaugate for x in ("--add-dir", cale)]
+        if verificare:
+            opt += ["--model", f"gemini-4-neon-{self.efort}"]
+            if sesiune:
+                opt += ["--conversation", sesiune]
+            return ["agy", f"-p={prompt}", *opt]
+        # agy: promptul se lipește de opțiune (-p=…); separat, -p ia opțiunea următoare drept prompt (sarcina 17, 11.12)
+        return ["agy", f"-p={RELUA if sesiune else prompt}", *opt] + (["--conversation", sesiune] if sesiune else [])
+
+    def cli_verificare(self, pachet, prompt, imagini, schema, sesiune):
+        """Un apel fără unelte de scriere: promptul pe stdin, răspunsul JSON după schemă."""
+        if self.lucrator == "claude":
+            continut = [{"type": "text", "text": prompt}]
+            for cale in [] if sesiune else imagini:
+                tip = "image/png" if cale.suffix.lower() == ".png" else "image/jpeg"
+                continut.append({"type": "image", "source": {"type": "base64", "media_type": tip,
+                                 "data": base64.b64encode((pachet / cale).read_bytes()).decode()}})
+            intrare = json.dumps({"type": "user", "message": {"role": "user", "content": continut}})
+            argv = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json",
+                    "--verbose", "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
+                    "--permission-mode", "dontAsk", "--effort", self.efort, "--settings", json.dumps(FARA_MEMORIE),
+                    "--json-schema", schema.read_text(encoding="utf-8")] + (["--model", self.model] if self.model else [])
+            return argv + (["--resume", sesiune] if sesiune else []), intrare + "\n"
+        if self.lucrator == "codex":
+            opt = ["--json", "--skip-git-repo-check", "-c", 'approval_policy="never"',
+                   "-c", f'model_reasoning_effort="{self.efort}"', *mcp_codex_doar_citire(),
+                   "--output-schema", str(schema)]
+            opt += ["-m", self.model] if self.model else []
+            if sesiune:
+                return ["codex", "exec", "resume", "-c", 'sandbox_mode="read-only"', *opt, sesiune, prompt], None
+            atasate = [x for cale in imagini for x in ("-i", str(cale))]
+            return ["codex", "exec", "--sandbox", "read-only", *opt, *atasate, "-"], prompt
+        argv = ["agy", "-p=", "--input-format", "stream-json", "--output-format", "stream-json",
+                "--mode", "plan", "--sandbox", "--effort", self.efort, "--model", f"gemini-4-neon-{self.efort}",
+                "--settings", SETARI_AGY, "--json-schema", str(schema)]
+        intrare = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False)
+        return argv + (["--conversation", sesiune] if sesiune else []), intrare + "\n"
+
+
+def consum_tokeni(uz, lucrator):
+    """Separă câmpurile care se suprapun în rapoartele native ale CLI-urilor."""
+    intrare = uz.get("input_tokens")
+    cache = uz.get("cache_read_input_tokens" if lucrator == "claude" else
+                   "cached_input_tokens" if lucrator == "codex" else "cache_read_tokens")
+    iesire = uz.get("output_tokens")
+    rationament = uz.get("reasoning_output_tokens" if lucrator == "codex" else "thinking_tokens")
+    if lucrator == "codex" and intrare is not None and cache is not None:
+        intrare = max(0, intrare - cache)
+    if lucrator == "claude" and intrare is not None:
+        intrare += uz.get("cache_creation_input_tokens", 0)
+    total = uz.get("total_tokens")
+    if intrare is not None and iesire is not None:
+        total = intrare + (cache or 0) + iesire
+    if iesire is not None and rationament is not None:
+        iesire = max(0, iesire - rationament)
+    return {"tokeni": total, **dict(zip(CAMPI_CONSUM, (intrare, cache, iesire, rationament)))}
+
+
+def model_folosit(st):
+    """Modelul ultimei încercări a unei sarcini (cel raportat de CLI sau cel cerut), altfel cel cerut la pornire."""
+    for incercare in reversed(st.get("incercari") or []):
+        if isinstance(incercare, dict) and incercare.get("model"):
+            return incercare["model"]
+    return st.get("model")
+
+
+def alegere_text(st):
+    """„model sonnet (din tabel, fel explicatii)”: modelul unei sarcini și de unde vine (sarcina 153)."""
+    model = model_folosit(st) or MODEL_IMPLICIT
+    din = st.get("model_din")
+    if din == "tabel":
+        return f"model {model} (din tabel" + (f", fel {st['fel']}" if st.get("fel") else "") + ")"
+    return f"model {model}" + (" (din antet)" if din == "antet" else "")
+
+
+def ocoliri_rtk(mesaj):
+    """De câte ori scrie agentul `rtk bypass` / `rtk proxy` în comenzile Bash ale unui mesaj (sarcina 62)."""
+    continut = mesaj.get("content") if isinstance(mesaj, dict) else None
+    numar = 0
+    for parte in continut if isinstance(continut, list) else []:
+        if isinstance(parte, dict) and parte.get("type") == "tool_use" and isinstance(parte.get("input"), dict):
+            comanda_bash = parte["input"].get("command")
+            if isinstance(comanda_bash, str):
+                numar += len(OCOLIRE_RTK.findall(comanda_bash))
+    return numar
+
+
+def citeste_log(cale, lucrator):
+    """Evenimentul terminal al CLI certifică rezultatul, inclusiv după întrerupere."""
+    date = {"sesiune": None, "rezultat": None, "limita": "", "sfarsit": False, "structurat": None,
+            "citire_esuata": False, "apeluri": None, "model": None, **consum_tokeni({}, lucrator),
+            "ocoliri_rtk": 0 if lucrator == "claude" else None}
+    ture = 0
+    mesaj = ""
+    usage_final = {}
+    usage_partial = {}
+    if not cale.exists():
+        return date
+    with cale.open(encoding="utf-8", errors="replace") as f:
+        for linie in f:
+            e = obiect(linie)
+            tip = e.get("type")
+            eroare = ""
+            uz = None
+            # Modelul folosit, când CLI-ul îl spune (claude: evenimentul init și mesajele; ollama: raportul).
+            m = e.get("message")
+            for model in (e.get("model"), m.get("model") if isinstance(m, dict) else None):
+                if isinstance(model, str) and MODEL_VALID.fullmatch(model):
+                    date["model"] = model
+            if lucrator == "ollama":
+                if {"model", "pagini", "candidati", "respinse"} <= e.keys():
+                    date.update(rezultat=linie.strip(), sfarsit=True)
+                    uz = e.get("tokeni_incercare", {"input_tokens": e.get("tokeni_intrare"),
+                                                    "output_tokens": e.get("tokeni_iesire")})
+                elif isinstance(e.get("eroare_apis"), str):
+                    date["diagnostic"] = e["eroare_apis"]
+                    uz = e.get("tokeni_incercare")
+                elif linie.strip():
+                    date["diagnostic"] = linie.strip()
+            elif lucrator == "codex" and tip:
+                if tip == "thread.started":
+                    date["sesiune"] = e.get("thread_id")
+                item = e.get("item")
+                if tip == "item.completed" and isinstance(item, dict) and item.get("type") == "agent_message":
+                    mesaj = item.get("text", "")
+                if tip == "turn.completed":
+                    date.update(rezultat=mesaj or None, sfarsit=True, succes=True)
+                elif tip == "turn.failed":
+                    date.update(rezultat=None, succes=False)
+                if tip in ("error", "turn.failed"):
+                    eroare = e.get("error", e.get("message", ""))
+                if tip in ("turn.completed", "turn.failed", "error"):
+                    uz = e.get("usage")
+                if tip in ("turn.completed", "turn.failed"):
+                    ture += 1
+            elif lucrator == "claude" and tip:
+                date["sesiune"] = e.get("session_id") or date["sesiune"]
+                if any(e.get(k) == v for k, v in LIMITA_API.items()):
+                    parametri = e.get("api_error_params")
+                    parametri = parametri if isinstance(parametri, dict) else {}
+                    info = parametri.get("rate_limit_info")
+                    resetare = info.get("resetsAt") if isinstance(info, dict) else None
+                    text = next((x for x in (e.get("result"), parametri.get("plan_limit_line"))
+                                 if isinstance(x, str) and x.strip()), "")
+                    if not date["limita"] or ORA.search(text):
+                        date["limita"] = text or "usage limit (" + str(e.get("api_error") or 429) + ")"
+                    if type(resetare) in (int, float) and resetare > 0:
+                        date["reluare"] = float(resetare)
+                if e.get("error"):
+                    eroare = e.get("message") or e["error"]
+                if tip == "result":
+                    date["sfarsit"] = True
+                    uz = e.get("usage")
+                    if e.get("is_error") or e.get("subtype") != "success":
+                        date.update(rezultat=None, structurat=None, succes=False)
+                        eroare = e.get("errors") or e.get("result") or eroare
+                    else:
+                        date["succes"] = True
+                        date["rezultat"] = e.get("result") or None
+                        date["structurat"] = e.get("structured_output")
+                elif tip == "assistant":
+                    m = e.get("message")
+                    if isinstance(m, dict) and m.get("id") and isinstance(m.get("usage"), dict):
+                        usage_partial[m["id"]] = m["usage"]
+                    date["ocoliri_rtk"] += ocoliri_rtk(m)
+            elif lucrator == "agy" and e.get("event"):
+                if e["event"] == "init":
+                    date["sesiune"] = e.get("conversation_id")
+                if e["event"] == "step_update" and isinstance(e.get("step_update"), dict):
+                    pas = e["step_update"]
+                    instrument = pas.get("tool_name")
+                    if not instrument and isinstance(pas.get("tool_info"), dict):
+                        instrument = pas["tool_info"].get("name")
+                    if pas.get("state") == "ERROR" and instrument == "read_file":
+                        date["citire_esuata"] = True
+                    # Și pasul oprit cu ERROR (de pildă la plafonul de ieșire) a consumat tokeni.
+                    if (pas.get("state") in ("DONE", "ERROR") and isinstance(pas.get("usage"), dict)
+                            and type(pas.get("step_index")) is int):
+                        usage_partial[pas["step_index"]] = pas["usage"]
+                if e["event"] == "result" and isinstance(e.get("result"), dict):
+                    e = e["result"]
+                    date["sesiune"] = e.get("conversation_id") or date["sesiune"]
+                    date["sfarsit"] = True
+                    uz = e.get("usage")
+                    refuzuri = e.get("denied_actions")
+                    if isinstance(refuzuri, list) and any(
+                        (actiune.get("action") if isinstance(actiune, dict) else actiune) == "read_file"
+                        for actiune in refuzuri
+                    ):
+                        date["citire_esuata"] = True
+                    if e.get("status") == "SUCCESS":
+                        date.update(rezultat=e.get("response") or None, succes=True,
+                                    structurat=e.get("structured_output"))
+                    else:
+                        date.update(rezultat=None, structurat=None, succes=False)
+                        eroare = e.get("error") or ""
+            elif not e:
+                eroare = linie
+            if isinstance(uz, dict):
+                usage_final.update({k: v for k, v in uz.items() if type(v) is int and v >= 0})
+            diagnostic = str(eroare)
+            if LIMITA.search(diagnostic) and (not date["limita"] or ORA.search(diagnostic)):
+                date["limita"] = diagnostic
+    partial = Counter()
+    for uz in usage_partial.values():
+        partial.update({k: v for k, v in uz.items() if type(v) is int and v >= 0})
+    # La agy, `usage` final al unei conversații reluate (--conversation) cumulează toate turele ei
+    # (măsurat 11.12, sarcina 36): consumul apelului e suma pașilor lui, când există.
+    uz = dict(partial) if lucrator == "agy" and partial else {**partial, **usage_final}
+    date.update(consum_tokeni(uz, lucrator))
+    # Apelurile la model: pașii cu consum propriu (agy, claude), turele (codex), altfel unul pe rezultat.
+    date["apeluri"] = len(usage_partial) or ture or (1 if date["sfarsit"] or usage_final else None)
+    if date.get("succes"):
+        date["limita"] = ""
+        date.pop("reluare", None)
+    return date
+
+
+def tokeni_ccusage(lucrator, incercari):
+    surse = ("antigravity", "gemini") if lucrator == "agy" else (lucrator,)
+    zi = datetime.fromtimestamp(incercari[0]["inceput"]).strftime("%Y%m%d")
+    sesiuni = {x["sesiune"] for x in incercari if x["sesiune"]}
+    gasite = {}
+    for sursa in surse if sesiuni else ():
+        try:
+            r = comanda("ccusage", sursa, "session", "--json", "--offline", "--since", zi)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if r.returncode == 0:
+            for rand in obiect(r.stdout).get("sessions", []):
+                sid, total = rand.get("sessionId"), rand.get("totalTokens")
+                if sid in sesiuni and isinstance(total, int) and total > 0:
+                    gasite.setdefault(sid, total)
+        if sesiuni <= gasite.keys():
+            break
+    valori = list(gasite.values())
+    valori += [x["tokeni"] for x in incercari if x["sesiune"] not in gasite]
+    cunoscute = [valoare for valoare in valori if valoare is not None]
+    return sum(cunoscute) if cunoscute else "?"
+
+
+def imagini_pachet(pachet):
+    pachet = pachet.resolve()
+    markdown = (pachet / "pachet.md").read_text(encoding="utf-8")
+    imagini = []
+    for link in IMAGINE.finditer(markdown):
+        referinta = Path(link[1] or link[2])
+        cale = (pachet / referinta).resolve()
+        if referinta.is_absolute() or ".." in referinta.parts or pachet not in cale.parents or not cale.is_file():
+            raise ValueError(f"Imagine citată indisponibilă în pachet: {referinta}")
+        if referinta not in imagini:
+            imagini.append(referinta)
+    return imagini
+
+
+def citeste_verdicte(pachet, sablon, fixe=None):
+    cale = pachet / VERDICTE
+    if cale.is_symlink() or not cale.is_file():
+        raise ValueError(f"{cale} trebuie să fie un fișier din pachet.")
+    verdicte = json.loads(cale.read_text(encoding="utf-8"), object_pairs_hook=obiect_fara_dubluri)
+    if not isinstance(verdicte, dict) or verdicte.keys() != sablon.keys() or any(
+        not isinstance(rand, dict)
+        or rand.get("amprenta") != sablon[id_]["amprenta"]
+        or not isinstance(rand.get("cheia_din_sursa"), str)
+        or not CHEIE.fullmatch(rand["cheia_din_sursa"])
+        for id_, rand in verdicte.items()
+    ):
+        raise ValueError(f"{cale} are ID-uri, amprente sau chei incomplete ori nevalide.")
+    if fixe is not None and any(
+        rand["cheia_din_sursa"] != fixe[id_]
+        or rand.get("verdict") not in ("ok", "corectura", "respinsa")
+        or not isinstance(rand.get("motiv"), str) or not rand["motiv"].strip()
+        or type(rand.get("pagina")) is not int or rand["pagina"] < 1
+        for id_, rand in verdicte.items()
+    ):
+        raise ValueError(f"{cale} are chei modificate ori verdicte incomplete sau nevalide.")
+    return verdicte
+
+
+def schema_etapa(ids, etapa):
+    text = {"type": "string"}
+    if etapa == 1:
+        rand = {"type": "object", "properties": {"cheia_din_sursa": {"type": "string", "pattern": "^A?B?C?D?E?$"}},
+                "required": ["cheia_din_sursa"], "additionalProperties": False}
+    else:
+        varianta = {"type": "object", "properties": {
+            "litera": {"type": "string", "enum": LITERE}, "text": text, "corecta": {"type": "boolean"},
+            "justificare": text, "pagina": {"type": "integer"}},
+            "required": ["litera", "text", "corecta", "justificare", "pagina"], "additionalProperties": False}
+        rand = {"type": "object", "properties": {
+            "verdict": {"type": "string", "enum": ["ok", "corectura", "respinsa"]}, "motiv": text,
+            "pagina": {"type": "integer"},
+            "variante_corectate": {"anyOf": [{"type": "array", "items": varianta}, {"type": "null"}]}},
+            "required": ["verdict", "motiv", "pagina", "variante_corectate"], "additionalProperties": False}
+    return {"type": "object", "properties": {i: rand for i in ids}, "required": list(ids),
+            "additionalProperties": False}
+
+
+def configuratii_comparatie(text, nume):
+    """„agy/high, claude/medium/sonnet, codex/high” → ((agent, efort, model), …); modelul "" = implicit."""
+    rezultat = []
+    for bucata in filter(None, (x.strip() for x in re.split(r"[,;]", text))):
+        parti = [x.strip() for x in bucata.split("/")]
+        agent, efort, model = (parti + ["", ""])[:3] if len(parti) <= 3 else ("", "", "")
+        if agent not in VERIFICATORI or efort not in EFORTURI or (
+                model and not (agent in CU_MODEL and MODEL_VALID.fullmatch(model))):
+            raise ValueError(f"Configurație nevalidă „{bucata}” în {nume}: agent/efort[/model], cu agentul agy, "
+                             f"claude sau codex, efortul {', '.join(EFORTURI)} și modelul doar la claude sau codex.")
+        if (agent, efort, model) in rezultat:
+            raise ValueError(f"Configurația „{bucata}” apare de două ori în {nume}.")
+        rezultat.append((agent, efort, model))
+    if len(rezultat) < 2:
+        raise ValueError(f"Comparația cere cel puțin două configurații în câmpul {CAMP_CONFIGURATII}, în {nume}.")
+    return tuple(rezultat)
+
+
+def setari_comparatie(s):
+    """Ce trebuie să rămână la fel într-o comparație pornită: profilul, numărul, dosarul, configurațiile."""
+    return [s.profil, s.numar, str(s.dosar), [list(c) for c in s.configuratii]]
+
+
+def eticheta_configuratie(agent, efort, model):
+    return "/".join(filter(None, (agent, efort, model)))
+
+
+def nume_configuratie(agent, efort, model):
+    """Numele pentru Andrei: „Claude (sonnet), efort mediu”."""
+    return f"{VERIFICATORI[agent].split(' (')[0].split()[0]}{f' ({model})' if model else ''}, {EFORT_ROMANESC[efort]}"
+
+
+def nota_chei(harta):
+    """Lista cheilor de schemă care diferă de ID-urile grilelor (sau nimic)."""
+    if all(i == k for i, k in harta.items()):
+        return []
+    return ["## Cheile răspunsului\n\nÎn răspuns și mai jos, grila se numește după cheia din stânga; "
+            "ID-ul ei din pachet e în dreapta.\n" + "\n".join(f"- {k} = {i}" for i, k in harta.items() if i != k) + "\n"]
+
+
+def nota_imagini(imagini, lucrator):
+    if not imagini:
+        return []
+    return [(IMAGINI_AGY if lucrator == "agy" else IMAGINI_ATASATE).format(nume=", ".join(str(x) for x in imagini))]
+
+
+def durata_scurta(secunde):
+    secunde = round(secunde or 0)
+    return f"{secunde // 60} min {secunde % 60:02d} s" if secunde >= 60 else f"{secunde} s"
+
+
+def durata_asteptare(secunde):
+    """Sarcina 159: „40 s”, „12 min”, „2 h 05 min”."""
+    secunde = round(max(0, secunde or 0))
+    if secunde < 60:
+        return f"{secunde} s"
+    minute = secunde // 60
+    return f"{minute // 60} h {minute % 60:02d} min" if minute >= 60 else f"{minute} min"
+
+
+def schema_productie(parte):
+    """Schema răspunsului pentru o parte a capitolului; „corectie” are toate câmpurile opționale."""
+    text, intreg, da_nu = {"type": "string"}, {"type": "integer"}, {"type": "boolean"}
+
+    def ob(cerute, optionale=None, inchis=True):
+        s = {"type": "object", "properties": {**cerute, **(optionale or {})}, "required": list(cerute)}
+        if inchis:
+            s["additionalProperties"] = False
+        return s
+
+    def lista(element, n=None):
+        return {"type": "array", "items": element, **({"minItems": n, "maxItems": n} if n else {})}
+
+    texte = lista(text)
+    varianta = ob({"text": text, "corecta": da_nu, "justificare": text, "pagina": intreg})
+    fisa = ob({}, {"glosa": text, "definitie": text, "clasa": text, "categorie": text, "forma_lunga": text,
+                   "nume_lexic": text, "origine": text, "descompunere": text, "sinonime": texte, "lexic": da_nu},
+              inchis=False)
+    campuri = {
+        "materie": text,
+        "surse": lista(ob({"id": text, "fisier": text, "autor": text, "titlu": text, "fel": text}, inchis=False)),
+        "sectiuni": lista(ob({"id": text, "sursa": text, "titlu": text, "pagina_de": intreg, "pagina_la": intreg},
+                             {"parinte": text})),
+        "lot": ob({"surse": text, "elemente": lista(ob(
+            {"element": text, "tip": {"type": "string", "enum": TIPURI_APIS}, "sens": text, "sursa": text},
+            {"subtip": text, "completare": da_nu, "alt_sens": da_nu, "lexic": da_nu, "forma_lunga": text,
+             "sinonime": texte, "fisa": fisa}, inchis=False))}, {"presupune": text}),
+        "texte": lista(ob({"sursa": text, "pagina": intreg, "text": text})),
+        "cerinte": lista(ob({"id": text, "sectiune": text, "pagina": intreg, "text": text, "tip": text},
+                            {"element": text})),
+        "grile": lista(ob({"id": text, "rang": {"type": "string", "enum": RANGURI_GRILA}, "cerinte": texte,
+                           "enunt": text, "pas_decisiv": text, "variante": lista(varianta, 5)})),
+        "date": ob({"itemi": lista(ob({"id": text, "modul": text}, {
+            "tip": {"type": "string", "enum": TIPURI_DATE}, "intrebare": text, "raspuns": text, "variante": texte, "leg": text, "context": text,
+            "sursa": text, "ref": text, "accepta": texte, "surse": texte}, inchis=False))}, {
+            "module": {"type": "object"}, "casete": {"type": "object"}, "surse": texte,
+            "proveniente": lista(ob({"id": text, "sursa": text}, {"surse": texte}))}),
+    }
+    if parte == "corectie":
+        return ob({}, {**campuri, "elimina": texte})
+    cerute, optionale = PARTI[parte]
+    return ob({k: campuri[k] for k in cerute}, {k: campuri[k] for k in optionale})
+
+
+def erori_parte(doc, parte):
+    """Controlul de formă al unei părți; conținutul îl judecă proba importului."""
+    if parte == "corectie":
+        cerute, optionale = PARTI["tot"]
+        permise = {*cerute, *optionale, "elimina"}
+        erori = [f"câmp necunoscut {k}" for k in doc if k not in permise]
+        if not any(k in doc for k in permise):
+            erori.append("corectura nu schimbă nimic")
+        return erori
+    cerute, optionale = PARTI[parte]
+    erori = [f"lipsește câmpul {k}" for k in cerute if k not in doc]
+    erori += [f"câmp nepermis în această parte: {k}" for k in doc if k not in (*cerute, *optionale)]
+    for k in ("sectiuni", "cerinte", "grile"):
+        if k in doc and (not isinstance(doc[k], list) or not doc[k]):
+            erori.append(f"{k} trebuie să fie o listă nevidă")
+    return erori
+
+
+def uneste_lista(vechi, noi, cheie, elimina):
+    rezultat = [x for x in vechi if not (isinstance(x, dict) and cheie(x) in elimina)]
+    pozitii = {cheie(x): i for i, x in enumerate(rezultat) if isinstance(x, dict)}
+    for x in noi if isinstance(noi, list) else []:
+        if isinstance(x, dict) and cheie(x) in pozitii:
+            rezultat[pozitii[cheie(x)]] = x
+        else:
+            rezultat.append(x)
+    return rezultat
+
+
+def aplica_corectie(doc, cor):
+    """Corectura trimite doar obiectele schimbate; le pune în locul celor cu același ID."""
+    elimina = set(x for x in cor.get("elimina", []) if isinstance(x, str))
+    id_ = lambda x: x.get("id")
+    for k in ("sectiuni", "cerinte", "grile", "surse"):
+        if k in cor or elimina:
+            doc[k] = uneste_lista(doc.get(k, []), cor.get(k, []), id_, elimina)
+    if "texte" in cor:
+        doc["texte"] = uneste_lista(doc.get("texte", []), cor["texte"], lambda x: (x.get("sursa"), x.get("pagina")), ())
+    if "materie" in cor:
+        doc["materie"] = cor["materie"]
+    if "lot" in cor or elimina:
+        lot, nou = doc.setdefault("lot", {"surse": "", "elemente": []}), cor.get("lot", {})
+        lot.update({k: v for k, v in nou.items() if k != "elemente"})
+        lot["elemente"] = uneste_lista(lot.get("elemente", []), nou.get("elemente", []),
+                                       lambda x: x.get("element"), elimina)
+    if "date" in cor or elimina:
+        date, nou = doc.setdefault("date", {"itemi": []}), cor.get("date", {})
+        for k in ("itemi", "proveniente"):
+            if k in nou or elimina:
+                date[k] = uneste_lista(date.get(k, []), nou.get(k, []), id_, elimina)
+        for k in ("module", "casete"):
+            if isinstance(nou.get(k), dict):
+                date[k] = {**date.get(k, {}), **nou[k]}
+        if "surse" in nou:
+            date["surse"] = nou["surse"]
+    for k in ("surse", "texte"):
+        if k in doc and not doc[k]:
+            doc.pop(k)
+    return doc
+
+
+def scanuri_pachet(pachet):
+    """Scanurile la care trimite pachetul de producție (legături spre pagini/*.png)."""
+    pachet = pachet.resolve()
+    imagini = []
+    for link in SCAN.finditer((pachet / "pachet.md").read_text(encoding="utf-8")):
+        cale = Path(link[1])
+        if ".." in cale.parts or not (pachet / cale).is_file():
+            raise ValueError(f"Scan citat indisponibil în pachet: {cale}")
+        if cale not in imagini:
+            imagini.append(cale)
+    return imagini
+
+
+def raspuns_json(citit):
+    """Răspunsul structurat al CLI ori textul final ca JSON; altfel ValueError."""
+    if isinstance(citit.get("structurat"), dict):
+        return citit["structurat"]
+    text = (citit.get("rezultat") or "").strip()
+    gard = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.S)
+    if gard:
+        text = gard[1]
+    if not text:
+        raise ValueError("răspunsul este gol")
+    try:
+        doc = json.loads(text, object_pairs_hook=obiect_fara_dubluri)
+    except ValueError as e:
+        raise ValueError(f"răspunsul nu este JSON valid ({e})") from None
+    if not isinstance(doc, dict):
+        raise ValueError("răspunsul trebuie să fie un obiect JSON indexat după ID-ul grilei")
+    return doc
+
+
+def erori_raspuns(doc, ids, etapa):
+    erori = [f"lipsește ID-ul {i}" for i in ids if i not in doc]
+    erori += [f"ID necunoscut {i}" for i in doc if i not in ids]
+    campuri = {"cheia_din_sursa"} if etapa == 1 else {"verdict", "motiv", "pagina", "variante_corectate"}
+    for i in [i for i in ids if i in doc]:
+        v = doc[i]
+        if not isinstance(v, dict):
+            erori.append(f"{i}: valoarea trebuie să fie un obiect")
+            continue
+        straine = set(v) - campuri
+        if straine:
+            erori.append(f"{i}: câmpuri nepermise {sorted(straine)}")
+        if etapa == 1:
+            if not isinstance(v.get("cheia_din_sursa"), str) or not CHEIE.fullmatch(v["cheia_din_sursa"]):
+                erori.append(f"{i}: cheia_din_sursa cere litere distincte A–E în ordine alfabetică sau \"\"")
+            continue
+        verdict, corectate = v.get("verdict"), v.get("variante_corectate")
+        if verdict not in ("ok", "corectura", "respinsa"):
+            erori.append(f"{i}: verdict trebuie să fie ok, corectura sau respinsa")
+        if not isinstance(v.get("motiv"), str) or not v["motiv"].strip():
+            erori.append(f"{i}: motiv lipsă")
+        if type(v.get("pagina")) is not int or v["pagina"] < 1:
+            erori.append(f"{i}: pagina trebuie să fie un întreg pozitiv")
+        if verdict == "corectura":
+            if not isinstance(corectate, list) or not corectate or any(
+                not isinstance(x, dict) or set(x) != {"litera", "text", "corecta", "justificare", "pagina"}
+                or x["litera"] not in LITERE or type(x["corecta"]) is not bool or type(x["pagina"]) is not int
+                for x in corectate
+            ):
+                erori.append(f"{i}: corectura cere variante_corectate cu litera, text, corecta, justificare, pagina")
+        elif corectate not in (None, []):
+            erori.append(f"{i}: variante_corectate se dau doar la corectura")
+    return erori
+
+
+def fereastra(nume, ramas, reset, acum):
+    """„5 h: 50% (reset 17:45)”; fereastra trecută e plină din nou."""
+    if reset and reset <= acum:
+        return f"{nume}: plină (resetată la {ora_scurta(reset, acum)})"
+    return f"{nume}: {ramas:.0f}%" + (f" (reset {ora_scurta(reset, acum)})" if reset else "")
+
+
+# Cotele (sarcina 47): {"sesiune": {"ramas": %, "reset": ts}|None, "saptamana": …, "sursa", "citita", "lipsa"}.
+# „lipsa” spune, pe înțeles, de ce lipsește cota și ce o rezolvă; Stare.md primește textul din cota_text().
+FERESTRE = (("sesiune", "5 h"), ("saptamana", "săpt."))
+CODEXBAR_APP = Path("/Applications/CodexBar.app/Contents/Helpers/CodexBarCLI")
+# Agentul → furnizorii CodexBar (`codexbar usage --format json`), în ordinea preferinței.
+PROVIDERI_CODEXBAR = {"claude": ("claude",), "codex": ("codex",), "agy": ("antigravity", "gemini")}
+
+
+def cota(sursa, sesiune=None, saptamana=None, citita=None, lipsa=None):
+    return {"sesiune": sesiune, "saptamana": saptamana, "sursa": sursa, "citita": citita or time.time(),
+            "lipsa": lipsa}
+
+
+def cota_text(c, acum=None):
+    """Textul de o linie din Stare.md: „5 h: 97% (reset 21:10) · săpt.: 6% (reset 15.12 16:37)”."""
+    if not isinstance(c, dict):
+        return None
+    acum = acum or time.time()
+    parti = [fereastra(nume, c[cheie]["ramas"], c[cheie].get("reset"), acum)
+             for cheie, nume in FERESTRE if isinstance(c.get(cheie), dict)]
+    if not parti:
+        return None
+    text = " · ".join(parti)
+    if c.get("sursa") == "jurnalele Codex" and c.get("citita"):
+        text += f"; citită {ora_scurta(c['citita'], acum)}"
+    return text
+
+
+def moment(valoare):
+    """Ora unui reset: secunde (sau milisecunde) epoch ori text ISO 8601; altfel None."""
+    if isinstance(valoare, (int, float)) and not isinstance(valoare, bool):
+        return valoare / 1000 if valoare > 1e11 else float(valoare)
+    if isinstance(valoare, str) and valoare:
+        try:
+            return datetime.fromisoformat(valoare.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+def cale_codexbar():
+    """Comanda CodexBar: COGNITO_CODEXBAR (gol = fără), `codexbar` din PATH, apoi binarul din aplicație."""
+    ales = os.environ.get("COGNITO_CODEXBAR")
+    if ales is not None:
+        return ales or None
+    return shutil.which("codexbar") or (str(CODEXBAR_APP) if os.access(CODEXBAR_APP, os.X_OK) else None)
+
+
+def ferestre_codexbar(usage):
+    """Fereastra de sesiune (≤ o zi) și cea săptămânală din `usage` (primary, secondary, tertiary)."""
+    gasite = {}
+    for pozitie, cheie in enumerate(("primary", "secondary", "tertiary")):
+        w = usage.get(cheie)
+        if isinstance(w, dict) and isinstance(w.get("window"), dict):
+            w = w["window"]
+        if not isinstance(w, dict):
+            continue
+        if isinstance(w.get("remainingPercent"), (int, float)):
+            ramas = float(w["remainingPercent"])
+        elif isinstance(w.get("usedPercent"), (int, float)):
+            ramas = 100.0 - w["usedPercent"]
+        else:
+            continue
+        minute = w.get("windowMinutes")
+        if isinstance(minute, (int, float)) and minute > 0:
+            fel = "sesiune" if minute <= 24 * 60 else "saptamana" if minute >= 6 * 24 * 60 else None
+        else:
+            fel = ("sesiune", "saptamana", None)[pozitie]
+        if fel and fel not in gasite:
+            gasite[fel] = {"ramas": max(0.0, min(100.0, ramas)), "reset": moment(w.get("resetsAt"))}
+    return gasite
+
+
+def cote_codexbar():
+    """Cotele din `codexbar usage --format json`: {agent: cota}. Agentul fără cotă primește „lipsa”.
+    None dacă CodexBar nu e instalat."""
+    cli = cale_codexbar()
+    if not cli:
+        return None
+    try:
+        r = comanda(cli, "usage", "--format", "json", timeout=90)
+        intrari = json.loads(r.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        intrari = None
+    if not isinstance(intrari, list):
+        motiv = "CodexBar nu a răspuns; deschide aplicația CodexBar din bara de meniu"
+        return {agent: cota("CodexBar", lipsa=motiv) for agent in PROVIDERI_CODEXBAR}
+    pe_furnizor = {x.get("provider"): x for x in intrari if isinstance(x, dict)}
+    rezultat = {}
+    for agent, furnizori in PROVIDERI_CODEXBAR.items():
+        erori = []
+        for furnizor in furnizori:
+            x = pe_furnizor.get(furnizor)
+            if not x:
+                continue
+            usage = x.get("usage") if isinstance(x.get("usage"), dict) else {}
+            ferestre = ferestre_codexbar(usage)
+            if ferestre:
+                rezultat[agent] = cota("CodexBar", citita=moment(usage.get("updatedAt")), **ferestre)
+                break
+            eroare = x.get("error", {}).get("message") if isinstance(x.get("error"), dict) else None
+            erori.append(" ".join(str(eroare or x.get("diagnostic") or "fără date de cotă").split())[:160].rstrip("."))
+        else:
+            motiv = (f"CodexBar: {erori[0]}. Deschide CodexBar și verifică autentificarea"
+                     if erori else "CodexBar nu urmărește acest agent; activează-l în setările CodexBar")
+            rezultat[agent] = cota("CodexBar", lipsa=motiv)
+    return rezultat
+
+
+def cota_codex():
+    """Ultimul `rate_limits` pe care Codex l-a scris în jurnalele lui (~/.codex/sessions)."""
+    sesiuni = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "sessions"
+    try:
+        fisiere = sorted(sesiuni.rglob("*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True)[:15]
+    except OSError:
+        return None
+    for f in fisiere:
+        try:
+            linii = f.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for linie in reversed(linii):
+            if '"rate_limits"' not in linie or '"limit_id":"codex"' not in linie.replace(" ", ""):
+                continue
+            e = obiect(linie)
+            stiva, limite = [e], None
+            while stiva and limite is None:
+                x = stiva.pop()
+                if isinstance(x, dict):
+                    if isinstance(x.get("rate_limits"), dict):
+                        limite = x["rate_limits"]
+                    stiva.extend(x.values())
+            if not limite or not isinstance(limite.get("primary"), dict):
+                continue
+            ferestre = {}
+            for cheie, fel in (("primary", "sesiune"), ("secondary", "saptamana")):
+                fer = limite.get(cheie)
+                if isinstance(fer, dict) and isinstance(fer.get("used_percent"), (int, float)):
+                    ferestre[fel] = {"ramas": 100 - fer["used_percent"], "reset": moment(fer.get("resets_at"))}
+            if ferestre:
+                return cota("jurnalele Codex", citita=f.stat().st_mtime, **ferestre)
+    return None
+
+
+def cota_agy(dosar):
+    """`agy usage --json`: cota contului, fără apel la model."""
+    if not shutil.which("agy"):
+        return None
+    try:
+        r = comanda("agy", "usage", "--json", cwd=dosar if dosar.is_dir() else None, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    date = obiect(r.stdout).get("command", {})
+    grupuri = date.get("data", {}).get("groups") if isinstance(date, dict) and isinstance(date.get("data"), dict) else None
+    if r.returncode or not isinstance(grupuri, list):
+        return None
+    for grup in grupuri:
+        if not isinstance(grup, dict) or not str(grup.get("name", "")).startswith("Gemini"):
+            continue
+        ferestre = {}
+        for fereastra_id, fel in (("5h", "sesiune"), ("weekly", "saptamana")):
+            for b in grup.get("buckets", []):
+                if isinstance(b, dict) and b.get("window") == fereastra_id \
+                        and isinstance(b.get("remaining_fraction"), (int, float)):
+                    ferestre[fel] = {"ramas": 100 * b["remaining_fraction"], "reset": moment(b.get("reset_time"))}
+        if ferestre:
+            return cota("agy usage", **ferestre)
+    return None
+
+
+LIPSA_COTA = {
+    "claude": "Claude nu-și scrie cota pe disc; o dă doar CodexBar. Instalează CodexBar sau verifică-l în bara de meniu",
+    "codex": "Nicio sesiune Codex recentă în ~/.codex/sessions; cota apare după prima sarcină Codex sau din CodexBar",
+    "agy": "`agy usage` n-a răspuns; verifică autentificarea în Antigravity sau folosește CodexBar",
+}
+
+
+def cote_agenti(dosar):
+    """Cota fiecărui agent: întâi CodexBar, apoi sursele vechi (jurnalele Codex, agy usage)."""
+    din_codexbar = cote_codexbar()
+    rezultat = {}
+    for agent, _ in AGENTI:
+        if agent == "ollama":
+            rezultat[agent] = cota("local", lipsa="model local, fără cotă")
+            continue
+        c = (din_codexbar or {}).get(agent)
+        if c and not c.get("lipsa"):
+            rezultat[agent] = c
+            continue
+        rezerva = cota_codex() if agent == "codex" else cota_agy(dosar) if agent == "agy" else None
+        if rezerva:
+            rezultat[agent] = rezerva
+        elif c:
+            rezultat[agent] = c
+        else:
+            rezultat[agent] = cota("—", lipsa=LIPSA_COTA[agent] + (
+                "" if din_codexbar is not None else " (CodexBar nu e instalat)"))
+    return rezultat
+
+
+def text_simplu(text, limita=220):
+    """Textul unui punct din „De decis”, fără marcajele Markdown, pentru notificare."""
+    text = " ".join(re.sub(r"\*\*|`", "", text).split())
+    return text if len(text) <= limita else text[:limita].rsplit(" ", 1)[0] + "…"
+
+
+def anunta(titlu, text):
+    """Notificarea macOS (osascript; textul merge ca argument, nu în script). True dacă a plecat."""
+    if os.environ.get("COGNITO_FARA_ANUNT"):
+        return False
+    try:
+        r = comanda("osascript", "-e", "on run argv", "-e",
+                    "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run",
+                    titlu, text, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0
+
+
+class AtelierGresit(ValueError):
+    """Sarcina 179: Echipa/ pe care ar folosi-o dirijorul nu e cea bună (atelier fără COGNITO_ROOT, Echipa mutată)."""
+
+
+def in_atelier():
+    """Sarcina 179: dirijorul rulează dintr-un atelier separat: rădăcina de deasupra Echipa/ lui are marcajul
+    atelierului (Cognito, clonele și copiile de probă nu-l au)."""
+    return (SCRIPT.parent.parent / MARCAJ_ATELIER).is_file()
+
+
+def citeste_marcaj_mutare(echipa):
+    """Ținta scrisă pe primul rând al marcajului de mutare din `echipa` sau None, dacă nu e marcaj."""
+    marcaj = Path(echipa) / MARCAJ_MUTARE
+    if not (marcaj.exists() or marcaj.is_symlink()):
+        return None
+    try:
+        return marcaj.read_text(encoding="utf-8").partition("\n")[0].strip() or "(necunoscut)"
+    except (OSError, UnicodeDecodeError):
+        return "(marcaj necitibil)"
+
+
+def echipa_pentru(radacina):
+    """Sarcina 179: Echipa/ a dirijorului pentru Cognito-ul `radacina`, după aceeași regulă în toate scripturile.
+    - Dirijorul din atelier (cu marcajul atelierului) lucrează numai cu COGNITO_ROOT setat și numai pe acel Cognito;
+      altfel refuză: fără variabilă ar fi lucrat în tăcere pe `radacina/Echipa` (verificarea 176).
+    - Altfel (Cognito, o clonă, o copie de probă): `radacina/Echipa`. Înainte, o clonă cu COGNITO_ROOT setat își
+      lua în tăcere Echipa/ de lângă script; acum numai atelierul marcat face asta.
+    O Echipa/ cu marcajul de mutare (Cognito/Echipa veche, cât coexistă cu atelierul) e refuzată mereu."""
+    radacina = Path(radacina)
+    if in_atelier():
+        if not COGNITO_CONFIGURAT:
+            raise AtelierGresit(
+                f"dirijorul din atelierul {SCRIPT.parent.parent} lucrează numai cu {VAR_COGNITO} setat la calea "
+                f"lui Cognito (`export {VAR_COGNITO}=…`). Fără el ar fi folosit {radacina / 'Echipa'}; nu pornesc.")
+        if radacina != COGNITO:
+            raise AtelierGresit(
+                f"--dosar {radacina} nu e Cognito-ul din {VAR_COGNITO} ({COGNITO}). Dirijorul din atelier lucrează "
+                f"numai pe acela; pentru o probă pe copie, setează {VAR_COGNITO} la copie.")
+        echipa = SCRIPT.parent
+    else:
+        echipa = radacina / "Echipa"
+        control = radacina / ".git/cognito-atelier/curent.json"
+        if not echipa.exists() and control.is_file():
+            raise AtelierGresit(f"{echipa} este retrasă în timpul mutării sau revenirii. "
+                                "Continuă comanda de mutare înainte de a porni dirijorul.")
+    tinta = citeste_marcaj_mutare(echipa)
+    if tinta is not None:
+        raise AtelierGresit(f"{echipa} s-a mutat în {tinta} (marcajul {MARCAJ_MUTARE}); nu mai scriu aici. "
+                            f"Rulează dirijorul din atelier, cu {VAR_COGNITO} setat.")
+    return echipa
+
+
+def acces_pueue_refuzat(eroare):
+    return isinstance(eroare, PermissionError) or any(
+        text in str(eroare).lower() for text in
+        ("permission denied", "operation not permitted", "os error 1)", "os error 13)", "acces refuzat")
+    )
+
+
+class Dirijor:
+    def __init__(self, radacina):
+        self.radacina = radacina
+        self.echipa = echipa_pentru(radacina)
+        self.coada = self.echipa / "Coada"
+        self.stari = self.coada / "stare"
+        self.config = self.stari / "pueue.yml"
+        self.cli = [sys.executable, str(SCRIPT), "--dosar", str(radacina)]
+        # Banda jobului Pueue în care rulează procesul („lucru”, „date”) sau None (rulare directă, joburi vechi):
+        # fără bandă, sarcina face totul, iar scrierea ei în Sistem/ ia oricum lacătul benzii de date.
+        self.banda_curenta = None
+        self._date_tinut = False
+        self._paza = None                    # paza datelor a rulării curente (`ruleaza`, sarcina 67)
+        self._rulare_nr = None               # lucrarea care încă așteaptă să pornească în procesul ăsta (sarcina 159)
+        self._lucrare = None                 # lucrarea jobului `_ruleaza` din procesul ăsta (sarcina 160)
+        self._oprire = None                  # ora SIGTERM-ului primit (sarcina 160)
+        self._fara_intrerupere = 0           # >0 cât rulează paza datelor: SIGTERM-ul n-o întrerupe
+
+    # --- Atelierul separat (sarcina 179) -------------------------------------------------------
+    @property
+    def atelier(self):
+        """Rădăcina atelierului (dosarul cu Echipa/ mutată) sau None când Echipa/ stă în Cognito."""
+        if self.echipa.resolve() == (self.radacina / "Echipa").resolve():
+            return None
+        return self.echipa.parent.resolve()
+
+    def echipa_veche(self):
+        """Cognito/Echipa veche, cât coexistă cu atelierul: agenții nu mai scriu acolo. () fără atelier."""
+        vechi = self.radacina / "Echipa"
+        return (str(vechi.resolve()),) if self.atelier and vechi.is_dir() else ()
+
+    def mediu_echipa(self, mediu=None):
+        """Mediul unui subproces cu Echipa/ din atelier în COGNITO_ECHIPA (pregateste.py, agenții)."""
+        mediu = dict(os.environ if mediu is None else mediu)
+        if self.atelier:
+            mediu[VAR_ECHIPA] = str(self.echipa)
+        return mediu
+
+    def nota_atelier(self):
+        """Ce află agentul despre atelier: căile `Echipa/…` din _comun.md și din sarcină sunt în atelier."""
+        if not self.atelier:
+            return ""
+        return (f"\n\n---\n\nDirijorul: Echipa/ nu mai e în Cognito, ci în atelier, la `{self.echipa}`. Orice cale "
+                f"`Echipa/…` din regulile comune și din sarcină (raportul din `Echipa/Jurnal.md`, coada, imaginile) "
+                f"înseamnă `{self.echipa}/…`. În `{self.radacina / 'Echipa'}` nu scrii nimic: e Echipa veche, "
+                "blocată.\n")
+
+    # --- Benzile -------------------------------------------------------------------------------
+    @contextmanager
+    def banda_date(self, sarcina="", pas=""):
+        """Lacătul benzii de date: o singură scriere în Sistem/ odată, între toate procesele dirijorului.
+        Reintrant în același proces (sarcina cu scrieri își ține banda și la paza datelor)."""
+        if self._date_tinut:
+            yield
+            return
+        self.stari.mkdir(mode=0o700, parents=True, exist_ok=True)
+        ocupata = self.stari / "banda_date.json"
+        if not lacat_liber_acum(self.stari / "date.lock"):
+            # Sarcina 159: cine așteaptă banda știe după cine (motivul așteptării, în Consum.tsv și în Stare.md).
+            ocupant = self.ocupant_date() or {}
+            self.noteaza_asteptarea_curenta(f"banda de date, ținută de {ocupant.get('sarcina') or 'altă lucrare'}"
+                                            + (f" ({ocupant['pas']})" if ocupant.get("pas") else ""))
+        with lacat(self.stari / "date.lock"):
+            self._date_tinut = True
+            inceput = time.time()
+            scrie(ocupata, json.dumps({"sarcina": sarcina, "pas": pas, "inceput": inceput},
+                                      ensure_ascii=False) + "\n")
+            try:
+                yield
+            finally:
+                self._date_tinut = False
+                ocupata.unlink(missing_ok=True)
+                self.noteaza_tinerea_benzii(sarcina, pas, inceput, time.time())
+
+    def noteaza_tinerea_benzii(self, sarcina, pas, inceput, sfarsit):
+        """Sarcina 159: istoricul ținerilor benzii de date (ultimele zile), ca paza unei lucrări „doar citire” să
+        deosebească o scriere din bandă de una a ei. O eroare aici nu oprește nimic."""
+        cale = self.stari / ISTORIC_BANDA
+        rand = json.dumps({"sarcina": sarcina, "pas": pas, "inceput": inceput, "sfarsit": sfarsit},
+                          ensure_ascii=False) + "\n"
+        try:
+            with lacat(self.stari / "banda_istoric.lock"):
+                with cale.open("a", encoding="utf-8") as f:
+                    f.write(rand)
+                if cale.stat().st_size > 256 * 1024:
+                    prag = time.time() - ISTORIC_BANDA_ZILE * 86400
+                    pastrate = [x for x in cale.read_text(encoding="utf-8").splitlines()
+                                if (obiect_sigur(x).get("sfarsit") or 0) >= prag]
+                    scrie(cale, "".join(x + "\n" for x in pastrate))
+        except OSError as e:
+            print(f"Istoricul benzii de date nu s-a scris: {e}", flush=True)
+
+    def ferestre_banda(self, de_la, pana_la, fara=""):
+        """Ținerile benzii de date de către alte lucrări decât `fara` care se suprapun cu [de_la, pana_la]:
+        [(început, sfârșit, sarcina, pas)], cu ținerea de acum (neîncheiată) până la `pana_la`."""
+        ferestre = []
+        cale = self.stari / ISTORIC_BANDA
+        if cale.is_file():
+            for x in cale.read_text(encoding="utf-8", errors="replace").splitlines():
+                f = obiect_sigur(x)
+                a, b = f.get("inceput"), f.get("sfarsit")
+                if isinstance(a, (int, float)) and isinstance(b, (int, float)) and f.get("sarcina") != fara \
+                        and a - TOLERANTA_BANDA <= pana_la and b + TOLERANTA_BANDA >= de_la:
+                    ferestre.append((a, b, f.get("sarcina") or "?", f.get("pas") or ""))
+        if not self._date_tinut:
+            ocupant = self.ocupant_date()
+            if ocupant and ocupant.get("sarcina") != fara and isinstance(ocupant.get("inceput"), (int, float)) \
+                    and ocupant["inceput"] - TOLERANTA_BANDA <= pana_la:
+                ferestre.append((ocupant["inceput"], pana_la, ocupant.get("sarcina") or "?", ocupant.get("pas") or ""))
+        return ferestre
+
+    # --- Așteptarea (sarcina 159) ----------------------------------------------------------------
+    # Pentru fiecare lucrare, de când a intrat în coadă până pornește agentul: cât a așteptat și de ce. Motivul îl
+    # notează cine vede așteptarea (planificarea, punerea în Pueue, Stare.md, rularea care stă la o bandă sau la
+    # agent, amânarea); la pornirea agentului, totalul trece în încercare (Consum.tsv), iar evidența se închide.
+    def cale_asteptare(self, nr):
+        return self.marcaj(nr).parent / "asteptare.json"
+
+    def citeste_asteptarea(self, nr):
+        cale = self.cale_asteptare(nr)
+        try:
+            return obiect_sigur(cale.read_text(encoding="utf-8")) if cale.is_file() else {}
+        except OSError:
+            return {}
+
+    def noteaza_asteptarea(self, nr, motiv, acum=None):
+        """Lucrarea `nr` așteaptă acum din `motiv`. Prima notare pornește ceasul; un motiv nou îl închide pe cel
+        de dinainte. O eroare aici nu oprește nimic."""
+        if not nr or not motiv:
+            return
+        acum = acum or time.time()
+        motiv = " ".join(str(motiv).split())[:LIMITA_MOTIV_ASTEPTARE]
+        cale = self.cale_asteptare(nr)
+        try:
+            cale.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with lacat(cale.with_name("asteptare.lock")):
+                rec = self.citeste_asteptarea(nr)
+                if not isinstance(rec.get("de_la"), (int, float)):
+                    rec = {"de_la": acum, "motive": {}, "curent": None}
+                curent = rec.get("curent")
+                if isinstance(curent, list) and len(curent) == 2 and curent[0] == motiv:
+                    return
+                if isinstance(curent, list) and len(curent) == 2:
+                    rec["motive"][curent[0]] = rec["motive"].get(curent[0], 0) + max(0.0, acum - curent[1])
+                rec["curent"] = [motiv, acum]
+                scrie(cale, json.dumps(rec, ensure_ascii=False) + "\n")
+        except (OSError, TypeError, AttributeError) as e:
+            print(f"Așteptarea lucrării {nr} nu s-a notat: {e}", flush=True)
+
+    def noteaza_asteptarea_curenta(self, motiv):
+        """Motivul așteptării lucrării pe care o rulează acum procesul (dacă rulează una)."""
+        nr = getattr(self, "_rulare_nr", None)
+        if nr:
+            self.noteaza_asteptarea(nr, motiv)
+
+    def incheie_asteptarea(self, nr, acum=None):
+        """La pornirea agentului: (secunde, motiv) — totalul așteptării și motivele, cel mai lung întâi — și
+        evidența se șterge. (0, "") dacă lucrarea n-a așteptat (sau nu s-a văzut așteptând)."""
+        acum = acum or time.time()
+        cale = self.cale_asteptare(nr)
+        try:
+            with lacat(cale.with_name("asteptare.lock")):
+                rec = self.citeste_asteptarea(nr)
+                cale.unlink(missing_ok=True)
+        except OSError:
+            rec = {}
+        if not isinstance(rec.get("de_la"), (int, float)):
+            return 0.0, ""
+        return max(0.0, acum - rec["de_la"]), self.text_motive(rec, acum)
+
+    def renunta_la_asteptare(self, nr):
+        """Lucrarea nu mai așteaptă să pornească (publicată, închisă, reluată de la capăt): evidența se șterge."""
+        try:
+            self.cale_asteptare(nr).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    @staticmethod
+    def motive_asteptare(rec, acum):
+        """{motiv: secunde}, cu motivul de acum socotit până la `acum`."""
+        motive = {k: v for k, v in (rec.get("motive") or {}).items() if isinstance(v, (int, float))}
+        curent = rec.get("curent")
+        if isinstance(curent, list) and len(curent) == 2 and isinstance(curent[1], (int, float)):
+            motive[curent[0]] = motive.get(curent[0], 0) + max(0.0, acum - curent[1])
+        return motive
+
+    def text_motive(self, rec, acum):
+        motive = sorted(self.motive_asteptare(rec, acum).items(), key=lambda x: -x[1])
+        text = "; ".join(f"{motiv} ({durata_asteptare(sec)})" for motiv, sec in motive if sec >= 1 or len(motive) == 1)
+        return " ".join(text.split())[:LIMITA_MOTIV_ASTEPTARE]
+
+    def asteptari(self, acum=None):
+        """Lucrările care așteaptă acum să pornească: [{sarcina, de_la, minute, motiv, motive}], cea mai veche întâi.
+        Evidențele lucrărilor publicate, oprite la „De decis” sau ieșite din coadă se șterg aici."""
+        acum = acum or time.time()
+        rezultat = []
+        if not self.stari.is_dir():
+            return rezultat
+        in_coada = set(self.numere_coada())
+        for cale in self.stari.glob("*/asteptare.json"):
+            nr = cale.parent.name
+            st = self.citeste_stare(nr) if NUMAR.fullmatch(nr) else {}
+            if nr not in in_coada or st.get("faza") in ("publicat", "neconfirmat"):
+                self.renunta_la_asteptare(nr)
+                continue
+            rec = self.citeste_asteptarea(nr)
+            if not isinstance(rec.get("de_la"), (int, float)):
+                continue
+            curent = rec.get("curent") if isinstance(rec.get("curent"), list) else [None, None]
+            rezultat.append({"sarcina": nr, "eticheta": self.eticheta(nr), "de_la": rec["de_la"],
+                             "minute": round((acum - rec["de_la"]) / 60, 1), "motiv": curent[0],
+                             "motiv_de_la": curent[1], "motive": self.text_motive(rec, acum)})
+        return sorted(rezultat, key=lambda x: x["de_la"])
+
+    def ocupant_date(self):
+        """Ce ține acum banda de date ({sarcina, pas, inceput}) sau None."""
+        cale = self.stari / "banda_date.json"
+        if self._date_tinut:
+            return obiect(cale.read_text(encoding="utf-8")) if cale.is_file() else {}
+        if not cale.is_file() or not self.stari.is_dir():
+            return None
+        with lacat_liber(self.stari / "date.lock") as liber:
+            if liber:
+                return None                  # fișier rămas de la un proces oprit
+        try:
+            return obiect(cale.read_text(encoding="utf-8"))
+        except OSError:
+            return None
+
+    def grup_lucru(self, s):
+        if s.tip == "comparatie":
+            return GRUP_COMPARATIE
+        stare = self.citeste_stare(s.nr)
+        return GRUPURI_LUCRU[stare["lucrator"] if stare.get("inlocuit") else s.lucrator]
+
+    def pregateste_grupuri(self, status):
+        """Grupurile Pueue ale benzilor, fiecare cu câte o sarcină odată (și grupul vechi, „default”)."""
+        for grup in ("default", BANDA_DATE, *GRUPURI_BANDA_LUCRU):
+            if grup not in status["groups"]:
+                self.pueue("group", "add", grup)
+            if status["groups"].get(grup, {}).get("parallel_tasks") != 1:
+                self.pueue("parallel", "1", "--group", grup)
+
+    def pueue(self, *args, timeout=30):
+        rezultat = comanda("pueue", "--color", "never", "-c", str(self.config), *args, timeout=timeout)
+        if rezultat.returncode:
+            raise RuntimeError(rezultat.stderr.strip() or rezultat.stdout.strip() or "Pueue indisponibil.")
+        return rezultat.stdout
+
+    def stare_daemon(self):
+        return json.loads(self.pueue("status", "--json"))
+
+    def pid_pueue_viu(self):
+        try:
+            pid = int((self.stari / "pueue" / "pueue.pid").read_text())
+        except (FileNotFoundError, ValueError):
+            return False
+        return pid > 0 and proces_viu(pid)
+
+    def porneste_daemon(self):
+        if (self.stari / "servicii-oprite").exists():
+            raise RuntimeError(f"Serviciile sunt oprite pentru mutare în {self.echipa}.")
+        self.stari.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with lacat(self.stari / "pueue_pornire.lock"):
+            if (self.stari / "servicii-oprite").exists():
+                raise RuntimeError(f"Serviciile sunt oprite pentru mutare în {self.echipa}.")
+            if not self.config.exists():
+                callback = shlex.join(self.cli + ["_stare"])
+                scrie(self.config, "shared:\n"
+                      f"  pueue_directory: {json.dumps(str(self.stari / 'pueue'))}\n"
+                      f"  unix_socket_path: {json.dumps(str(self.stari / 'p.sock'))}\n"
+                      f"daemon:\n  callback: {json.dumps(callback)}\n")
+            try:
+                return self.stare_daemon()
+            except RuntimeError as e:
+                if acces_pueue_refuzat(e) or self.pid_pueue_viu():
+                    raise
+            # Lipsa socketului poate ascunde un sandbox care interzice bind(). Proba are o cale
+            # proprie și nu atinge socketul sau fișierele daemonului.
+            with tempfile.TemporaryDirectory(prefix="pueue-") as tmp, socket.socket(socket.AF_UNIX) as sonda:
+                try:
+                    sonda.bind(str(Path(tmp) / "p.sock"))
+                except PermissionError as e:
+                    raise RuntimeError(f"Acces refuzat la socketul Pueue: {e}") from e
+            with (self.stari / "pueue.log").open("a") as log:
+                subprocess.run(["pueued", "-c", str(self.config), "-d"], check=True,
+                               stdout=log, stderr=log, timeout=10)
+            for _ in range(25):
+                try:
+                    return self.stare_daemon()
+                except RuntimeError:
+                    time.sleep(0.2)
+            raise RuntimeError(f"Pueue nu a pornit. Vezi {self.stari / 'pueue.log'}.")
+
+    def este_lot_apis(self, nr):
+        if not NUMAR.fullmatch(nr):
+            return False
+        fisiere = list(self.coada.glob(f"{nr}-*.md"))
+        if len(fisiere) != 1:
+            return False
+        with fisiere[0].open(encoding="utf-8") as f:
+            for rand in f:
+                if rand.lstrip().startswith("#"):
+                    break
+                camp, _, valoare = rand.partition(":")
+                if camp == "Tip":
+                    return valoare.strip() == "apis-local"
+        return False
+
+    def sarcina(self, nr):
+        if not NUMAR.fullmatch(nr):
+            raise ValueError(f"Număr de sarcină nevalid: {nr}")
+        fisiere = list(self.coada.glob(f"{nr}-*.md"))
+        if len(fisiere) != 1:
+            raise ValueError(f"Sarcina {nr} trebuie să aibă un singur fișier în Coada/.")
+        f = fisiere[0]
+        antet = {}
+        with f.open(encoding="utf-8") as intrare:
+            for linie in intrare:
+                if linie.lstrip().startswith("#"):
+                    break
+                camp, _, valoare = linie.partition(":")
+                if camp in ("Lucrător", "Efort", "Dosar", "Depinde de", "Tip", "Profil", "Număr",
+                            "Text OCR", "Pagini", "Producător", "Sursa", "Părți", CAMP_SCRIERI,
+                            CAMP_PRIORITATE, CAMP_CONSTRUIRE, CAMP_MODEL, CAMP_CONFIGURATII, CAMP_FISIERE,
+                            CAMP_FEL, CAMP_DOAR_CITIRE, CAMP_BAZA_SEPARATA, CAMP_DATE_SEPARATE):
+                    antet[camp] = valoare.strip()
+        tip = antet.get("Tip", "")
+        fel = antet.get(CAMP_FEL, "")
+        if fel and fel not in FELURI:
+            raise ValueError(f"{CAMP_FEL}: „{fel}” nu e un fel de lucrare cunoscut, în {f.name}. Felurile sunt: "
+                             f"{', '.join(FELURI)} (sarcinile cu Tip: își păstrează tipul drept fel).")
+        if fel and tip:
+            raise ValueError(f"{CAMP_FEL} se dă doar la o sarcină fără Tip (felul ei e tipul), în {f.name}.")
+        fel = fel or tip
+        profil = antet.get("Profil", "")
+        numar = antet.get("Număr", "")
+        configuratii = ()
+        if tip == "comparatie":
+            configuratii = configuratii_comparatie(antet.get(CAMP_CONFIGURATII, ""), f.name)
+            agenti = [c[0] for c in configuratii]
+            if antet.get("Lucrător") and antet["Lucrător"] not in agenti:
+                raise ValueError(f"La comparație, Lucrător (dacă e dat) trebuie să fie unul dintre agenții din "
+                                 f"{CAMP_CONFIGURATII} în {f.name}.")
+            # Lucrătorul și efortul sarcinii (Consum.tsv, tabloul agenților până la pornire): ale primei configurații
+            # a agentului numit, altfel ale primei configurații.
+            prima = next(c for c in configuratii if c[0] == (antet.get("Lucrător") or agenti[0]))
+            antet["Lucrător"], antet["Efort"] = prima[:2]
+            if not profil:
+                raise ValueError(f"Comparația cere câmpul Profil în {f.name}.")
+            if numar and not re.fullmatch(r"[1-9][0-9]*", numar):
+                raise ValueError(f"Număr trebuie să fie un întreg pozitiv în {f.name}.")
+        elif CAMP_CONFIGURATII in antet:
+            raise ValueError(f"{CAMP_CONFIGURATII} se dă doar la Tip: comparatie, în {f.name}.")
+        lucrator = antet.get("Lucrător") or {"verificare": "agy", "apis-local": "ollama"}.get(tip, "codex")
+        # Sarcina 153: rândul tabelului pentru lucrător și fel; antetul rămâne peste el.
+        rand = self.alegere_tabel(lucrator, fel, f.name) if fel and tip not in ("comparatie", "apis-local") else {}
+        efort = antet.get("Efort") or rand.get("efort") or "medium"
+        efort_din = "antet" if antet.get("Efort") else "tabel" if rand.get("efort") else "implicit"
+        if lucrator not in ("codex", "claude", "agy", "ollama") or not re.fullmatch(r"[a-z]+", efort):
+            raise ValueError(f"Lucrător sau efort nevalid în {f.name}.")
+        text_ocr, pagini = antet.get("Text OCR", ""), antet.get("Pagini", "")
+        if tip == "apis-local" and (lucrator != "ollama" or not text_ocr or not pagini):
+            raise ValueError(f"Apis local cere Ollama, Text OCR și Pagini în {f.name}.")
+        if lucrator == "ollama" and tip != "apis-local":
+            raise ValueError(f"Ollama se folosește pentru Tip: apis-local în {f.name}.")
+        if tip == "verificare":
+            if lucrator not in VERIFICATORI or efort not in ("low", "medium", "high", "xhigh"):
+                raise ValueError(f"Verificarea cere agy, claude sau codex și efort low, medium, high "
+                                 f"sau xhigh în {f.name}.")
+            if not profil:
+                raise ValueError(f"Verificarea cere câmpul Profil în {f.name}.")
+            if numar and not re.fullmatch(r"[1-9][0-9]*", numar):
+                raise ValueError(f"Număr trebuie să fie un întreg pozitiv în {f.name}.")
+        sursa, impartire = antet.get("Sursa", ""), antet.get("Părți", "")
+        if tip == "productie":
+            # Codex cere schemă strictă (toate câmpurile obligatorii); capitolul are câmpuri opționale.
+            if lucrator not in PRODUCATORI or efort not in ("low", "medium", "high", "xhigh"):
+                raise ValueError(f"Producția cere agy sau claude și efort low, medium, high sau xhigh în {f.name}.")
+            if not (re.fullmatch(r"[a-z0-9][a-z0-9_.-]*", sursa) and re.fullmatch(r"[0-9]+-[0-9]+", pagini)
+                    and re.fullmatch(r"[a-z0-9][a-z0-9:._-]*", profil)):
+                raise ValueError(f"Producția cere Sursa (ID), Pagini (DE-LA) și Profil (ID) în {f.name}.")
+            impartire = impartire or IMPARTIRE_IMPLICITA
+            if impartire not in IMPARTIRI:
+                raise ValueError(f"Părți trebuie să fie {' sau '.join(IMPARTIRI)} în {f.name}.")
+        dosar = Path(antet.get("Dosar") or self.radacina).expanduser()
+        if not dosar.is_absolute():
+            dosar = self.radacina / dosar
+        depinde = re.split(r"[,\s]+", antet.get("Depinde de", "").strip())
+        # Loturile locale consumă OCR și registrul. Grupul Ollama le serializează fără lanț între loturi.
+        if tip == "apis-local":
+            depinde = [dep for dep in depinde if dep == nr or not self.este_lot_apis(dep)]
+        producator = antet.get("Producător", "")
+        if producator and producator not in FURNIZORI:
+            raise ValueError(f"Producător trebuie să fie codex, claude, agy sau ollama în {f.name}.")
+        scrieri = antet.get(CAMP_SCRIERI, "nu").casefold()
+        if scrieri not in ("da", "nu"):
+            raise ValueError(f"{CAMP_SCRIERI} trebuie să fie da sau nu în {f.name}.")
+        prioritate = antet.get(CAMP_PRIORITATE, "").casefold()
+        if prioritate not in ("", "sistem", "normală", "normala"):
+            raise ValueError(f"{CAMP_PRIORITATE} trebuie să fie sistem sau normală în {f.name}.")
+        construire = antet.get(CAMP_CONSTRUIRE, "").casefold()
+        if construire and (construire not in CONSTRUIRI or tip in ("verificare", "productie", "apis-local",
+                                                                   "comparatie")):
+            raise ValueError(f"{CAMP_CONSTRUIRE} trebuie să fie {', '.join(CONSTRUIRI)}, la o sarcină cu text "
+                             f"liber, în {f.name}.")
+        model = antet.get(CAMP_MODEL, "")
+        if model and not (MODEL_VALID.fullmatch(model) and lucrator in CU_MODEL
+                          and tip not in ("verificare", "productie", "apis-local", "comparatie")):
+            raise ValueError(f"{CAMP_MODEL} se dă doar la claude sau codex, la o sarcină cu text liber, ca nume "
+                             f"de model fără spații (de pildă sonnet), în {f.name}.")
+        if model:
+            model_din = "antet"
+        elif rand.get("model"):
+            model, model_din = rand["model"], "tabel"
+        else:
+            model_din = "implicit"
+        model = "" if model == MODEL_IMPLICIT else model
+        fisiere =tuple(dict.fromkeys(filter(None, (x.strip() for x in antet.get(CAMP_FISIERE, "").split(",")))))
+        for cale in fisiere:
+            parti = cale.split("/")
+            if cale.startswith(("/", "~")) or ".." in parti or "." in parti[:-1] or "\\" in cale:
+                raise ValueError(f"{CAMP_FISIERE}: „{cale}” trebuie să fie o cale relativă, în dosarul sarcinii, "
+                                 f"în {f.name}.")
+        if fisiere and tip in ("verificare", "productie", "apis-local", "comparatie"):
+            raise ValueError(f"{CAMP_FISIERE} se dă doar la o sarcină cu text liber, în {f.name}.")
+        doar_citire = antet.get(CAMP_DOAR_CITIRE, "nu").casefold()
+        if doar_citire not in ("da", "nu"):
+            raise ValueError(f"{CAMP_DOAR_CITIRE} trebuie să fie da sau nu în {f.name}.")
+        if doar_citire == "da":
+            self.verifica_doar_citire_antet(f.name, tip, scrieri == "da", construire, dosar, fisiere)
+        baza_separata = antet.get(CAMP_BAZA_SEPARATA, "nu").casefold()
+        if baza_separata not in ("da", "nu"):
+            raise ValueError(f"{CAMP_BAZA_SEPARATA} trebuie să fie da sau nu în {f.name}.")
+        date_separate = tuple(n.strip() for n in antet[CAMP_DATE_SEPARATE].split(",")) \
+            if CAMP_DATE_SEPARATE in antet else ()
+        if date_separate and (set(date_separate) - set(DATE_SEPARABILE)
+                              or len(set(date_separate)) != len(date_separate) or baza_separata == "da"):
+            raise ValueError(f"{CAMP_DATE_SEPARATE}: enumeră fișierele distincte din {', '.join(DATE_SEPARABILE)} "
+                             f"în {f.name}. Pentru SQLite singur rămâne valid «{CAMP_BAZA_SEPARATA}: da».")
+        if (baza_separata == "da" or date_separate) and (
+            tip or lucrator not in ("codex", "claude") or scrieri != "da" or fisiere
+            or construire or dosar.resolve() != self.radacina.resolve()
+        ):
+            raise ValueError(f"Importul pe copie cere un text liber, Claude sau Codex, "
+                             f"«{CAMP_SCRIERI}: da», dosarul Cognito și fără «{CAMP_FISIERE}» sau construire.")
+        return Sarcina(nr, f, lucrator, efort, dosar, list(dict.fromkeys(filter(None, depinde))),
+                       tip, profil, numar, text_ocr, pagini, producator, sursa, impartire, scrieri == "da",
+                       prioritate == "sistem", CONSTRUIRI.get(construire, ()), model, configuratii, fisiere,
+                       fel=fel, model_din=model_din, efort_din=efort_din, doar_citire=doar_citire == "da",
+                       baza_separata=baza_separata == "da" or bool(date_separate), date_separate=date_separate)
+
+    def dosare_protejate(self, dosar):
+        """Dosarele de date ale lui Cognito (și ale dosarului sarcinii, dacă le are), ca și căi absolute."""
+        dosare = [self.radacina / x for x in DOSARE_PROTEJATE]
+        dosare += [Path(dosar) / x for x in DOSARE_PROTEJATE if (Path(dosar) / x).is_dir()]
+        return tuple(dict.fromkeys(str(x.resolve()) for x in dosare))
+
+    def verifica_doar_citire_antet(self, nume, tip, scrieri, construire, dosar, fisiere):
+        """Sarcina 159: „Doar citire: da” se dă doar la o sarcină cu text liber, fără scrieri în Sistem/ și fără
+        construire, iar „Schimbă:” nu poate numi nimic din Sistem/, Harta/ sau Materii/ (nici un dosar care le
+        cuprinde). Altfel antetul e refuzat."""
+        if tip in ("verificare", "productie", "apis-local", "comparatie"):
+            raise ValueError(f"{CAMP_DOAR_CITIRE} se dă doar la o sarcină cu text liber, în {nume} (verificarea, "
+                             "producția și comparația au deja pasul lor de scriere).")
+        if scrieri or construire:
+            raise ValueError(f"{CAMP_DOAR_CITIRE}: da nu merge cu „{CAMP_SCRIERI}: da” sau cu „{CAMP_CONSTRUIRE}:”, "
+                             f"în {nume}.")
+        protejate = self.dosare_protejate(dosar)
+        for cale in fisiere:
+            tinta = (Path(dosar) / cale.rstrip("/")).resolve()
+            atinse = [p for p in protejate if in_dosar(tinta, p) or in_dosar(p, tinta)]
+            if atinse:
+                raise ValueError(f"{CAMP_FISIERE}: „{cale}” cuprinde date ({Path(atinse[0]).name}/), iar o lucrare "
+                                 f"„{CAMP_DOAR_CITIRE}” nu are voie să le schimbe, în {nume}. Scoate calea din "
+                                 f"„{CAMP_FISIERE}:” sau scrie lucrarea fără „{CAMP_DOAR_CITIRE}: da”.")
+
+    # --- Tabelul modelelor (sarcina 153) ----------------------------------------------------------
+    def tabel_modele(self):
+        """Echipa/modele.json, verificat: {"alegeri": {lucrător: {fel: {"model", "efort"}}}, "agent_liber": {…}}.
+        None dacă fișierul lipsește; ValueError, cu mesaj pe înțeles, dacă e greșit."""
+        cale = self.echipa / MODELE
+        if not cale.is_file():
+            return None
+        try:
+            date = json.loads(cale.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            raise ValueError(f"Echipa/{MODELE} nu se poate citi: {e}.") from None
+        alegeri = date.get("alegeri", {}) if isinstance(date, dict) else None
+        if not isinstance(alegeri, dict):
+            raise ValueError(f"Echipa/{MODELE} trebuie să aibă „alegeri”: {{lucrător: {{fel: {{model, efort}}}}}}.")
+        for lucrator, feluri in alegeri.items():
+            if lucrator not in AGENTI_TABEL or not isinstance(feluri, dict):
+                raise ValueError(f"Echipa/{MODELE}: lucrătorul „{lucrator}” nu are rând în tabel "
+                                 f"(doar {', '.join(AGENTI_TABEL)}, fiecare cu feluri).")
+            for fel, rand in feluri.items():
+                unde = f"Echipa/{MODELE}, {lucrator}/{fel}"
+                if fel not in FELURI + FELURI_TIP:
+                    raise ValueError(f"{unde}: fel necunoscut; felurile sunt {', '.join(FELURI + FELURI_TIP)}.")
+                if not isinstance(rand, dict) or set(rand) - {"model", "efort"}:
+                    raise ValueError(f"{unde}: rândul are doar „model” și „efort”.")
+                model, efort = rand.get("model"), rand.get("efort")
+                if efort is not None and efort not in EFORTURI:
+                    raise ValueError(f"{unde}: efortul trebuie să fie {', '.join(EFORTURI)}.")
+                if model is not None and not (isinstance(model, str) and MODEL_VALID.fullmatch(model)):
+                    raise ValueError(f"{unde}: modelul e un nume fără spații (sau „{MODEL_IMPLICIT}”).")
+                if model not in (None, MODEL_IMPLICIT) and (lucrator not in CU_MODEL or fel not in FELURI):
+                    raise ValueError(f"{unde}: modelul se alege doar la claude sau codex, la feluri fără Tip "
+                                     f"({', '.join(FELURI)}); altfel „{MODEL_IMPLICIT}”.")
+        return date
+
+    def alegere_tabel(self, lucrator, fel, nume=""):
+        """Rândul tabelului pentru lucrător și fel ({} dacă nu există)."""
+        try:
+            date = self.tabel_modele()
+        except ValueError as e:
+            raise ValueError(f"{str(e).rstrip('.')} (citit pentru {nume}).") from None
+        rand = ((date or {}).get("alegeri") or {}).get(lucrator, {}).get(fel)
+        return {k: v for k, v in rand.items() if v is not None} if isinstance(rand, dict) else {}
+
+    def praguri_liber(self):
+        """Pragurile agentului liber din modele.json; cele de pornire dacă lipsesc sau sunt greșite."""
+        try:
+            date = (self.tabel_modele() or {}).get("agent_liber")
+        except ValueError:
+            date = None
+        praguri = dict(PRAGURI_LIBER)
+        for cheie in praguri:
+            valoare = (date or {}).get(cheie) if isinstance(date, dict) else None
+            if isinstance(valoare, (int, float)) and not isinstance(valoare, bool) and 0 <= valoare <= (
+                    10 ** 4 if cheie == "minute" else 100):
+                praguri[cheie] = valoare
+        return praguri
+
+    def pregateste_verificare(self, s):
+        rezultat = comanda(sys.executable, str(s.dosar / "Sistem/pachet_verificare.py"),
+                           "pregateste", "--dosar", str(s.dosar), f"--profil={s.profil}",
+                           "--fara-propunere", f"--verificator={VERIFICATORI[s.lucrator]}",
+                           *(["--numar", s.numar] if s.numar else []), cwd=s.dosar)
+        if rezultat.returncode:
+            raise RuntimeError(rezultat.stderr.strip() or rezultat.stdout.strip() or "Pregătirea a eșuat.")
+        prima_linie = rezultat.stdout.partition("\n")[0].strip()
+        pachet = Path(prima_linie)
+        if (not pachet.is_absolute() or pachet.resolve().parent != (s.dosar / "Lucru").resolve()
+                or not all((pachet / f).is_file() for f in ("pachet.md", VERDICTE))
+                or (pachet / "propunere.json").exists()):
+            raise RuntimeError(f"Pregătirea nu a întors un dosar de pachet valid: {prima_linie!r}")
+        return pachet
+
+    def pregateste_etapa(self, s, stare):
+        """Întoarce dosarul de lucru, comanda CLI și textul pentru stdin al etapei curente."""
+        if "pachet" not in stare:
+            pachet = self.pregateste_verificare(s)
+            stare["pachet"] = str(pachet)
+            stare["sablon_verdicte"] = obiect((pachet / VERDICTE).read_text(encoding="utf-8"))
+        pachet = Path(stare["pachet"])
+        sablon = stare.get("sablon_verdicte")
+        if not sablon:
+            raise ValueError(f"{pachet}: lipsește șablonul verificării în două etape.")
+        imagini = imagini_pachet(pachet)
+        chei = stare.get("chei_fixate")
+        etapa = 1 if chei is None else 2
+        cale_propunere = pachet / "propunere.json"
+        if chei is None and (cale_propunere.exists() or cale_propunere.is_symlink()):
+            raise ValueError(f"{pachet}: propunerea a devenit vizibilă înainte de fixarea cheilor.")
+        harta = chei_schema(list(sablon))
+        schema = self.marcaj(s.nr).parent / f"schema-etapa{etapa}.json"
+        scrie(schema, json.dumps(schema_etapa(list(harta.values()), etapa), ensure_ascii=False, indent=2) + "\n")
+        corectie = stare.get("corectie")
+        if corectie and corectie.get("sesiune"):
+            # Retrimiterea continuă conversația: doar lista erorilor.
+            prompt = PROMPT_CORECTIE.format(erori="\n".join(f"- {e}" for e in corectie["erori"]))
+            argv, intrare = s.cli_verificare(pachet, prompt, imagini, schema, corectie["sesiune"])
+            return pachet, argv, intrare
+        verdicte = {i: {**v, "cheia_din_sursa": chei[i]} for i, v in sablon.items()} if chei else sablon
+        scrie(pachet / VERDICTE, json.dumps(verdicte, ensure_ascii=False, indent=2) + "\n")
+        parti = [PROMPT_VERIFICARE, PROMPT_CHEI if etapa == 1 else PROMPT_COMPARA, *nota_chei(harta)]
+        if etapa == 2:
+            if not cale_propunere.is_file():
+                r = comanda(sys.executable, str(s.dosar / "Sistem/pachet_verificare.py"),
+                            "dezvaluie", "--dosar", str(s.dosar), str(pachet), cwd=s.dosar)
+                if r.returncode:
+                    raise RuntimeError(r.stderr.strip() or r.stdout.strip() or "Dezvăluirea a eșuat.")
+                doc = obiect(r.stdout)
+                grile = doc.get("grile")
+                if not isinstance(grile, dict) or grile.keys() != sablon.keys():
+                    raise ValueError(f"{pachet}: propunerea nu corespunde șablonului.")
+                scrie(cale_propunere, json.dumps(doc, ensure_ascii=False, indent=2) + "\n")
+            grile = json.loads(cale_propunere.read_text(encoding="utf-8"))["grile"]
+            parti += ["## Cheile tale fixate\n\n" + json.dumps({harta[i]: v for i, v in chei.items()},
+                                                               ensure_ascii=False),
+                      # Semnalele mecanice apar o dată, pe grilă (lista globală le dublează).
+                      "## Propunerea producătorului\n\n" + json.dumps(
+                          {harta.get(i, i): v for i, v in grile.items()}, ensure_ascii=False,
+                          separators=(",", ":"))]
+        parti += nota_imagini(imagini, s.lucrator)
+        if corectie:
+            parti.append(PROMPT_CORECTIE.format(erori="\n".join(f"- {e}" for e in corectie["erori"])))
+        parti.append("## Pachetul\n\n" + (pachet / "pachet.md").read_text(encoding="utf-8"))
+        argv, intrare = s.cli_verificare(pachet, "\n".join(parti), imagini, schema, None)
+        return pachet, argv, intrare
+
+    # --- Comparația verificatorilor (sarcina 56) ------------------------------------------------
+    def pregateste_comparatia(self, s, cmp):
+        """Pachetul orb al grilelor deja verificate, din copia bazei (pachet_verificare.py comparatie), în
+        Lucru/comparatii/<sarcina>/; cheile verificate, în dosarul de stare al sarcinii (nu le vede niciun agent)."""
+        radacina = s.dosar / COMPARATII / s.fisier.stem
+        for n in range(1, 1000):
+            pachet = radacina / ("pachet" if n == 1 else f"pachet-{n}")
+            if not pachet.exists():
+                break
+        referinta = self.marcaj(s.nr).parent / "referinta.json"
+        r = comanda(sys.executable, str(s.dosar / "Sistem/pachet_verificare.py"), "comparatie",
+                    "--dosar", str(s.dosar), f"--profil={s.profil}", "--destinatie", str(pachet),
+                    "--referinta", str(referinta), *(["--numar", s.numar] if s.numar else []),
+                    cwd=s.dosar, timeout=600)
+        if r.returncode:
+            raise RuntimeError(r.stderr.strip() or r.stdout.strip() or "Pregătirea comparației a eșuat.")
+        sablon = obiect((pachet / VERDICTE).read_text(encoding="utf-8"))
+        ref = obiect(referinta.read_text(encoding="utf-8"))
+        if not sablon or sablon.keys() != ref.keys() or (pachet / "propunere.json").exists():
+            raise RuntimeError(f"Pregătirea nu a întors un pachet de comparație valid: {pachet}")
+        cmp.update(pachet=str(pachet), sablon=sablon, referinta=ref)
+
+    def ruleaza_comparatia(self, s, stare, amana):
+        """Fiecare configurație rezolvă orb același pachet (doar etapa „cheile din sursă”), într-un dosar temporar
+        al ei, sub lacătul agentului ei. Nu promovează și nu scrie în Sistem/. Un agent la limită se sare."""
+        nr, dosar = s.nr, self.marcaj(s.nr).parent
+        setari = setari_comparatie(s)
+        cmp = stare.setdefault("comparatie", {})
+        if stare.get("incercari") and cmp.get("setari") != setari_comparatie(s):
+            raise ValueError("Profilul, dosarul sau configurațiile comparației s-au schimbat după pornire.")
+        cmp["setari"] = setari
+        stare.setdefault("incercari", [])
+        rezultate = cmp.setdefault("rezultate", {})
+        if "pachet" not in cmp or not Path(cmp["pachet"]).is_dir():
+            try:
+                self.pregateste_comparatia(s, cmp)
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
+                stare.update(faza="neconfirmat", motiv=f"Pregătirea comparației a eșuat: {e}", fara_scrieri=True)
+                self.salveaza(nr, stare)
+                print(stare["motiv"], flush=True)
+                return 1
+            self.salveaza(nr, stare)
+        pachet = Path(cmp["pachet"])
+        harta = chei_schema(list(cmp["sablon"]))
+        schema = dosar / "schema-comparatie.json"
+        scrie(schema, json.dumps(schema_etapa(list(harta.values()), 1), ensure_ascii=False, indent=2) + "\n")
+        for agent, efort, model in s.configuratii:
+            eticheta = eticheta_configuratie(agent, efort, model)
+            if eticheta in rezultate:
+                continue
+            self.verifica_pauza()
+            rand = {"agent": agent, "efort": efort, "model": model}
+            if not shutil.which(agent):
+                rand.update(stare="sărită", motiv=f"CLI lipsă: {agent}")
+            elif limita := self.la_limita(agent):
+                rand.update(stare="sărită", motiv=f"la limită până la {ora_scurta(limita)}")
+            else:
+                if self.agent_ocupat(agent):
+                    print(f"{agent} lucrează la altă sarcină; aștept să se elibereze.", flush=True)
+                with lacat(self.stari / f"agent-{agent}.lock"):
+                    rand.update(self.ruleaza_configuratia(s, stare, pachet, harta, schema, agent, efort, model))
+            rezultate[eticheta] = rand
+            stare.pop("faza", None)
+            self.salveaza(nr, stare)
+            print(f"{eticheta}: {rand['stare']}" + (f" ({rand['motiv']})" if rand.get("motiv") else ""), flush=True)
+        text = self.text_comparatie(s, stare)
+        iesire = s.dosar / COMPARATII
+        iesire.mkdir(parents=True, exist_ok=True)
+        scrie(iesire / f"{s.fisier.stem}.md", text + "\n")
+        scrie(iesire / f"{s.fisier.stem}.json", json.dumps(
+            {"profil": s.profil, "pachet": str(pachet), "referinta": cmp["referinta"],
+             "configuratii": rezultate}, ensure_ascii=False, indent=2) + "\n")
+        stare.update(faza="produs", rezultat=text, terminat=time.time())
+        self.salveaza(nr, stare)
+        return self.publica(s, stare)
+
+    def ruleaza_configuratia(self, s, stare, sursa, harta, schema, agent, efort, model):
+        """Cel mult două apeluri (al doilea doar la un răspuns nevalid). Întoarce starea, cheile și consumul."""
+        nr, dosar = s.nr, self.marcaj(s.nr).parent
+        config = replace(s, lucrator=agent, efort=efort, model=model, tip="verificare")
+        corectie, proprii = None, []
+        with tempfile.TemporaryDirectory(prefix=f"cognito-comparatie-{nr}-") as tmp:
+            # Dosarul configurației: doar pachet.md și scanurile, fără verdictele sau cheile celorlalte.
+            lucru = Path(tmp)
+            shutil.copy2(sursa / "pachet.md", lucru / "pachet.md")
+            imagini = imagini_pachet(sursa)
+            for cale in imagini:
+                (lucru / cale).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(sursa / cale, lucru / cale)
+            for apel in (1, 2):
+                if corectie and corectie.get("sesiune"):
+                    prompt = PROMPT_CORECTIE.format(erori="\n".join(f"- {e}" for e in corectie["erori"]))
+                    argv, intrare = config.cli_verificare(lucru, prompt, imagini, schema, corectie["sesiune"])
+                else:
+                    parti = [PROMPT_VERIFICARE, PROMPT_CHEI, *nota_chei(harta), *nota_imagini(imagini, agent)]
+                    if corectie:
+                        parti.append(PROMPT_CORECTIE.format(erori="\n".join(f"- {e}" for e in corectie["erori"])))
+                    parti.append("## Pachetul\n\n" + (lucru / "pachet.md").read_text(encoding="utf-8"))
+                    argv, intrare = config.cli_verificare(lucru, "\n".join(parti), imagini, schema, None)
+                with lacat(self.echipa / "modele.lock", impartit=True):
+                    self.verifica_pauza()
+                    stare.update(faza="in_lucru", inceput=time.time(), log=f"{uuid4().hex}.log",
+                                 lucrator=agent, efort=efort, model=model or MODEL_IMPLICIT, banda="lucru")
+                    self.salveaza(nr, stare)
+                    cod = None
+                    with (dosar / stare["log"]).open("x") as log:
+                        try:
+                            r = subprocess.run(argv, cwd=lucru, stdout=log, stderr=subprocess.STDOUT, text=True,
+                                               env=mediu_lucrator(), input=intrare)
+                            cod = r.returncode
+                        except OSError as e:
+                            print(f"Pornirea CLI a eșuat: {e}", file=log, flush=True)
+                        os.fsync(log.fileno())
+                log = dosar / stare["log"]
+                citit = citeste_log(log, agent)
+                sfarsit = log.stat().st_mtime if log.exists() else time.time()
+                chei, erori, rezultat, motiv = None, [], "neconfirmat", ""
+                if citit["limita"]:
+                    rezultat = "limita"
+                    reluare = reluare_la(citit["limita"], sfarsit)
+                    if sfarsit < citit.get("reluare", 0) <= sfarsit + 7 * 86400:
+                        reluare = citit["reluare"]
+                    self.noteaza_limita(agent, reluare, nr)
+                    motiv = f"a ajuns la limită în timpul rulării (până la {ora_scurta(reluare)})"
+                elif citit["citire_esuata"]:
+                    erori, motiv = None, "verificatorul a raportat o citire eșuată"
+                elif not (citit.get("succes") or citit["rezultat"] is not None or citit["structurat"] is not None
+                          or cod == 0):
+                    motiv = citit.get("diagnostic") or f"fără rezultat terminal (cod CLI: {cod})"
+                else:
+                    try:
+                        doc = raspuns_json(citit)
+                        erori = erori_raspuns(doc, list(harta.values()), 1)
+                    except ValueError as e:
+                        erori = [str(e)]
+                    if erori:
+                        motiv = "răspuns JSON nevalid: " + "; ".join(erori[:3])
+                    else:
+                        chei = {i: doc[k]["cheia_din_sursa"] for i, k in harta.items()}
+                        rezultat = "chei_fixate"
+                incercare = {"id": log.stem, "inceput": stare["inceput"], "sesiune": citit["sesiune"],
+                             "durata": max(0, sfarsit - stare["inceput"]), "rezultat": rezultat,
+                             "lucrator": agent, "efort": efort, "model": citit["model"] or model or MODEL_IMPLICIT,
+                             "configuratie": eticheta_configuratie(agent, efort, model),
+                             **{k: citit[k] for k in ("tokeni", *CAMPI_CONSUM, "apeluri", "ocoliri_rtk")}}
+                if motiv:
+                    incercare["motiv"] = motiv
+                stare["incercari"].append(incercare)
+                proprii.append(incercare)
+                stare.pop("faza", None)
+                self.salveaza(nr, stare)
+                self.inregistreaza_consum(s, [incercare])
+                # O singură retrimitere: la JSON nevalid, doar erorile (pe aceeași sesiune, dacă există); după o
+                # citire eșuată, de la capăt. Fără rezultat terminal, configurația rămâne nevalidă.
+                if chei is not None or rezultat == "limita" or apel == 2 or erori == []:
+                    break
+                corectie = {"sesiune": citit["sesiune"], "erori": erori[:40]} if erori else None
+        if chei is not None:
+            self.sterge_limita(agent)
+
+        def suma(camp):
+            valori = [x.get(camp) for x in proprii if type(x.get(camp)) is int]
+            return sum(valori) if valori else None
+        rand = {"stare": "făcută" if chei is not None else "sărită" if rezultat == "limita" else "nevalidă",
+                "durata": sum(x["durata"] for x in proprii), "apeluri_cli": len(proprii),
+                "model_raportat": proprii[-1]["model"], **{k: suma(k) for k in ("tokeni", *CAMPI_CONSUM, "apeluri")}}
+        if chei is not None:
+            rand["chei"] = chei
+        else:
+            rand["motiv"] = motiv
+        return rand
+
+    def text_comparatie(self, s, stare):
+        cmp = stare["comparatie"]
+        ref, rezultate = cmp["referinta"], cmp["rezultate"]
+        total = len(ref)
+        facute = {e: r for e, r in rezultate.items() if r.get("chei") is not None}
+        n = lambda v: "—" if v is None else f"{v:,}".replace(",", ".")
+
+        def numarate(camp):
+            return ", ".join(f"{k or 'necunoscut'} ({v})" for k, v in Counter(x.get(camp) for x in ref.values())
+                             .most_common())
+        randuri = [f"# Comparația verificatorilor — {s.profil}", "",
+                   f"{total} {'grilă verificată' if total == 1 else 'grile verificate'} din bază; cheia lor verificată e "
+                   "referința. Fiecare configurație a făcut doar etapa oarbă („cheile din sursă”), pe același pachet: "
+                   f"`{cmp['pachet']}`. Nimic nu s-a promovat și nu s-a scris în date.", "",
+                   "Referința a fost verificată de " + numarate("verificat_de") + "; grilele au fost produse de "
+                   + numarate("generat_de") + ". O configurație de la același furnizor ca verificatorul referinței "
+                   "sau ca producătorul poate fi avantajată.", "",
+                   "| Configurație | Chei care coincid | Intrare nouă | Cache | Ieșire | Raționament | Total tokeni "
+                   "| Apeluri la model | Durata | Stare |",
+                   "|---|---|---|---|---|---|---|---|---|---|"]
+        for eticheta, r in rezultate.items():
+            coincid = (f"{sum(r['chei'][i] == ref[i]['cheie'] for i in ref)}/{total}"
+                       if eticheta in facute else "—")
+            stare_r = r["stare"] + (f": {r['motiv']}" if r.get("motiv") else "")
+            randuri.append(f"| {eticheta} | {coincid} | {n(r.get('intrare_fara_cache'))} | {n(r.get('cache'))} | "
+                           f"{n(r.get('iesire'))} | {n(r.get('rationament'))} | {n(r.get('tokeni'))} | "
+                           f"{n(r.get('apeluri'))} | {durata_scurta(r['durata']) if r.get('apeluri_cli') else '—'} | {stare_r.replace('|', '/')} |")
+        diferite = [i for i in ref if len({ref[i]["cheie"], *(r["chei"][i] for r in facute.values())}) > 1]
+        randuri += ["", f"## Grilele la care configurațiile diferă ({len(diferite)})", ""]
+        if diferite:
+            randuri += ["| Grila | Pagina | Cheia verificată | " + " | ".join(facute) + " |",
+                        "|---" * (3 + len(facute)) + "|"]
+            for i in diferite:
+                randuri.append(f"| `{i}` | {'; '.join(ref[i]['pagini']) or '—'} | {ref[i]['cheie'] or '—'} | "
+                               + " | ".join((r["chei"][i] or "—") + ("" if r["chei"][i] == ref[i]["cheie"] else " ✗")
+                                            for r in facute.values()) + " |")
+        else:
+            randuri.append("- niciuna" if facute else "- nicio configurație n-a dat chei")
+        randuri += ["", "Tokenii sunt cei raportați de CLI (intrare nouă, cache, ieșire fără raționament, raționament); "
+                    "„—” înseamnă că agentul nu i-a raportat. Cheile fiecărei configurații: "
+                    f"`{COMPARATII}/{s.fisier.stem}.json`."]
+        return "\n".join(randuri)
+
+    # --- Producția unui capitol în apeluri fără unelte ------------------------------------------
+    def pachet_productie(self, s):
+        """Rulează pregateste.py; refolosește pachetul existent doar dacă nu are încă un capitol.json."""
+        r = comanda(sys.executable, str(s.dosar / "Sistem/pregateste.py"), "--dosar", str(s.dosar),
+                    "--sursa", s.sursa, "--capitol", s.pagini, cwd=s.dosar, timeout=600, env=self.mediu_echipa())
+        existent = re.search(r"Pachetul există deja în (.+?)\.?$", r.stderr.strip())
+        if r.returncode and not existent:
+            raise RuntimeError(r.stderr.strip() or r.stdout.strip() or "Pregătirea pachetului a eșuat.")
+        cale = Path(existent[1]) if existent else s.dosar / r.stdout.partition(" · ")[0].strip()
+        pachet = cale if cale.is_absolute() else s.dosar / cale
+        if (pachet.resolve().parent != (s.dosar / "Lucru").resolve()
+                or not all((pachet / f).is_file() for f in ("pachet.md", "instructiune.md"))):
+            raise RuntimeError(f"Pregătirea nu a întors un pachet valid: {cale}")
+        if existent and (pachet / CAPITOL).exists():
+            raise RuntimeError(f"{pachet} are deja {CAPITOL}; mută-l sau dă alt interval.")
+        return pachet
+
+    def note_sarcina(self, s):
+        text = s.fisier.read_text(encoding="utf-8")
+        corp = re.split(r"^#", text, maxsplit=1, flags=re.M)
+        return ("#" + corp[1]).strip() if len(corp) == 2 else ""
+
+    def pregateste_productie(self, s, stare):
+        """Dosarul de lucru, comanda CLI și stdin pentru următorul apel al producției."""
+        if "pachet" not in stare:
+            stare["pachet"] = str(self.pachet_productie(s))
+            self.salveaza(s.nr, stare)
+        pachet = Path(stare["pachet"])
+        imagini = scanuri_pachet(pachet)
+        schema = self.marcaj(s.nr).parent / "schema-productie.json"
+        corectie = stare.get("corectie")
+        gata = stare.setdefault("parti_gata", [])
+        if corectie:
+            parte = corectie["parte"]
+        else:
+            parte = next(p for p in IMPARTIRI[s.impartire] if p not in gata)
+        stare["parte"] = parte
+        scrie(schema, json.dumps(schema_productie(parte), ensure_ascii=False, indent=2) + "\n")
+        lista = "\n".join(f"- {e}" for e in corectie["erori"]) if corectie else ""
+        sablon = PROMPT_CORECTIE_PROBA if corectie and corectie.get("fel") == "proba" else PROMPT_CORECTIE
+        if corectie and corectie.get("sesiune"):
+            # Retrimiterea continuă conversația: doar lista erorilor.
+            return (pachet, *s.cli_verificare(pachet, sablon.format(erori=lista), imagini, schema,
+                                              corectie["sesiune"]))
+        parti = [PROMPT_PRODUCTIE.format(producator=PRODUCATORI[s.lucrator], profil=s.profil),
+                 "## Instrucțiunea pachetului\n\n" + (pachet / "instructiune.md").read_text(encoding="utf-8"),
+                 "## Pachetul\n\n" + (pachet / "pachet.md").read_text(encoding="utf-8")]
+        if imagini:
+            sablon_imagini = IMAGINI_AGY if s.lucrator == "agy" else IMAGINI_ATASATE
+            parti.append(sablon_imagini.format(nume=", ".join(str(x) for x in imagini)))
+        if note := self.note_sarcina(s):
+            parti.append("## Notele sarcinii\n\n" + note + "\n")
+        if parte == "corectie":
+            # Fără sesiune (pierdută): capitolul trimis vine în prompt, cu erorile.
+            parti.append(f"## Capitolul trimis\n\n" + (pachet / CAPITOL).read_text(encoding="utf-8"))
+        else:
+            parti.append(PROMPT_PARTE[parte])
+            fixat = self.capitol_din_parti(s, pachet, gata)
+            if fixat:
+                parti.append("## Partea fixată a capitolului\n\n" + json.dumps(
+                    fixat, ensure_ascii=False, separators=(",", ":")) + "\n")
+        if corectie:
+            parti.append(sablon.format(erori=lista))
+        return pachet, *s.cli_verificare(pachet, "\n".join(parti), imagini, schema, None)
+
+    def capitol_din_parti(self, s, pachet, parti):
+        doc = {}
+        for parte in parti:
+            doc.update(json.loads((pachet / f"parte-{parte}.json").read_text(encoding="utf-8")))
+        return doc
+
+    def completeaza_capitol(self, s, doc):
+        """Câmpurile dirijorului: producătorul grilelor și profilul pe secțiunile de vârf."""
+        for g in doc.get("grile", []):
+            if isinstance(g, dict):
+                g["generat_de"] = PRODUCATORI[s.lucrator]
+                g.pop("stare", None)
+        sectiuni = [x for x in doc.get("sectiuni", []) if isinstance(x, dict)]
+        ids = {x.get("id") for x in sectiuni}
+        varf = [x for x in sectiuni if x.get("parinte") not in ids]
+        titlu = "; ".join(str(x.get("titlu", x.get("id"))) for x in varf) or s.profil
+        doc["profil"] = {"id": s.profil, "nume": titlu,
+                         "continut": [{"sursa": x.get("sursa", s.sursa), "sectiune": x.get("id")} for x in varf]}
+        return doc
+
+    def proba_capitol(self, s, pachet, aplica=False):
+        """(cod, erori, avertismente, ieșirea) pentru importa.py --proba (sau aplicarea)."""
+        try:
+            r = comanda(sys.executable, str(s.dosar / "Sistem/importa.py"), "--dosar", str(s.dosar),
+                        *([] if aplica else ["--proba"]), str(pachet / CAPITOL), cwd=s.dosar, timeout=1800)
+            cod, iesire, eroare = r.returncode, r.stdout, r.stderr
+        except (OSError, subprocess.SubprocessError) as e:
+            cod, iesire, eroare = None, "", str(e)
+        # Validatorii Apis scriu „EROARE: …” pe stdout; pe stderr vine eroarea finală (sau doar rezumatul).
+        erori = [re.sub(r"^EROARE: ", "", x) for x in iesire.splitlines() if x.startswith("EROARE")]
+        erori += [re.sub(r"^EROARE: ", "", x) for x in eroare.strip().splitlines() if x.strip()]
+        avert = [x for x in iesire.splitlines() if x.startswith("Avertisment")]
+        if cod and not erori:
+            erori = [f"importa.py a ieșit cu codul {cod} fără mesaj"]
+        return cod, erori, avert, (iesire + eroare).strip()
+
+    def rezultat_productie(self, s, stare, citit, cod, motiv):
+        corectie = stare.pop("corectie", None)
+        parte = stare.get("parte")
+        pachet = Path(stare["pachet"])
+        retrimise = stare.setdefault("retrimiteri", [])
+
+        def reia(motiv, erori, fel=parte):
+            # O retrimitere pe parte pentru forma răspunsului; proba are bugetul ei.
+            if fel in retrimise:
+                return "neconfirmat", motiv
+            retrimise.append(fel)
+            stare["corectie"] = {"parte": parte, "fel": "forma", "sesiune": citit["sesiune"], "erori": erori}
+            return "reluare_productie", motiv
+
+        if citit["citire_esuata"]:
+            if corectie:
+                stare["corectie"] = corectie
+            if "citire" in retrimise:
+                return "neconfirmat", "Producătorul a raportat din nou o citire eșuată."
+            retrimise.append("citire")
+            return "reluare_productie", "Producătorul a raportat o citire eșuată."
+        if citit["limita"]:
+            if corectie:
+                stare["corectie"] = corectie
+            return "limita", ""
+        if not (citit.get("succes") or citit["rezultat"] is not None or citit["structurat"] is not None
+                or cod == 0):
+            return "neconfirmat", motiv
+        try:
+            doc = raspuns_json(citit)
+            erori = erori_parte(doc, parte)
+        except ValueError as e:
+            erori = [str(e)]
+        if erori:
+            return reia(f"Răspuns JSON nevalid ({parte}): " + "; ".join(erori[:5]), erori[:40])
+        if parte == "corectie":
+            capitol = aplica_corectie(json.loads((pachet / CAPITOL).read_text(encoding="utf-8")), doc)
+        else:
+            scrie(pachet / f"parte-{parte}.json", json.dumps(doc, ensure_ascii=False, indent=1) + "\n")
+            stare["parti_gata"].append(parte)
+            if any(p not in stare["parti_gata"] for p in IMPARTIRI[s.impartire]):
+                return "parte_gata", ""
+            capitol = self.capitol_din_parti(s, pachet, stare["parti_gata"])
+        scrie(pachet / CAPITOL, json.dumps(self.completeaza_capitol(s, capitol), ensure_ascii=False, indent=1) + "\n")
+        cod_proba, erori, avert, iesire = self.proba_capitol(s, pachet)
+        stare.setdefault("probe", []).append({"cod": cod_proba, "erori": erori[:20], "avertismente": len(avert)})
+        if cod_proba != 0:
+            if stare.get("corecturi", 0) >= CORECTURI_PROBA:
+                return "neconfirmat", (f"Proba importului a refuzat capitolul și după {CORECTURI_PROBA} corecturi: "
+                                       + "; ".join(erori[:3]))
+            stare["corecturi"] = stare.get("corecturi", 0) + 1
+            stare["corectie"] = {"parte": "corectie", "fel": "proba", "sesiune": citit["sesiune"],
+                                 "erori": (erori + avert)[:60]}
+            return "reluare_productie", "Proba importului: " + "; ".join(erori[:3])
+        stare["proba"] = {"iesire": iesire, "avertismente": avert}
+        citit["rezultat"] = "productie"            # rezultat.md îl compune publica(), după aplicare
+        return "produs", ""
+
+    def aplica_productia(self, s, stare):
+        pachet = Path(stare["pachet"])
+        cod, erori, avert, iesire = self.proba_capitol(s, pachet, aplica=True)
+        return {"cod": cod, "iesire": iesire}
+
+    def text_productie(self, s, stare):
+        pachet = Path(stare["pachet"])
+        incercari = stare["incercari"]
+        def suma(camp):
+            valori = [x.get(camp) for x in incercari if type(x.get(camp)) is int]
+            return sum(valori) if valori else "?"
+        proba, aplicare = stare.get("proba", {}), stare["aplicare"]
+        avert = [a for a in proba.get("avertismente", []) if a.startswith("Avertisment de redactare")]
+        randuri = [f"# Producție {s.sursa}, pp. {s.pagini} — {PRODUCATORI[stare['lucrator']]} ({stare['lucrator']}, "
+                   f"{stare['efort']})", "",
+                   f"Capitolul: `{pachet / CAPITOL}`. Părți: {', '.join(stare['parti_gata'])}; "
+                   f"corecturi după probă: {stare.get('corecturi', 0)}.", "",
+                   f"Apeluri CLI {len(incercari)}, apeluri la model {suma('apeluri')}; tokeni {suma('tokeni')}: "
+                   f"intrare nouă {suma('intrare_fara_cache')}, cache {suma('cache')}, ieșire {suma('iesire')}, "
+                   f"raționament {suma('rationament')}.", ""]
+        if aplicare.get("neconfirmata"):
+            randuri += [f"**Atenție:** {aplicare['neconfirmata']}", ""]
+        else:
+            randuri += ["## Aplicarea", "", "```", aplicare["iesire"] or "(fără ieșire)", "```", ""]
+        randuri += [f"## Avertismente de redactare ({len(avert)})", "",
+                    *([f"- {a.partition(': ')[2]}" for a in avert] or ["- niciunul"])]
+        return "\n".join(randuri)
+
+    def marcaj(self, nr):
+        return self.stari / nr / "stare.json"
+
+    def citeste_stare(self, nr):
+        f = self.marcaj(nr)
+        return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+
+    def salveaza(self, nr, stare):
+        self.marcaj(nr).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        scrie(self.marcaj(nr), json.dumps(stare, ensure_ascii=False, indent=2) + "\n")
+
+    def verifica_pauza(self):
+        if (self.echipa / "PAUZA").is_file():
+            raise Pauza("Producția Cognito este în pauză. Vezi Echipa/PAUZA.")
+
+    def adauga(self, numere, porneste=True):
+        self.verifica_pauza()
+        plan = {}
+
+        def include(nr, cale):
+            if not NUMAR.fullmatch(nr):
+                raise ValueError(f"Număr de sarcină nevalid: {nr}")
+            if nr in cale:
+                raise ValueError("Dependență circulară: " + " → ".join([*cale, nr]))
+            if nr in plan or self.citeste_stare(nr).get("faza") == "publicat":
+                return
+            s = self.sarcina(nr)
+            for dep in s.depinde:
+                include(dep, [*cale, nr])
+            plan[nr] = s
+
+        self.stari.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with lacat(self.stari / "coada.lock"):
+            self.verifica_pauza()
+            for nr in numere:
+                include(nr, [])
+            if not plan:
+                print("Sarcinile au deja rezultat publicat.")
+                return
+            scriu = [nr for nr, s in plan.items() if self.scrie_in_date(s)]
+            if scriu and (tyto := tyto_deschis()) is not False:
+                motiv = "Închide Tyto și Tyto nou" if tyto else motiv_tyto(tyto)
+                raise RuntimeError(motiv + ": sarcinile " + ", ".join(scriu) + " scriu în Sistem/.")
+            status = self.porneste_daemon()
+            self.pregateste_grupuri(status)
+            active = {j["label"]: str(j["id"]) for j in status["tasks"].values()
+                      if j.get("label") and "Done" not in j["status"]}
+            # „Prioritate: sistem” trece înainte în banda ei, împreună cu sarcinile de care depinde.
+            prioritare = set()
+
+            def marcheaza(nr):
+                if nr in plan and nr not in prioritare:
+                    prioritare.add(nr)
+                    for dep in plan[nr].depinde:
+                        marcheaza(dep)
+            for nr, s in plan.items():
+                if s.prioritate:
+                    marcheaza(nr)
+            ids = {}
+
+            def job(s, eticheta, grup, banda, dupa):
+                if eticheta in active:
+                    return active[eticheta]
+                opt = (["--after", *dupa] if dupa else []) + (["--priority", "1"] if s.nr in prioritare else [])
+                comanda_job = shlex.join(["exec", *self.cli, "_ruleaza", s.nr, "--banda", banda])
+                id_ = self.pueue("add", "--print-task-id", "--group", grup, "--label", eticheta,
+                                 "--working-directory", str(self.radacina), *opt, "--", comanda_job).strip()
+                if not id_.isdigit():
+                    raise RuntimeError(f"Pueue nu a întors un ID pentru {eticheta}: {id_}")
+                print(f"{eticheta} → Pueue #{id_} ({NUME_BANDA[banda]})")
+                if eticheta == s.fisier.stem:
+                    self.noteaza_asteptarea(s.nr, self.motiv_la_rand(s, grup, status.get("tasks") or {}))
+                return id_
+
+            for nr, s in plan.items():
+                dupa = [ids[dep] for dep in s.depinde if dep in ids]
+                if s.pas_de_scriere:
+                    # Lucrul în grupul agentului; promovarea sau aplicarea, după el, în banda de date.
+                    if self.citeste_stare(nr).get("faza") != "produs":
+                        dupa = [job(s, s.fisier.stem, self.grup_lucru(s), "lucru", dupa)]
+                    ids[nr] = job(s, s.fisier.stem + SUFIX_SCRIERE, BANDA_DATE, "date", dupa)
+                elif self.scrie_in_date(s):
+                    ids[nr] = job(s, s.fisier.stem, BANDA_DATE, "date", dupa)
+                else:
+                    ids[nr] = job(s, s.fisier.stem, self.grup_lucru(s), "lucru", dupa)
+            if porneste:
+                self.pueue("start", "--all")         # toate benzile (și grupul vechi, „default”)
+            self.stare()
+
+    def motiv_la_rand(self, s, grup, tasks):
+        """De ce stă jobul lucrării `s` în grupul Pueue `grup` (sarcina 159): dependențele, apoi cine ține banda."""
+        nepublicate = [dep for dep in s.depinde if self.citeste_stare(dep).get("faza") != "publicat"]
+        if nepublicate:
+            return "dependențe: " + ", ".join(nepublicate)
+        ruleaza = [j.get("label") or f"#{j.get('id')}" for j in tasks.values()
+                   if j.get("group") == grup and "Running" in (j.get("status") or {})]
+        if grup == BANDA_DATE:
+            ocupant = (self.ocupant_date() or {}).get("sarcina")
+            cine = ocupant or (ruleaza[0] if ruleaza else None)
+            return f"banda de date, ținută de {cine}" if cine else "la rând în banda de date"
+        agent = next((a for a, g in GRUPURI_LUCRU.items() if g == grup), None)
+        if ruleaza:
+            return (f"agentul {agent} lucrează la {ruleaza[0]}" if agent else f"banda {grup}, ocupată de {ruleaza[0]}")
+        return f"la rând în banda lui {agent}" if agent else f"la rând în banda {grup}"
+
+    # --- Limitele agenților -------------------------------------------------------------------
+    def limite(self):
+        return obiect((self.stari / "limite.json").read_text(encoding="utf-8")) \
+            if (self.stari / "limite.json").is_file() else {}
+
+    def la_limita(self, agent):
+        """Ora (timestamp) până la care agentul e la limită, sau None."""
+        reluare = self.limite().get(agent, {}).get("reluare", 0)
+        return reluare if reluare > time.time() else None
+
+    def schimba_limite(self, functie):
+        self.stari.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with lacat(self.stari / "limite.lock"):
+            limite = self.limite()
+            functie(limite)
+            scrie(self.stari / "limite.json", json.dumps(limite, ensure_ascii=False, indent=2) + "\n")
+
+    def noteaza_limita(self, agent, reluare, nr):
+        self.schimba_limite(lambda l: l.update({agent: {"reluare": reluare, "sarcina": nr}}))
+
+    def sterge_limita(self, agent):
+        if agent in self.limite():
+            self.schimba_limite(lambda l: l.pop(agent, None))
+
+    def producator(self, s):
+        if s.producator:
+            return s.producator
+        for dep in s.depinde:
+            try:
+                d = self.sarcina(dep)
+            except ValueError:
+                continue
+            if d.tip != "verificare":
+                return self.citeste_stare(dep).get("lucrator") or d.lucrator
+        return None
+
+    def verificator_liber(self, s):
+        """Alt verificator, de la alt furnizor decât producătorul și decât cel numit; None dacă nu există."""
+        producator = self.producator(s)
+        if not producator:
+            return None
+        for agent in VERIFICATORI:
+            if (agent != s.lucrator and FURNIZORI[agent] != FURNIZORI[producator]
+                    and not self.la_limita(agent) and shutil.which(agent)):
+                return agent
+        return None
+
+    # --- Paza datelor --------------------------------------------------------------------------
+    def verifica_datele(self, dosar=None):
+        """(trecut, mesaj) după `registru.py verifica`; (None, motiv) dacă scriptul lipsește."""
+        dosar = dosar or self.radacina
+        script = dosar / "Sistem/registru.py"
+        if not script.is_file():
+            return None, "Sistem/registru.py lipsește"
+        for incercare in range(3):
+            try:
+                r = comanda(sys.executable, str(script), "--dosar", str(dosar), "verifica", timeout=300)
+            except (OSError, subprocess.SubprocessError) as e:
+                return False, str(e)
+            mesaj = (r.stdout + r.stderr).strip()
+            if r.returncode == 0 or "ocupată" not in mesaj or incercare == 2:
+                break
+            time.sleep(10)
+        return r.returncode == 0, mesaj
+
+    def pazeste_datele(self, s, inainte, necunoscut):
+        """False dacă datele au picat verificarea (coada e oprită); altfel True."""
+        # Sarcina 160: un SIGTERM venit acum (oprirea lucrării) nu întrerupe paza; se ține minte și atât.
+        self._fara_intrerupere += 1
+        try:
+            dupa = instantaneu_date(s.dosar)
+            if not necunoscut and dupa == inainte:
+                return True
+            # Sub lacătul benzii de date: verificarea nu vede o scriere pe jumătate a altei sarcini. Cu benzile în
+            # paralel, schimbarea poate veni și de la o scriere din banda de date; verificarea o acoperă oricum.
+            with self.banda_date(s.fisier.stem, "verificarea datelor"):
+                return self._pazeste_datele(s, inainte, instantaneu_date(s.dosar))
+        finally:
+            self._fara_intrerupere -= 1
+
+    def _pazeste_datele(self, s, inainte, dupa):
+        trecut, mesaj = self.verifica_datele(s.dosar)
+        if trecut is None:
+            return True
+        if trecut:
+            scrie(self.stari / "date_ok.json", json.dumps(
+                {"ora": time.time(), "sarcina": s.fisier.stem}, ensure_ascii=False) + "\n")
+            return True
+        noi = [c for c in dupa["copii"] if c not in inainte["copii"]]
+        ok = obiect((self.stari / "date_ok.json").read_text(encoding="utf-8")) \
+            if (self.stari / "date_ok.json").is_file() else {}
+        if noi and len(noi) < COPII_PASTRATE:
+            buna = (f"`Sistem/.copii/{noi[0]}`, făcută înainte de prima scriere a sarcinii {s.fisier.stem}"
+                    + (f" (baza trecuse verificarea la {ora_scurta(ok['ora'])}, după {ok['sarcina']})"
+                       if ok.get("ora") else ""))
+        elif dupa["copii"]:
+            buna = (f"nicio copie sigură a stării dinaintea sarcinii; cea mai nouă este "
+                    f"`Sistem/.copii/{dupa['copii'][-1]}` și trebuie verificată înainte de folosire")
+        else:
+            buna = "nicio copie în `Sistem/.copii/`"
+        erori = "\n".join(mesaj.splitlines()[:8])
+        text = (f"Oprită de dirijor la {datetime.now():%d.%m.%Y %H:%M}: după sarcina {s.fisier.stem}, "
+                f"`python3 Sistem/registru.py verifica` a picat.\n\nUltima copie bună: {buna}.\n\n"
+                f"Eroarea:\n```\n{erori}\n```\n\nDirijorul nu restaurează singur. După decizie, șterge acest "
+                "fișier și rulează `python3 Echipa/dirijor.py porneste`.\n")
+        pauza = self.echipa / "PAUZA"
+        if pauza.is_file():
+            text += "\n---\n" + pauza.read_text(encoding="utf-8")
+        scrie(pauza, text)
+        try:
+            self.pueue("pause", "--all")        # toate benzile
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            pass
+        print(f"Datele au picat verificarea. Coada oprită; vezi {pauza}.", flush=True)
+        try:
+            self.stare()
+        except (OSError, ValueError):
+            pass
+        return False
+
+    # --- Pornire, reluare, închidere ----------------------------------------------------------
+    def numere_coada(self):
+        numere = [m[1] for f in self.coada.glob("*.md")
+                  if (m := re.fullmatch(r"([0-9]+[a-z]?)-.+\.md", f.name))]
+        return sorted(numere, key=cheie_nr)
+
+    def planifica(self, automat=True):
+        """Pune în coadă sarcinile fără rezultat publicat care pot porni acum. Întoarce numerele puse."""
+        if (self.echipa / "PAUZA").is_file() or (automat and not (self.stari / "automat").exists()):
+            return []
+        # Sarcina 131: întâi joburile rămase în Pueue care ar porni doar ca să se amâne (după o amânare veche,
+        # o reordonare); scoase, sarcinile lor se pun din nou mai jos, după joburile de acum ale dependențelor.
+        self.scoate_joburi_moarte()
+        plan, gata = self.gata_de_pornire()
+        # Doar scrierile în Sistem/ așteaptă Tyto închis: sarcinile care și le declară și pasul de scriere
+        # al verificărilor și producțiilor gata de promovat sau de aplicat. Restul pornesc.
+        scriu = [nr for nr in plan if self.scrie_acum(nr)]
+        # Instalarea aplicațiilor (după lucrul unei sarcini cu „Construiește:”) așteaptă și ea Tyto închis.
+        instalari = [nr for nr in plan if self.sarcina(nr).construieste
+                     and self.citeste_stare(nr).get("faza") == "produs"]
+        oprite = set()
+        if (scriu or instalari) and (tyto := tyto_deschis()) is not False:
+            oprite.update(scriu + instalari)
+            if not automat:
+                print(motiv_tyto(tyto) + ". Așteaptă: " + ", ".join(scriu + instalari) + ".")
+        # O sarcină din banda de date al cărei agent lucrează la alta așteaptă, ca să nu țină banda degeaba.
+        ocupati = [nr for nr in plan if self.scrie_in_date(self.sarcina(nr)) and nr not in oprite
+                   and self.agent_ocupat(self.sarcina(nr).lucrator)]
+        oprite.update(ocupati)
+        if ocupati and not automat:
+            print("Așteaptă agentul liber (banda de date): " + ", ".join(ocupati) + ".")
+
+        def atinge(nr):
+            # Și sarcinile care depind de una oprită așteaptă: altfel adauga le-ar trage după ele.
+            return nr in oprite or any(gata.get(dep) is True and atinge(dep) for dep in self.sarcina(nr).depinde)
+        tinute = [nr for nr in plan if atinge(nr)]
+        plan = [nr for nr in plan if nr not in tinute]
+        try:
+            self.noteaza_asteptarile_planului(gata, tinute, oprite, scriu + instalari, ocupati)
+        except (OSError, ValueError) as e:             # evidența așteptării nu oprește planificarea
+            print(f"Așteptările nu s-au notat: {e}", flush=True)
+        if plan:
+            self.adauga(plan, porneste=not automat)
+        return plan
+
+    def noteaza_asteptarile_planului(self, gata, tinute, oprite, tyto, ocupati):
+        """Sarcina 159: de ce nu pornesc acum lucrările din coadă (fără cele oprite la „De decis” și fără cele
+        care rulează): dependențele, limita agentului, Tyto deschis, agentul ocupat (banda de date)."""
+        acum = time.time()
+        for nr in self.numere_coada():
+            st = self.citeste_stare(nr)
+            if st.get("faza") in ("publicat", "neconfirmat", "in_lucru") or gata.get(nr) == "publicat":
+                continue
+            try:
+                s = self.sarcina(nr)
+            except ValueError:
+                continue
+            motiv = None
+            nepublicate = [dep for dep in s.depinde if self.citeste_stare(dep).get("faza") != "publicat"]
+            agent = st.get("lucrator") if st.get("inlocuit") else s.lucrator
+            if nr in tinute and nr in oprite and nr in tyto:
+                motiv = "Tyto deschis (scrie în date)"
+            elif nr in tinute and nr in ocupati:
+                ocupat = self.ocupantul_agentului(s.lucrator)
+                motiv = f"agentul {s.lucrator} lucrează la {ocupat}" if ocupat else f"agentul {s.lucrator} e ocupat"
+            elif nepublicate:
+                motiv = "dependențe: " + ", ".join(nepublicate)
+            elif st.get("reluare", 0) > acum or (self.la_limita(agent) and st.get("faza") != "produs"):
+                pana = max(st.get("reluare", 0), self.la_limita(agent) or 0)
+                motiv = f"limita lui {agent} (până la {ora_scurta(pana)})"
+            elif nr in tinute:
+                motiv = "o lucrare de care depinde e ținută"
+            if motiv:
+                self.noteaza_asteptarea(nr, motiv, acum)
+
+    def scrie_acum(self, nr):
+        """Pasul gata de pornire cere Tyto închis."""
+        s = self.sarcina(nr)
+        if self.scrie_in_date(s):
+            return True
+        stare = self.citeste_stare(nr)
+        if not s.pas_de_scriere or stare.get("faza") != "produs":
+            return False
+        if not s.baza_separata:
+            return True
+        copie = stare.get("copie_baza", {})
+        if not copie.get("fisiere"):
+            return False
+        diferenta = self.marcaj(nr).with_name(f"{copie['id']}.json")
+        try:
+            return bool(obiect(diferenta.read_text(encoding="utf-8")).get("fisiere"))
+        except (OSError, UnicodeError):
+            return False                  # pasul de import va pregăti sau va diagnostica predarea
+
+    def gata_de_pornire(self):
+        """(plan, gata): sarcinile din Coada/ fără rezultat publicat care pot porni acum, cele cu prioritate
+        întâi, și harta {nr: True/False/"publicat"} a celor cercetate (pentru dependențe)."""
+        acum = time.time()
+        gata = {}
+
+        def poate(nr, cale=()):
+            if nr in gata:
+                return gata[nr]
+            gata[nr] = False
+            st = self.citeste_stare(nr)
+            if st.get("faza") == "publicat":
+                gata[nr] = "publicat"
+                return gata[nr]
+            try:
+                s = self.sarcina(nr)
+            except ValueError:
+                return False
+            pilot = s.fisier.stem == PILOT_EXPLICATII
+            if nr in cale or (st.get("faza") in FAZE_OPRITE and (not pilot or "prag_pilot" in st)
+                              and not st.get("aprobare_in_asteptare")):
+                return False
+            if pilot:
+                gata[nr] = all(poate(dep, (*cale, nr)) for dep in s.depinde)
+                return gata[nr]
+            if st.get("reluare", 0) > acum:
+                return False
+            agent = st.get("lucrator") if st.get("inlocuit") else s.lucrator
+            # Pasul de scriere (faza „produs”) nu mai cheamă agentul: limita lui nu-l oprește.
+            if self.la_limita(agent) and st.get("faza") != "produs" and s.tip != "comparatie" and not (
+                    s.tip == "verificare" and not st.get("incercari") and "pachet" not in st
+                    and self.verificator_liber(s)):
+                return False
+            gata[nr] = all(poate(dep, (*cale, nr)) for dep in s.depinde)
+            return gata[nr]
+
+        plan = [nr for nr in self.numere_coada() if poate(nr) is True]
+        plan.sort(key=lambda nr: not self.sarcina(nr).prioritate)      # stabil: apoi după număr
+        return plan, gata
+
+    def porneste(self):
+        self.verifica_pauza()
+        trecut, mesaj = self.verifica_datele()
+        if trecut is False:
+            raise RuntimeError(f"Datele nu trec verificarea; nu pornesc nimic.\n{mesaj}")
+        self.stari.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # Sarcina 68 (defectul 4): după `opreste` (pause --all), benzile și veghea pornesc din nou și când nu e
+        # nicio sarcină gata; altfel ce intra mai târziu (ciorne, callbackul) stătea în grupuri pe pauză.
+        # Veghea, înaintea planificării: „De decis” (scris la adăugare) n-o mai vede lipsă degeaba.
+        with lacat(self.stari / "coada.lock"):
+            self.pregateste_grupuri(self.porneste_daemon())
+            self.pueue("start", "--all")
+            (self.stari / "automat").touch()
+            (self.stari / "panou-oprit").unlink(missing_ok=True)
+        self.asigura_veghe()
+        plan = self.planifica(automat=False)
+        print("Puse în coadă: " + (", ".join(plan) if plan else "nimic nou") + ".")
+        if self.asigura_panou():
+            print(f"Panoul de control: {ADRESA_PANOU}")
+        self.curata_copii_sigur()
+        self.stare()
+
+    def porneste_veghe(self, status=None):
+        status = status or self.porneste_daemon()
+        if "veghe" not in status["groups"]:
+            self.pueue("group", "add", "veghe")
+        if not any(j.get("label") == "veghe" and "Done" not in j["status"] for j in status["tasks"].values()):
+            job = shlex.join(["exec", *self.cli, "_veghe"])
+            self.pueue("add", "--group", "veghe", "--label", "veghe",
+                       "--working-directory", str(self.radacina), "--", job)
+        self.pueue("start", "--group", "veghe")
+
+    def veghe_la_zi(self, job):
+        """O veghe e pe codul de pe disc dacă a pornit după ultima schimbare a lui dirijor.py sau dacă s-a
+        repornit singură pe codul nou (veghe.json, scris de veghe la pornire). Una care așteaptă la rând
+        va porni oricum pe codul nou."""
+        status = job["status"]
+        rulare = status.get("Running") if isinstance(status, dict) else None
+        if not rulare:
+            return True
+        try:
+            # Pueue dă ora cu nanosecunde; fromisoformat (Python 3.9) primește cel mult microsecunde.
+            pornita = datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", rulare["start"])).timestamp()
+        except (KeyError, TypeError, ValueError):
+            pornita = 0
+        cod = SCRIPT.stat().st_mtime_ns
+        if pornita * 1e9 >= cod:
+            return True
+        info = obiect((self.stari / "veghe.json").read_text(encoding="utf-8")) \
+            if (self.stari / "veghe.json").is_file() else {}
+        return info.get("cod") == cod and isinstance(info.get("pid"), int) and proces_viu(info["pid"])
+
+    def asigura_veghe(self):
+        """Cât e pornit modul automat: exact o veghe, pe codul de pe disc. O veghe pornită înaintea ultimei
+        schimbări a lui dirijor.py (și care nu s-a repornit singură) e oprită și înlocuită. Rulează la
+        `porneste` și la sfârșitul fiecărei sarcini (callbackul Pueue, `_stare`)."""
+        if not (self.stari / "automat").exists() or (self.echipa / "PAUZA").is_file():
+            return
+        with lacat(self.stari / "veghe_pornire.lock"):
+            status = self.porneste_daemon()
+            vii = [j for j in status["tasks"].values() if j.get("label") == "veghe" and "Done" not in j["status"]]
+            vechi = [j for j in vii if not self.veghe_la_zi(j)]
+            if vechi:
+                ids = [str(j["id"]) for j in vechi]
+                print("Veghea rulează cod vechi; o înlocuiesc (Pueue #" + ", #".join(ids) + ").", flush=True)
+                self.pueue("kill", *ids)
+                for _ in range(50):
+                    status = json.loads(self.pueue("status", "--json"))
+                    if all("Done" in status["tasks"].get(i, {"status": {"Done": {}}})["status"] for i in ids):
+                        break
+                    time.sleep(0.2)
+                else:
+                    raise RuntimeError("Veghea veche nu s-a oprit după kill; încerc la sfârșitul sarcinii următoare.")
+            if vechi or not vii:
+                self.porneste_veghe(status)
+            elif (status["groups"].get("veghe", {}).get("status") == "Paused"
+                  or any("Paused" in j["status"] for j in vii)):
+                # Sarcina 68 (defectul 4): o veghe pe pauză (după `opreste`) nu e „la zi”: pornește din nou.
+                self.pueue("start", "--group", "veghe")
+
+    def cod_nou_pe_disc(self, cod):
+        """Semnătura nouă a lui dirijor.py, dacă s-a schimbat față de `cod`, nu mai e scris de cel puțin 2 s și
+        se compilează; altfel None (veghea rămâne pe codul ei până la o versiune bună)."""
+        try:
+            st = SCRIPT.stat()
+            if st.st_mtime_ns == cod or time.time() - st.st_mtime < 2:
+                return None
+            compile(SCRIPT.read_bytes(), str(SCRIPT), "exec")
+        except (OSError, SyntaxError, ValueError) as e:
+            if not isinstance(e, OSError):
+                print(f"Veghe: dirijor.py nou nu se compilează ({e}); rămân pe codul vechi.", flush=True)
+            return None
+        eroare = eroare_la_incarcare(SCRIPT)
+        if eroare:
+            print(f"Veghe: dirijor.py nou nu se încarcă ({eroare}); rămân pe codul vechi.", flush=True)
+            return None
+        return st.st_mtime_ns
+
+    def veghe(self):
+        """Verificarea periodică: ia sarcinile noi și pe cele ieșite din limită, cât e pornit modul automat.
+        Când dirijor.py se schimbă pe disc, veghea se repornește pe loc pe codul nou (exec, același job Pueue).
+        Sarcina 68 (defectul 7): nicio eroare a unei treceri și niciun dirijor.py lipsă o clipă (checkout, rebase)
+        nu o mai opresc; dacă moare totuși, lipsa ei apare la „De decis” și în panou."""
+        try:
+            cod = SCRIPT.stat().st_mtime_ns
+        except OSError:
+            cod = None
+        if self.stari.is_dir():
+            scrie(self.stari / "veghe.json", json.dumps({"pid": os.getpid(), "cod": cod, "pornita": time.time()})
+                  + "\n")
+        respins = None
+        while (self.stari / "automat").exists():
+            try:
+                with lacat(self.stari / "veghe.lock"):
+                    gata = self.recupereaza_importul_intrerupt()
+                    if gata:
+                        # Sarcina 160: veghea nu mai rotește jurnalul (doar la cerere); face doar commitul rămas al
+                        # unei rotiri și pune înapoi ce s-a scris într-un jurnal vechi.
+                        try:
+                            self.roteste_la_veghe()
+                        except Exception as e:          # nu oprește trecerea
+                            print(f"Veghe (jurnal): {type(e).__name__}: {e}", flush=True)
+                        self.planifica()
+                        if self.config.is_file():
+                            self.urmareste_repausul(self.stare_daemon())
+                if gata:
+                    self.urmareste_agentii_liberi()
+                    self.asigura_panou()
+            except Exception as e:                  # veghea trăiește; eroarea rămâne în jurnalul jobului
+                print(f"Veghe: {type(e).__name__}: {e}", flush=True)
+            termen = time.time() + VEGHE
+            while (ramas := termen - time.time()) > 0:
+                time.sleep(min(PAS_VEGHE, ramas))
+                try:
+                    st = SCRIPT.stat()
+                except OSError:
+                    continue                         # lipsește o clipă: rămân pe codul meu
+                if st.st_mtime_ns in (cod, respins):
+                    if self.import_pendinte():
+                        break
+                    continue
+                nou = self.cod_nou_pe_disc(cod)
+                if nou is None:
+                    if time.time() - st.st_mtime >= 2:
+                        respins = st.st_mtime_ns     # nu se compilează sau nu se încarcă: nu reîncerc aceeași
+                    continue
+                print("Veghe: dirijor.py s-a schimbat; repornesc pe codul nou.", flush=True)
+                sys.stdout.flush()
+                os.execv(sys.executable, [sys.executable, str(SCRIPT), "--dosar", str(self.radacina), "_veghe"])
+
+    # --- Rotirea jurnalului (sarcina 154) -------------------------------------------------------
+    def stare_jurnal(self):
+        """Ce știe dirijorul despre rotire (Coada/stare/jurnal.json): {zi, ultima, commit_restant, esuat}."""
+        cale = self.stari / "jurnal.json"
+        try:
+            return obiect(cale.read_text(encoding="utf-8")) if cale.is_file() else {}
+        except OSError:
+            return {}
+
+    def salveaza_stare_jurnal(self, st):
+        self.stari.mkdir(mode=0o700, parents=True, exist_ok=True)
+        scrie(self.stari / "jurnal.json", json.dumps(st, ensure_ascii=False, indent=1) + "\n")
+
+    def ocupat_pentru_jurnal(self):
+        """De ce nu se rotește jurnalul acum (o sarcină rulează sau e gata să pornească), sau None. Agenții scriu
+        raportul în jurnal fără vreun lacăt comun, deci rotirea așteaptă să nu lucreze nimeni."""
+        for agent, _ in AGENTI:
+            if self.agent_ocupat(agent):
+                return f"{agent} lucrează la o sarcină"
+        if self.ocupant_date():
+            return "banda de date e ocupată"
+        if self.coada.is_dir():
+            for nr in self.numere_coada():
+                if self.lucru_tinut(nr):
+                    return f"sarcina {nr} rulează"
+        if self.config.is_file():
+            try:
+                date = self.stare_daemon()
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
+                return f"starea cozii nu se poate citi ({' '.join(str(e).split())[:160]})"
+            grupuri = date.get("groups") or {}
+            for j in (date.get("tasks") or {}).values():
+                fel = j.get("status") or {}
+                if j.get("label") == "veghe":
+                    continue
+                if "Running" in fel or "Locked" in fel:
+                    return f"rulează jobul „{j.get('label')}”"
+                if ("Queued" in fel and grupuri.get(j.get("group", "default"), {}).get("status") != "Paused"
+                        and not self.job_fara_rost(j.get("label"))):
+                    return f"jobul „{j.get('label')}” e gata să pornească"
+        return None
+
+    def scrie_arhiva(self, cale, continut):
+        """Scrierea atomică a unei arhive lunare (separată, ca probele să poată strica scrierea)."""
+        scrie_binar(cale, continut)
+
+    def roteste_jurnalul(self, acum=None, proba=False):
+        """Mută intrările din Echipa/Jurnal.md mai vechi de JURNAL_ZILE zile (după data și ora din titlu) în
+        Echipa/Jurnal_arhiva/AAAA-LL.md. Întâi scrie și recitește arhiva, abia apoi scoate din jurnal: o oprire la
+        mijloc lasă o intrare în ambele, niciodată în niciunul (rotirea următoare nu o dublează). Renunță fără
+        urmă dacă rulează o sarcină sau dacă jurnalul se schimbă cât lucrează. Jurnalul vechi nu se șterge: rămâne
+        în Coada/stare/jurnal-vechi/, iar ce scrie cineva în el după înlocuire se pune înapoi (sarcina 157).
+        `proba`: doar spune ce ar muta. Întoarce {rezultat: rotit/nimic/renuntat/esuat/proba, motiv, mutate,
+        dubluri, luni, recuperate}.
+        Sarcina 160: rotirea e doar la cerere (panoul, MCP, Terminal) și refuză și când Jurnal.md s-a schimbat în
+        ultimele JURNAL_LINISTE secunde. Jurnalele vechi rămase de la rotirile dinainte se șterg doar după o rotire
+        reușită, care întâi a recuperat din ele."""
+        acum = acum or datetime.now()
+        self.stari.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with lacat_liber(self.stari / "jurnal.lock") as liber:
+            if not liber:
+                return {"rezultat": "renuntat", "motiv": "altă rotire a jurnalului rulează"}
+            recuperate, problema = [], None
+            vechi = []
+            if not proba:
+                motiv = self.jurnal_schimbat_de_curand()
+                if motiv:
+                    return {"rezultat": "renuntat", "motiv": motiv}
+                dosar_vechi = self.stari / JURNAL_VECHI
+                vechi = sorted(p.stem for p in dosar_vechi.glob("*.json")) if dosar_vechi.is_dir() else []
+                problema = self._recupereaza_jurnalele_vechi(recuperate)
+            r = self._roteste_jurnalul(acum, proba, recuperate)
+            r["recuperate"] = recuperate
+            if problema and r["rezultat"] != "esuat":
+                r["problema"] = problema
+            if r["rezultat"] == "rotit" and vechi:
+                r["sterse"] = self._sterge_jurnalele_vechi(vechi)
+        if proba:
+            return r
+        st = self.stare_jurnal()
+        la = acum.isoformat(timespec="seconds")
+        if r["rezultat"] == "esuat" or r.get("problema"):
+            st["esuat"] = {"motiv": r["motiv"] if r["rezultat"] == "esuat" else r["problema"], "la": la}
+        if r["rezultat"] in ("esuat", "renuntat"):
+            if r["rezultat"] == "esuat" or r.get("problema"):
+                self.salveaza_stare_jurnal(st)
+            return r
+        if not r.get("problema"):
+            st.pop("esuat", None)
+        st["zi"] = acum.date().isoformat()
+        if r["rezultat"] == "rotit":
+            st["ultima_rotire"] = {"la": la, "mutate": r["mutate"], "dubluri": r["dubluri"], "luni": r["luni"],
+                                   "recuperate": len(r["recuperate"])}
+            st["commit_restant"] = r["mutate"]
+        self.salveaza_stare_jurnal(st)
+        if r["rezultat"] == "rotit":
+            r["commit"] = self.comite_jurnalul()
+        return r
+
+    # Jurnalele vechi (sarcina 157). Fiecare rotire lasă în Coada/stare/jurnal-vechi/ două fișiere: <id>.md, chiar
+    # fișierul scos de la cale (același inode, deci și scrierile întârziate ale celor care îl țineau deschis), și
+    # <id>.json: amprenta capului, amprentele intrărilor cunoscute, amprenta textului văzut ultima dată.
+    def _intrari_de_acum(self):
+        """Mulțimea intrărilor (textul exact) din Jurnal.md și din arhivele care se pot citi."""
+        jurnal = self.echipa / "Jurnal.md"
+        gasite = set()
+        try:
+            gasite.update(bucati_jurnal(jurnal.read_bytes().decode("utf-8", errors="surrogateescape"))[1])
+        except OSError:
+            pass
+        dosar = self.echipa / JURNAL_ARHIVA
+        if dosar.is_dir():
+            for cale in dosar.iterdir():
+                if ARHIVA_LUNA.fullmatch(cale.name) and cale.is_file():
+                    try:
+                        gasite.update(citeste_arhiva(cale.read_bytes())[1])
+                    except (OSError, ArhivaStricata):
+                        pass
+        return gasite
+
+    def _adauga_in_jurnal(self, intrari):
+        """Pune intrările la sfârșitul Jurnal.md (O_APPEND, ca un agent), fiecare după un rând gol, ca titlul ei
+        să rămână titlu."""
+        jurnal = self.echipa / "Jurnal.md"
+        fd = os.open(jurnal, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o644)
+        try:
+            marime = os.fstat(fd).st_size
+            final = os.pread(fd, 2, max(0, marime - 2)) if marime else b""
+            bucati = []
+            for x in intrari:
+                b = x.encode("utf-8", errors="surrogateescape")
+                if final:
+                    bucati.append(b"" if final.endswith(b"\n\n") else b"\n" if final.endswith(b"\n") else b"\n\n")
+                bucati.append(b)
+                final = (final + b)[-2:]
+            os.write(fd, b"".join(bucati))
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    def _recupereaza_jurnalele_vechi(self, recuperate):
+        """Trecerea prin Coada/stare/jurnal-vechi/: intrările noi (necunoscute la rotire) scrise între timp într-un
+        jurnal vechi și care nu sunt nici în Jurnal.md, nici în arhive, se adaugă la sfârșitul Jurnal.md. Ce s-a
+        recuperat intră în `recuperate` (titlurile). Întoarce o problemă de arătat la „De decis” sau None.
+        Se cheamă doar cu lacătul jurnalului ținut."""
+        dosar = self.stari / JURNAL_VECHI
+        if not dosar.is_dir():
+            return None
+        probleme = []
+        for meta_cale in sorted(dosar.glob("*.json")):
+            md = meta_cale.with_suffix(".md")
+            try:
+                meta = obiect(meta_cale.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as e:
+                probleme.append(f"{meta_cale.name} nu se poate citi ({e}); jurnalul vechi de lângă el e păstrat")
+                continue
+            if not md.is_file():
+                meta_cale.unlink(missing_ok=True)       # rotirea s-a oprit înainte să scrie jurnalul nou
+                continue
+            brut = md.read_bytes()
+            a = amprenta_text(brut)
+            if not meta.get("schimbat") and a == meta.get("nou"):
+                # Rotirea s-a oprit înainte de schimbul numelor: e doar jurnalul nou, nefolosit.
+                md.unlink()
+                meta_cale.unlink(missing_ok=True)
+                continue
+            if a == meta.get("amprenta"):
+                continue                             # sarcina 160: se șterge doar la următoarea rotire reușită
+            rel = self.cale_echipa(md)
+            text = brut.decode("utf-8", errors="surrogateescape")
+            cap, intrari = bucati_jurnal(text)
+            if amprenta_text(cap.encode("utf-8", errors="surrogateescape")) != meta.get("cap") and not meta.get(
+                    "cap_semnalat"):
+                probleme.append(f"cineva a schimbat capul jurnalului în fișierul vechi (`{rel}`, păstrat); "
+                                "schimbarea nu e în Jurnal.md")
+                meta["cap_semnalat"] = meta["pastreaza"] = True
+            cunoscute = set(meta.get("cunoscute") or [])
+            def ch(x):
+                return amprenta_text(cheie_intrare(x).encode("utf-8", errors="surrogateescape"))
+            noi = [x for x in intrari if ch(x) not in cunoscute]
+            if noi:
+                de_acum = {cheie_intrare(x) for x in self._intrari_de_acum()}
+                de_pus = []
+                for x in noi:
+                    if cheie_intrare(x) not in de_acum and cheie_intrare(x) not in {cheie_intrare(y) for y in de_pus}:
+                        de_pus.append(x)
+                if de_pus:
+                    self._adauga_in_jurnal(de_pus)
+                    recuperate.extend(x.split("\n", 1)[0] for x in de_pus)
+                    print(f"Jurnal: {scrise_puse(len(de_pus))} în jurnalul vechi (`{rel}`) după înlocuire, "
+                          "acum în Jurnal.md.", flush=True)
+                cunoscute.update(ch(x) for x in noi)
+            meta.update(cunoscute=sorted(cunoscute), amprenta=a, vazut=time.time())
+            scrie(meta_cale, json.dumps(meta, ensure_ascii=False) + "\n")
+        return "; ".join(probleme) or None
+
+    def jurnal_schimbat_de_curand(self):
+        """Sarcina 160: motivul refuzului dacă Jurnal.md s-a schimbat în ultimele JURNAL_LINISTE secunde (un agent
+        poate fi chiar în mijlocul raportului), altfel None."""
+        try:
+            vechime = time.time() - (self.echipa / "Jurnal.md").stat().st_mtime
+        except OSError:
+            return None
+        if vechime >= JURNAL_LINISTE:
+            return None
+        return (f"Jurnal.md s-a schimbat acum {max(0, round(vechime))} s; un agent poate scrie încă în el. "
+                f"Încearcă după {round(JURNAL_LINISTE / 60) or 1} minute de liniște")
+
+    def _sterge_jurnalele_vechi(self, ids):
+        """După o rotire reușită (sarcina 160): șterge jurnalele vechi `ids` (cele de dinaintea ei), din care
+        tocmai s-a recuperat. Rămân cele marcate de păstrat și cele scrise între timp (le ia recuperarea
+        următoare). Întoarce câte s-au șters."""
+        dosar = self.stari / JURNAL_VECHI
+        sterse = 0
+        for ident in ids:
+            meta_cale, md = dosar / f"{ident}.json", dosar / f"{ident}.md"
+            try:
+                meta = obiect(meta_cale.read_text(encoding="utf-8"))
+                if meta.get("pastreaza"):
+                    continue
+                if md.is_file() and amprenta_text(md.read_bytes()) != meta.get("amprenta"):
+                    continue
+                md.unlink(missing_ok=True)
+                meta_cale.unlink(missing_ok=True)
+                sterse += 1
+            except (OSError, ValueError):
+                continue
+        return sterse
+
+    def jurnale_vechi_neprivite(self, dupa=900):
+        """Jurnalele vechi schimbate de cel puțin `dupa` secunde, pe care încă nu le-a recuperat nimeni (veghea
+        oprită): pentru „De decis”."""
+        dosar = self.stari / JURNAL_VECHI
+        gasite = []
+        if not dosar.is_dir():
+            return gasite
+        for meta_cale in dosar.glob("*.json"):
+            md = meta_cale.with_suffix(".md")
+            try:
+                meta = obiect(meta_cale.read_text(encoding="utf-8"))
+                s = md.stat()
+                if (meta.get("schimbat") and time.time() - s.st_mtime >= dupa
+                        and amprenta_text(md.read_bytes()) != meta.get("amprenta")):
+                    gasite.append(self.cale_echipa(md))
+            except (OSError, ValueError):
+                continue
+        return sorted(gasite)
+
+    def _roteste_jurnalul(self, acum, proba, recuperate):
+        jurnal = self.echipa / "Jurnal.md"
+        dosar_arhiva = self.echipa / JURNAL_ARHIVA
+        prag = acum - timedelta(days=JURNAL_ZILE)
+
+        def renuntat(motiv):
+            return {"rezultat": "renuntat", "motiv": motiv}
+
+        def esuat(motiv):
+            return {"rezultat": "esuat", "motiv": motiv}
+
+        if not proba:
+            motiv = self.ocupat_pentru_jurnal()
+            if motiv:
+                return renuntat(motiv)
+            # Fișierele temporare ale unei arhive scrise de o rotire oprită (le scrie numai rotirea, sub lacăt).
+            if dosar_arhiva.is_dir():
+                for p in dosar_arhiva.glob(".*.tmp"):
+                    p.unlink(missing_ok=True)
+        try:
+            fd = os.open(jurnal, os.O_RDONLY)
+        except FileNotFoundError:
+            return {"rezultat": "nimic", "motiv": "jurnalul nu există", "mutate": 0, "dubluri": 0, "luni": []}
+        try:
+            citit = os.fstat(fd)
+            brut = continut_fd(fd)
+
+            def neschimbat():
+                """Jurnalul de la cale e tot cel citit: același fișier, aceeași mărime și oră, același conținut."""
+                try:
+                    s = os.stat(jurnal)
+                    if (s.st_ino, s.st_dev, s.st_size, s.st_mtime_ns) != (
+                            citit.st_ino, citit.st_dev, citit.st_size, citit.st_mtime_ns):
+                        return False
+                    return jurnal.read_bytes() == brut
+                except OSError:
+                    return False
+
+            try:
+                text = brut.decode("utf-8")
+            except UnicodeDecodeError as e:
+                return esuat(f"Jurnal.md nu e UTF-8 valid ({e}); nu l-am atins.")
+            cap, intrari = bucati_jurnal(text)
+            mutate = {}
+            for i, x in enumerate(intrari):
+                moment = mutabila(x, prag)
+                if moment is not None:
+                    mutate[i] = moment
+            nimic = {"rezultat": "nimic", "mutate": 0, "dubluri": 0, "luni": []}
+            if not mutate:
+                return nimic
+
+            # Arhivele de acum, verificate întregi (și păstrate, ca să se poată pune înapoi exact).
+            arhive = {}
+            if dosar_arhiva.is_dir():
+                for cale in sorted(dosar_arhiva.iterdir()):
+                    if not ARHIVA_LUNA.fullmatch(cale.name) or not cale.is_file():
+                        continue
+                    vechi = cale.read_bytes()
+                    try:
+                        cap_a, intrari_a = citeste_arhiva(vechi)
+                    except ArhivaStricata as e:
+                        return esuat(f"arhiva {cale.name} e stricată: {e}; n-am atins nimic.")
+                    arhive[cale.stem] = {"cale": cale, "vechi": vechi, "cap": cap_a, "intrari": intrari_a}
+
+            inainte = Counter(intrari)
+            for a in arhive.values():
+                inainte += Counter(a["intrari"])
+            total_inainte = len(intrari) + sum(len(a["intrari"]) for a in arhive.values())
+
+            # Planul: fiecare intrare mutată merge în arhiva lunii ei, dacă nu e deja acolo, exact (rotire oprită).
+            dubluri, noi = Counter(), {}
+            for i, moment in mutate.items():
+                luna = f"{moment:%Y-%m}"
+                a = arhive.setdefault(luna, {"cale": dosar_arhiva / f"{luna}.md", "vechi": None,
+                                             "cap": cap_arhiva(luna), "intrari": []})
+                ramase = a.setdefault("ramase", Counter(cheie_intrare(x) for x in a["intrari"]))
+                if ramase[cheie_intrare(intrari[i])] > 0:
+                    ramase[cheie_intrare(intrari[i])] -= 1
+                    dubluri[intrari[i]] += 1
+                else:
+                    noi.setdefault(luna, []).append((moment, intrari[i]))
+            for luna, adaugate in noi.items():
+                a = arhive[luna]
+                ordonate = [(moment_titlu(x.split("\n", 1)[0]) or datetime.min, j, x)
+                            for j, x in enumerate(a["intrari"])]
+                ordonate += [(moment, len(ordonate) + j, x) for j, (moment, x) in enumerate(adaugate)]
+                ordonate.sort(key=lambda t: (t[0], t[1]))
+                a["lista"] = [x for _, _, x in ordonate]
+                a["nou"] = text_arhiva(a["cap"], a["lista"]).encode("utf-8")
+            ramase_jurnal = [x for i, x in enumerate(intrari) if i not in mutate]
+            jurnal_nou = (cap + "".join(ramase_jurnal)).encode("utf-8")
+            luni = sorted(noi)
+            rezumat = {"mutate": len(mutate), "dubluri": sum(dubluri.values()), "luni": luni}
+
+            # Numărătoarea, întâi pe plan: fiecare text nou se recitește exact în intrările plănuite, iar jurnalul
+            # nou plus arhivele au exact intrările de dinainte, fără copiile care erau și în jurnal, și în arhivă.
+            asteptat = inainte - dubluri
+            if bucati_jurnal(jurnal_nou.decode("utf-8")) != (cap, ramase_jurnal):
+                return esuat("jurnalul nou nu se recitește în aceleași intrări; n-am scris nimic.")
+            dupa = Counter(ramase_jurnal)
+            for luna, a in arhive.items():
+                if "nou" in a:
+                    try:
+                        recitit = citeste_arhiva(a["nou"])
+                    except ArhivaStricata as e:
+                        recitit = e
+                    if recitit != (a["cap"], a["lista"]):
+                        return esuat(f"arhiva {luna}, plănuită, nu se recitește în aceleași intrări; n-am scris "
+                                     "nimic.")
+                    dupa += Counter(a["lista"])
+                else:
+                    dupa += Counter(a["intrari"])
+            if dupa != asteptat:
+                return esuat(f"numărătoarea planului nu iese (înainte {total_inainte} intrări, {rezumat['dubluri']} "
+                             f"dubluri, după ar fi {sum(dupa.values())}); n-am scris nimic.")
+            if proba:
+                return {"rezultat": "proba", **rezumat, "titluri": [intrari[i].split("\n", 1)[0] for i in mutate]}
+            if not neschimbat():
+                return renuntat("jurnalul s-a schimbat cât îl citeam")
+
+            # 1. Arhivele: scrise atomic și recitite. La orice problemă, puse înapoi cum erau.
+            scrise = []
+            dosar_nou = not dosar_arhiva.exists()
+
+            def inapoi_arhivele():
+                bune = True
+                for cale, vechi, nou in reversed(scrise):
+                    try:
+                        if cale.read_bytes() != nou:
+                            bune = False
+                            continue
+                        if vechi is None:
+                            cale.unlink()
+                        else:
+                            scrie_binar(cale, vechi)
+                    except OSError:
+                        bune = False
+                scrise.clear()
+                if dosar_nou:
+                    try:
+                        dosar_arhiva.rmdir()
+                    except OSError:
+                        pass
+                fsync_dosar(self.echipa)
+                return bune
+
+            def de_pe_disc():
+                """Intrările din arhivele de pe disc, fiecare arhivă verificată întreagă."""
+                c = Counter()
+                for p in sorted(dosar_arhiva.iterdir()):
+                    if ARHIVA_LUNA.fullmatch(p.name) and p.is_file():
+                        try:
+                            c += Counter(citeste_arhiva(p.read_bytes())[1])
+                        except ArhivaStricata as e:
+                            raise RuntimeError(f"arhiva {p.name}, recitită: {e}") from None
+                return c
+
+            try:
+                dosar_arhiva.mkdir(exist_ok=True)
+                for luna in luni:
+                    a = arhive[luna]
+                    self.scrie_arhiva(a["cale"], a["nou"])
+                    # Ce e acum pe disc e al rotirii (arhiva n-o scrie nimeni altcineva): se pune înapoi și dacă
+                    # scrierea a ieșit altfel decât planul.
+                    scrise.append((a["cale"], a["vechi"], a["cale"].read_bytes()))
+                fsync_dosar(dosar_arhiva)
+                fsync_dosar(self.echipa)
+                for luna, (cale, _, pe_disc) in zip(luni, scrise):
+                    if pe_disc != arhive[luna]["nou"]:
+                        raise RuntimeError(f"arhiva {cale.name}, recitită, nu e cea scrisă")
+                if Counter(ramase_jurnal) + de_pe_disc() != asteptat:
+                    raise RuntimeError(f"numărătoarea pe disc nu iese (înainte {total_inainte} intrări)")
+            except (OSError, RuntimeError) as e:
+                pus = inapoi_arhivele()
+                return esuat(f"{e}; arhivele " + ("sunt puse înapoi cum erau" if pus else
+                                                  "n-au putut fi puse toate înapoi") + ", jurnalul e neatins.")
+
+            # 2. Jurnalul nou se scrie în Coada/stare/jurnal-vechi/<id>.md, apoi își schimbă numele, atomic, cu
+            # Jurnal.md: fișierul de la cale (cel citit sau cel pus de un agent chiar atunci) ajunge la <id>.md, cu
+            # tot cu ce mai scrie cineva în el, și nu se pierde nimic. Doar dacă nu lucrează nimeni și fișierul e tot
+            # cel citit; altfel fără nicio urmă.
+            vechi_dosar = self.stari / JURNAL_VECHI
+            ident = f"{acum:%Y%m%d-%H%M%S}-{uuid4().hex[:8]}"
+            md, meta_cale = vechi_dosar / f"{ident}.md", vechi_dosar / f"{ident}.json"
+            meta = {"la": time.time(), "vazut": time.time(), "cap": amprenta_text(cap),
+                    "cunoscute": sorted({amprenta_text(cheie_intrare(x)) for x in intrari}), "amprenta": amprenta_text(brut),
+                    "nou": amprenta_text(jurnal_nou), "inode": citit.st_ino}
+
+            def fara_urma(rezultat):
+                md.unlink(missing_ok=True)
+                meta_cale.unlink(missing_ok=True)
+                inapoi_arhivele()
+                return rezultat
+
+            motiv = self.ocupat_pentru_jurnal()
+            if motiv or not neschimbat():
+                inapoi_arhivele()
+                return renuntat(motiv or "jurnalul s-a schimbat cât lucram")
+            try:
+                vechi_dosar.mkdir(mode=0o700, parents=True, exist_ok=True)
+                scrie(meta_cale, json.dumps(meta, ensure_ascii=False) + "\n")
+                with md.open("xb") as f:
+                    f.write(jurnal_nou)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.chmod(md, stat.S_IMODE(citit.st_mode))
+            except OSError as e:
+                return fara_urma(esuat(f"jurnalul nou nu s-a putut scrie ({e}); arhivele sunt puse înapoi."))
+            if not neschimbat():
+                return fara_urma(renuntat("jurnalul s-a schimbat cât lucram"))
+            try:
+                schimba_nume(md, jurnal)
+            except OSError as e:
+                if e.errno == errno.ENOENT:
+                    return fara_urma(renuntat("Jurnal.md a lipsit o clipă la înlocuire"))
+                return fara_urma(esuat(f"jurnalul nu s-a putut înlocui atomic ({e}); arhivele sunt puse înapoi, "
+                                       "jurnalul e neatins."))
+            fsync_dosar(self.echipa)
+            fsync_dosar(vechi_dosar)
+            try:
+                meta["schimbat"] = True
+                scrie(meta_cale, json.dumps(meta, ensure_ascii=False) + "\n")
+            except OSError:
+                pass                                 # amprenta „nou” diferă oricum: recuperarea îl tratează la fel
+
+            # 3. Urmărirea pe loc. Dacă între ultima verificare și schimb un agent a pus alt fișier la cale (scriere
+            # prin înlocuire), cel citit a rămas fără nume: ce are acum se păstrează ca alt jurnal vechi.
+            if JURNAL_URMARIRE > 0:
+                time.sleep(JURNAL_URMARIRE)
+            try:
+                s = os.stat(md)
+                if (s.st_dev, s.st_ino) != (citit.st_dev, citit.st_ino):
+                    al_citit = continut_fd(fd)
+                    if al_citit != brut:
+                        ident2 = f"{ident}-citit"
+                        scrie(vechi_dosar / f"{ident2}.json",
+                              json.dumps({**meta, "nou": None}, ensure_ascii=False) + "\n")
+                        scrie_binar(vechi_dosar / f"{ident2}.md", al_citit)
+            except OSError:
+                pass
+            problema = self._recupereaza_jurnalele_vechi(recuperate)
+
+            # 4. Verificarea finală, pe disc: fiecare intrare de dinainte e în jurnal sau într-o arhivă (ce au adăugat
+            # între timp agenții sau recuperarea e în plus și nu încurcă). Câteva încercări: un agent poate rescrie
+            # jurnalul chiar acum.
+            asteptat_chei = Counter()
+            for x, n in asteptat.items():
+                asteptat_chei[cheie_intrare(x)] += n
+            for incercare in range(3):
+                try:
+                    c = Counter(cheie_intrare(x) for x in bucati_jurnal(jurnal.read_bytes().decode("utf-8"))[1])
+                    for x, n in de_pe_disc().items():
+                        c[cheie_intrare(x)] += n
+                    lipsa = asteptat_chei - c
+                except (OSError, UnicodeDecodeError, RuntimeError) as e:
+                    lipsa = e
+                if not lipsa:
+                    break
+                time.sleep(0.2)
+            if lipsa:
+                try:
+                    meta = {**obiect(meta_cale.read_text(encoding="utf-8")), "pastreaza": True}
+                    scrie(meta_cale, json.dumps(meta, ensure_ascii=False) + "\n")
+                except (OSError, ValueError):
+                    pass
+                cate = (cate_intrari(sum(lipsa.values())) if isinstance(lipsa, Counter) else f"? ({lipsa})")
+                return esuat(f"după rotire lipsesc din jurnal și din arhive: {cate}; jurnalul de dinainte e păstrat "
+                             f"în `{self.cale_echipa(md)}`. Nu am pus nimic înapoi de la mine.")
+            r = {"rezultat": "rotit", **rezumat}
+            if problema:
+                r["problema"] = problema
+            return r
+        finally:
+            os.close(fd)
+
+    def comite_jurnalul(self):
+        """Commitul rotirii (Jurnal.md și Jurnal_arhiva/), dacă depozitul nu e în mijlocul altei operații; altfel
+        rămâne pentru trecerea următoare a veghei. Nu trimite nimic la „De decis”. Întoarce ce s-a întâmplat."""
+        st = self.stare_jurnal()
+        if not st.get("commit_restant"):
+            return "nimic de comis"
+        mutate = st["commit_restant"]
+
+        def gata(text):
+            st.pop("commit_restant", None)
+            self.salveaza_stare_jurnal(st)
+            return text
+        r = comanda("git", "-C", str(self.echipa), "rev-parse", "--show-toplevel", timeout=60)
+        if r.returncode:
+            return gata("dosarul nu e în Git")
+        top = r.stdout.strip()
+        try:
+            operatie = operatie_git(top)
+            if operatie:
+                return f"amânat: depozitul e în mijlocul unei alte operații ({operatie})"
+            top_real, echipa = Path(top).resolve(), self.echipa.resolve()
+            cai = [(echipa / "Jurnal.md").relative_to(top_real).as_posix()]
+            if (echipa / JURNAL_ARHIVA).is_dir():
+                cai.append((echipa / JURNAL_ARHIVA).relative_to(top_real).as_posix())
+            git_depozit(top, "add", "-A", "--", *cai)
+            if not git_depozit(top, "diff", "--cached", "--name-only", "--", *cai).strip():
+                return gata("nimic de comis")
+            mesaj = (f"Rotirea jurnalului: {cate_intrari(mutate) if isinstance(mutate, int) else '? intrări'} "
+                     f"mai vechi de {JURNAL_ZILE} zile, mutate în Echipa/{JURNAL_ARHIVA}/")
+            git_depozit(top, "commit", "-q", "--only", "-m", mesaj, "--", *cai)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
+            return f"amânat: git a refuzat ({' '.join(str(e).split())[:300]})"
+        return gata("făcut")
+
+    def roteste_la_veghe(self, acum=None):
+        """Trecerea veghei. Sarcina 160 (decizia lui Andrei, 12.12, 18:14): veghea nu rotește niciodată jurnalul,
+        nici după o rotire de mână reușită; rotirea e doar la cerere (`roteste-jurnalul`, panoul, MCP). Veghea face
+        doar commitul rămas al unei rotiri de mână și, la fiecare trecere (sarcina 157), pune înapoi în Jurnal.md
+        ce a scris cineva într-un jurnal vechi după înlocuire. Întoarce mereu None."""
+        if not (self.echipa / "Jurnal.md").is_file():
+            return None
+        acum = acum or datetime.now()
+        if (self.stari / JURNAL_VECHI).is_dir():
+            with lacat_liber(self.stari / "jurnal.lock") as liber:
+                problema = self._recupereaza_jurnalele_vechi([]) if liber else None
+            if problema:
+                st = self.stare_jurnal()
+                st["esuat"] = {"motiv": problema, "la": acum.isoformat(timespec="seconds")}
+                self.salveaza_stare_jurnal(st)
+        st = self.stare_jurnal()
+        if st.get("esuat"):
+            return None
+        if st.get("commit_restant"):
+            print(f"Jurnal: commitul rotirii: {self.comite_jurnalul()}.", flush=True)
+        return None
+
+    @staticmethod
+    def text_rotire(r):
+        if r["rezultat"] == "rotit":
+            return (f"rotit: {cate_intrari(r['mutate'])} scoase din jurnal, în arhivă "
+                    f"({', '.join(r['luni']) or 'erau deja acolo'}"
+                    + (f"; {r['dubluri']} erau deja în arhivă și n-au fost dublate" if r["dubluri"] else "")
+                    + (f"; {scrise_puse(len(r['recuperate']))} între timp în jurnalul vechi, acum în Jurnal.md"
+                       if r.get("recuperate") else "")
+                    + (f"; {r['sterse']} jurnale vechi șterse după recuperare" if r.get("sterse") else "")
+                    + f"). Commit: {r.get('commit', '?')}."
+                    + (f" De controlat: {r['problema']}." if r.get("problema") else ""))
+        if r["rezultat"] == "proba":
+            return (f"proba: s-ar muta {cate_intrari(r['mutate'])} ({r['dubluri']} deja în arhivă), în "
+                    + (", ".join(r["luni"]) or "nicio arhivă nouă") + ":\n" + "\n".join(r["titluri"]))
+        if r["rezultat"] == "nimic":
+            return "nimic de mutat." + (f" ({scrise_puse(len(r['recuperate']))} în jurnalul vechi, acum în "
+                                        "Jurnal.md.)" if r.get("recuperate") else "")
+        if r["rezultat"] == "renuntat":
+            return f"nu s-a rotit acum: {r['motiv']}. Se poate încerca din nou mai târziu."
+        return f"oprit, fără commit: {r['motiv']}"
+
+    def arhiva_jurnalului(self):
+        """Pentru unealta MCP `jurnal`: (câte intrări sunt în arhive, în câte fișiere lunare)."""
+        dosar = self.echipa / JURNAL_ARHIVA
+        n, fisiere = 0, 0
+        if dosar.is_dir():
+            for cale in dosar.iterdir():
+                if ARHIVA_LUNA.fullmatch(cale.name) and cale.is_file():
+                    fisiere += 1
+                    brut = cale.read_bytes()
+                    try:
+                        n += len(citeste_arhiva(brut)[1])
+                    except ArhivaStricata:
+                        n += len(bucati_jurnal(brut.decode("utf-8", errors="replace"))[1])
+        return n, fisiere
+
+    # --- Copiile de lucru (sarcina 46) ---------------------------------------------------------
+    def git(self, *args, cwd=None):
+        return comanda("git", "-C", str(cwd or self.radacina), *args, timeout=120)
+
+    def copii_de_lucru(self):
+        """Worktree-urile sarcinilor ({nr, cale, ramura, head, blocat}) și ramura țintă: `main` (sarcina 68,
+        defectul 8: nu ramura pe care stă acum folderul principal), None dacă nu există. (None, None) dacă
+        lista nu se poate citi."""
+        try:
+            r = self.git("worktree", "list", "--porcelain")
+        except (OSError, subprocess.SubprocessError):
+            return None, None
+        if r.returncode:
+            return None, None
+        intrari, curenta = [], None
+        for linie in r.stdout.splitlines():
+            if linie.startswith("worktree "):
+                curenta = {"cale": Path(linie[9:])}
+                intrari.append(curenta)
+            elif curenta is None:
+                continue
+            elif linie.startswith("branch refs/heads/"):
+                curenta["ramura"] = linie[len("branch refs/heads/"):]
+            elif linie.startswith("HEAD "):
+                curenta["head"] = linie[5:]
+            elif linie == "locked" or linie.startswith("locked "):
+                curenta["blocat"] = linie[7:].strip() or "fără motiv"
+        if not intrari:
+            return [], None
+        copii = []
+        for w in intrari[1:]:
+            m = COPIE_SARCINA.fullmatch(w["cale"].name) or COPIE_SARCINA.fullmatch(w.get("ramura") or "")
+            if m:
+                copii.append({**w, "nr": m[1]})
+        try:
+            r = self.git("rev-parse", "--verify", "--quiet", f"refs/heads/{RAMURA_PRINCIPALA}")
+        except (OSError, subprocess.SubprocessError):
+            return copii, None
+        return copii, RAMURA_PRINCIPALA if r.returncode == 0 else None
+
+    def motiv_copie(self, w, tinta):
+        """"" dacă copia se poate șterge; None dacă e încă folosită sau dacă procesul nu are voie să scrie în
+        .git (sandboxul unui agent: s-ar șterge pe jumătate); altfel motivul pentru care rămâne."""
+        cale, ramura = w["cale"], w.get("ramura")
+        if w.get("blocat"):
+            m = re.search(r"\bpid (\d+)", w["blocat"])
+            if not m:
+                return f"e blocată („{w['blocat']}”)"
+            if proces_viu(int(m[1])):
+                return None                          # sesiunea care a făcut-o încă rulează
+        motiv = self.motiv_ramura(ramura or w.get("head", ""), tinta)
+        if motiv:
+            return motiv
+        if not cale.exists():
+            return ""
+        r = self.git("rev-parse", "--absolute-git-dir", cwd=cale)
+        if r.returncode:
+            return f"copia nu se poate citi ({r.stderr.strip()[:120]})"
+        proba = Path(r.stdout.strip()) / f".dirijor-{uuid4().hex}"
+        try:
+            proba.touch()
+            proba.unlink()
+        except OSError:
+            return None
+        r = self.git("status", "--porcelain", "-z", "--untracked-files=all", "--ignored", cwd=cale)
+        if r.returncode:
+            return f"starea copiei nu se poate citi ({r.stderr.strip()[:120]})"
+        # Fișierele șterse se recuperează din Git; cele ignorate sunt regenerabile, în afară de Lucru/; .claude/
+        # ține doar urmele sesiunii care a lucrat în copie. Sarcina 131: nici evidența RTK din copie (Lucru/rtk/)
+        # nu e lucru; totalul RTK se citește doar din folderul principal.
+        neduse = [x[3:] for x in filter(None, r.stdout.split("\0"))
+                  if not (x[:2] in (" D", "D ") or x[3:].startswith(".claude/")
+                          or (x[:2] == "!!" and (not x[3:].startswith("Lucru/")
+                                                 or x[3:].startswith(RTK_BAZA.rsplit("/", 1)[0] + "/"))))]
+        if neduse:
+            return (f"are {len(neduse)} {'fișier' if len(neduse) == 1 else 'fișiere'} neaduse pe `{tinta}` "
+                    f"(de exemplu `{neduse[0]}`)")
+        return ""
+
+    def motiv_ramura(self, ref, tinta):
+        """"" dacă munca ramurii (sau a commitului) `ref` e în ramura principală, altfel motivul."""
+        if not tinta:
+            return "ramura principală nu se poate afla"
+        r = self.git("merge-base", "--is-ancestor", ref, tinta)
+        if r.returncode == 1:
+            return self.continut_neadus(ref, tinta)
+        if r.returncode:
+            return f"git nu poate compara ramura cu `{tinta}` ({(r.stderr or r.stdout).strip()[:120]})"
+        return ""
+
+    def ramuri_ramase(self, copii):
+        """Sarcina 131: ramurile sarcinilor (`worktree-sarcina-N…`, `sarcina-N…`) fără copie de lucru: rămân după o
+        copie ștearsă de mână sau de altă unealtă. [{nr, ramura}]; [] dacă lista nu se poate citi."""
+        r = self.git("for-each-ref", "--format=%(refname:short)", "refs/heads/")
+        if r.returncode:
+            return []
+        luate = {w.get("ramura") for w in copii}
+        return [{"nr": m[1], "ramura": ramura} for ramura in r.stdout.split()
+                if ramura not in luate and (m := COPIE_SARCINA.fullmatch(ramura))]
+
+    def continut_neadus(self, ref, tinta):
+        """Pentru o ramură care nu e în ținta principală: "" dacă munca ei e totuși acolo (adusă prin
+        cherry-pick sau prin copiere), altfel motivul pentru care copia rămâne."""
+        eticheta = f"ramura `{ref if not re.fullmatch(r'[0-9a-f]{40}', ref) else ref[:10]}`"
+        r = self.git("cherry", tinta, ref)
+        if not r.returncode and not any(x.startswith("+") for x in r.stdout.splitlines()):
+            return ""                                # fiecare commit are un echivalent în țintă
+        r = self.git("merge-base", tinta, ref)
+        baza = r.stdout.strip()
+        if r.returncode or not baza:
+            return f"{eticheta} are lucru care nu e în `{tinta}` (baza comună nu se poate afla)"
+        r = self.git("diff", "--no-renames", "--name-only", "-z", baza, ref)
+        if r.returncode:
+            return f"git nu poate compara ramura cu `{tinta}` ({(r.stderr or r.stdout).strip()[:120]})"
+        schimbate = [x for x in r.stdout.split("\0") if x]
+        if not schimbate:
+            return ""
+        r = self.git("--literal-pathspecs", "diff", "--no-renames", "--name-only", "-z", tinta, ref, "--",
+                     *schimbate)
+        if r.returncode:
+            return f"git nu poate compara ramura cu `{tinta}` ({(r.stderr or r.stdout).strip()[:120]})"
+        diferite = [x for x in r.stdout.split("\0") if x]
+        if not diferite:
+            return ""                                # fiecare fișier schimbat e identic în țintă
+        return (f"{eticheta} are lucru care nu e în `{tinta}`: {len(diferite)} "
+                f"{'fișier diferă' if len(diferite) == 1 else 'fișiere diferă'} (de exemplu `{diferite[0]}`)")
+
+    def curata_copii(self):
+        """După o sarcină de cod publicată: șterge copia ei de lucru și ramura, dacă munca ramurii e deja în
+        ramura principală (ramura e în ea, fiecare commit are un echivalent acolo sau fiecare fișier schimbat e
+        identic acolo) și copia nu are lucru neadus. Altfel nu șterge nimic și scrie motivul în copii.json,
+        care ajunge la „De decis”."""
+        copii, tinta = self.copii_de_lucru()
+        lista = self.stari / "copii.json"
+        if copii is None:
+            # Sarcina 68 (defectul 8): fără lista Git, nu se rescrie nimic (avertismentele vechi rămân).
+            print("Dirijor: lista copiilor de lucru nu se poate citi din Git; nu schimb nimic.", flush=True)
+            return obiect(lista.read_text(encoding="utf-8")) if lista.is_file() else {}
+        vechi = obiect(lista.read_text(encoding="utf-8")) if lista.is_file() else {}
+        ramase = {}
+        for w in copii:
+            nr, cale, ramura = w["nr"], w["cale"], w.get("ramura")
+            if cale.resolve() == self.radacina.resolve() or self.citeste_stare(nr).get("faza") != "publicat":
+                continue
+            motiv = self.motiv_copie(w, tinta)
+            if motiv is None:
+                if nr in vechi:
+                    ramase[nr] = vechi[nr]               # sărită acum (încă folosită, .git nescriibil): rămâne
+                continue
+            if not motiv:
+                if cale.exists():
+                    r = self.git("worktree", "remove", "--force", *(["--force"] if w.get("blocat") else []),
+                                 str(cale))
+                else:
+                    r = self.git("worktree", "prune")
+                if r.returncode:
+                    motiv = f"git n-a putut-o șterge ({(r.stderr or r.stdout).strip()[:160]})"
+                elif ramura:
+                    # -D: motiv_copie a verificat că munca ramurii e în țintă, chiar adusă prin cherry-pick
+                    # sau copiere, când `branch -d` ar refuza-o.
+                    r = self.git("branch", "-D", ramura)
+                    if r.returncode:
+                        motiv = f"copia e ștearsă, dar ramura `{ramura}` nu ({r.stderr.strip()[:160]})"
+            if motiv:
+                ramase[nr] = {"cale": str(cale), "ramura": ramura, "motiv": motiv}
+            else:
+                print(f"Copia de lucru a sarcinii {nr} ștearsă: {cale}" + (f", ramura {ramura}." if ramura else "."),
+                      flush=True)
+        # Sarcina 131: și ramurile rămase fără copie, ale sarcinilor publicate, dacă munca lor e în ramura principală.
+        # Lista Git întreagă (cu folderul principal), ca să nu se atingă ramura pe care stă vreo copie.
+        r = self.git("worktree", "list", "--porcelain")
+        luate = [{"ramura": x[len("branch refs/heads/"):]} for x in r.stdout.splitlines()
+                 if x.startswith("branch refs/heads/")] if not r.returncode else None
+        for b in self.ramuri_ramase(luate) if luate is not None else ():
+            nr, ramura = b["nr"], b["ramura"]
+            if self.citeste_stare(nr).get("faza") != "publicat":
+                continue
+            motiv = self.motiv_ramura(ramura, tinta)
+            if not motiv:
+                r = self.git("branch", "-D", ramura)
+                if r.returncode:
+                    motiv = f"ramura `{ramura}` nu s-a putut șterge ({r.stderr.strip()[:160]})"
+            if motiv:
+                ramase.setdefault(nr, {"cale": "", "ramura": ramura, "motiv": motiv})
+            else:
+                print(f"Ramura rămasă a sarcinii {nr} ștearsă: {ramura}.", flush=True)
+        if self.stari.is_dir() and (ramase or lista.is_file()):
+            scrie(lista, json.dumps(ramase, ensure_ascii=False, indent=2) + "\n")
+        return ramase
+
+    def curata_copii_sigur(self):
+        try:
+            self.curata_copii()
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
+            print(f"Dirijor: curățarea copiilor de lucru a eșuat: {e}", file=sys.stderr, flush=True)
+
+    @contextmanager
+    def fara_rulare(self, nr):
+        dosar = self.marcaj(nr).parent
+        dosar.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with (dosar / "lucru.lock").open("a") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise RuntimeError(f"Sarcina {nr} rulează acum.") from None
+            yield
+
+    @staticmethod
+    def setari_tip(s):
+        """Setările din antet de care depinde pachetul sarcinii: (verificare, apis_local, productie)."""
+        return ([s.profil, s.numar, str(s.dosar)] if s.tip == "verificare" else None,
+                [s.text_ocr, s.pagini, str(s.dosar)] if s.tip == "apis-local" else None,
+                [s.sursa, s.pagini, s.profil, s.impartire, str(s.dosar)] if s.tip == "productie" else None)
+
+    def pachet_valabil(self, nr, stare):
+        """Sarcina 70: pachetul, șablonul și cheile fixate se păstrează la reluare doar dacă antetul are încă
+        aceleași setări și același lucrător ca la pregătirea lor (altfel noul verificator ar primi cheile oarbe
+        ale celui vechi, fără controlul furnizorului)."""
+        try:
+            s = self.sarcina(nr)
+        except (OSError, ValueError):
+            return False
+        salvate = (stare.get("verificare"), stare.get("apis_local"), stare.get("productie"))
+        # Cu un înlocuitor, `lucrator` e cel care a lucrat; la reluare pornește iar cel numit în antet.
+        return salvate == self.setari_tip(s) and stare.get("lucrator") == s.lucrator
+
+    def fara_scrieri_prin_tip(self, nr):
+        """Sarcina 146: o sarcină apis-local nu poate scrie, oricum ar fi fost salvată starea (134)."""
+        try:
+            return self.sarcina(nr).tip == "apis-local"
+        except (OSError, ValueError):
+            return False
+
+    def aproba(self, nr, motiv):
+        """Consemnează decizia asupra pragului afișat. Veghea o aplică la următoarea trecere."""
+        if not NUMAR.fullmatch(nr) or not motiv.strip() or len(motiv) > LIMITA_MOTIV:
+            raise ValueError(f"aprobă cere un număr de sarcină și un motiv de cel mult {LIMITA_MOTIV} de caractere.")
+        with self.fara_rulare(nr):
+            stare = self.citeste_stare(nr)
+            prag = stare.get("prag_pilot", {})
+            if self.fel_oprita(stare) != "aproba" or self.sarcina(nr).fisier.stem != PILOT_EXPLICATII:
+                raise ValueError(f"Sarcina {nr} nu așteaptă aprobarea unui prag.")
+            stare.setdefault("aprobari", {})[prag["fel"]] = {
+                "probe": prag["probe"], "motiv": motiv.strip(), "ora": time.time(),
+            }
+            stare["aprobare_in_asteptare"] = True
+            self.salveaza(nr, stare)
+        print(f"Aprobarea pentru sarcina {nr} a fost salvată. Veghea o aplică automat când coada merge.")
+
+    def prag_pilot(self, s, stare):
+        """Pragul din sarcina 82, evaluat local din verdict, consum și aprobările consemnate."""
+        randuri = []
+        for capitol in (3, 9):
+            cale = self.radacina / f"Lucru/explicatii-verificare/pascanu2005-c{capitol}.json"
+            lot = json.loads(cale.read_text(encoding="utf-8"))
+            if not isinstance(lot, list) or not lot or any(
+                not isinstance(r, dict) or type(r.get("trece")) is not bool or not isinstance(r.get("pica"), list)
+                or any(type(i) is not int or not 1 <= i <= 6 for i in r["pica"]) for r in lot
+            ):
+                raise ValueError(f"Verdicte incomplete sau nevalide în {cale.name}.")
+            randuri.extend(lot)
+        trec = sum(r["trece"] for r in randuri)
+        greseli = sum(1 in r["pica"] or 5 in r["pica"] for r in randuri)
+        probe = [trec, len(randuri), greseli]
+        aprobari = stare.setdefault("aprobari", {})
+        if (probe == [54, 72, 0] and self.citeste_stare("83").get("faza") == "publicat"
+                and not self.citeste_stare("83").get("inchisa")
+                and APROBARE_PILOT_0426 in s.fisier.read_text(encoding="utf-8")):
+            aprobari.setdefault("calitate", {"probe": probe, "motiv": APROBARE_PILOT_0426})
+        text = f"Au trecut {trec} din {len(randuri)} explicații. Greșeli de fapt: {greseli}."
+
+        def asteapta(fel, dovezi, motiv, permite_aprobare=True):
+            for camp in ("aprobare_in_asteptare", "eroare", "reluare"):
+                stare.pop(camp, None)
+            stare.update(faza="neconfirmat", motiv=motiv, fara_scrieri=True,
+                         prag_pilot={"fel": fel, "probe": dovezi, "aproba": permite_aprobare})
+            self.salveaza(s.nr, stare)
+            print(motiv, flush=True)
+            return 1
+
+        if (trec * 5 < len(randuri) * 4 or greseli > 2) and aprobari.get("calitate", {}).get("probe") != probe:
+            return asteapta("calitate", probe, f"Pilotul este sub prag. {text}")
+
+        pilot = Counter()
+        cale = self.echipa / "Consum.tsv"
+        if cale.is_file():
+            with cale.open(encoding="utf-8") as f:
+                for r in csv.DictReader(f, delimiter="\t"):
+                    nr = (r.get("sarcina") or "").partition("-")[0]
+                    if nr in ("80", "81", "83") and (r.get("tokeni") or "").isdigit():
+                        pilot[nr] += int(r["tokeni"])
+        if not (pilot["80"] and pilot["81"]):
+            return asteapta("consum", probe, "Lipsește consumul pilotului din Consum.tsv.", permite_aprobare=False)
+        estimat = 10 * sum(pilot.values())
+        date = self.date_agenti()
+        saptamana = date.get("cote", {}).get("claude", {}).get("saptamana") or {}
+        procent = saptamana.get("ramas")
+        if saptamana.get("reset") and saptamana["reset"] <= time.time():
+            procent = 100
+        tokeni = date.get("tokeni", {}).get("claude")
+        if tokeni is not None:
+            saptamana_consum = tokeni[1]
+        else:
+            coada = self.consum_coada()
+            saptamana_consum = coada[("claude", True)] + coada[("claude", False)]
+        if type(procent) not in (int, float) or not 0 <= procent <= 100 or saptamana_consum <= 0:
+            return asteapta("cota", probe, "Verifică sursa cotei săptămânale Claude și reia pragul.",
+                            permite_aprobare=False)
+        ramas = round(saptamana_consum * procent / 100)
+        text += (f" Consum estimat {tokeni_scurt(estimat)} de tokeni, cotă rămasă "
+                 f"{tokeni_scurt(ramas)} ({procent:g}%).")
+        dovezi = [*probe, estimat]
+        if estimat > ramas and aprobari.get("consum", {}).get("probe") != dovezi:
+            return asteapta("consum", dovezi, text + " Estimarea depășește cota rămasă.")
+
+        acum = time.time()
+        explicatie = " Capitolele pot porni."
+        rezultat = self.marcaj(s.nr).parent / "rezultat.md"
+        scrie(rezultat, f"{text}{explicatie}\n")
+        for camp in ("aprobare_in_asteptare", "prag_pilot", "motiv", "eroare", "reluare", "sesiune", "amanare"):
+            stare.pop(camp, None)
+        stare.update(faza="publicat", publicat_la=acum, terminat=acum, fara_scrieri=True,
+                     pentru_andrei=f"{text}{explicatie}")
+        self.salveaza(s.nr, stare)
+        print(text + explicatie, flush=True)
+        return 0
+
+    def reia(self, nr, forteaza=False, fara_commit=False):
+        self.verifica_pauza()
+        if not NUMAR.fullmatch(nr):
+            raise ValueError(f"Număr de sarcină nevalid: {nr}")
+        with self.fara_rulare(nr):
+            stare = self.citeste_stare(nr)
+            faza = stare.get("faza")
+            if fara_commit and not (faza == "neconfirmat" and stare.get("commit", {}).get("esuat")):
+                raise ValueError(f"Sarcina {nr} nu așteaptă o decizie despre commit.")
+            if faza == "publicat":
+                rezultat = self.marcaj(nr).parent / "rezultat.md"
+                text = rezultat.read_text(encoding="utf-8") if rezultat.is_file() else ""
+                s = self.sarcina(nr)
+                if not (forteaza and s.text_liber and not stare.get("inchisa") and not verdict_lucrator(text)[0]):
+                    raise ValueError(f"Sarcina {nr} are deja rezultat publicat.")
+                # Publicată înainte de regula „REZULTAT:” (11.12, sarcina 39): rezultatul vechi rămâne alături.
+                rezultat.rename(rezultat.with_name(f"rezultat-{stare.get('log', 'vechi').removesuffix('.log')}.md"))
+                stare.update(faza="neconfirmat", fara_scrieri=True,
+                             motiv="Publicată fără „REZULTAT: făcut”; redeschisă cu reia --forteaza.")
+                stare.pop("terminat", None)
+                faza = "neconfirmat"
+            if faza == "neconfirmat" and stare.get("commit", {}).get("esuat") and "rezultat" in stare:
+                # Lucrul și construirea sunt gata: se reia doar commitul (sarcina 58). --forteaza: cu fișierele
+                # deja modificate înainte (sau pe altă ramură); --fara-commit: publicată fără commit.
+                commit = stare["commit"]
+                commit.pop("esuat")
+                if forteaza:
+                    commit["cu_tot"] = True
+                if fara_commit:
+                    commit["sarit"] = True
+                for camp in ("motiv", "fara_scrieri", "amanare", "eroare"):
+                    stare.pop(camp, None)
+                stare["faza"] = "produs"
+                self.salveaza(nr, stare)
+                print(f"Sarcina {nr}: " + ("merge mai departe fără commit." if fara_commit else
+                                           "reiau commitul" + (", cu tot." if forteaza else ".")))
+                faza = "produs"
+            if faza == "neconfirmat" and stare.get("construire", {}).get("esuata") and "rezultat" in stare:
+                # Lucrul agentului e gata: se reia doar construirea (aplicațiile deja instalate nu se refac).
+                stare["construire"].pop("esuata")
+                for camp in ("motiv", "fara_scrieri", "amanare", "eroare"):
+                    stare.pop(camp, None)
+                stare["faza"] = "produs"
+                self.salveaza(nr, stare)
+                print(f"Sarcina {nr}: reiau construirea.")
+                faza = "produs"
+            if faza == "neconfirmat" and stare.get("pornire_esuata") and "rezultat" in stare:
+                # Sarcina 69: lucrul, construirea și commitul sunt gata. `reia`: doar proba de pornire, din nou;
+                # `reia --forteaza`: Andrei a văzut și publică totuși.
+                stare.pop("pornire_esuata")
+                if forteaza:
+                    stare["pornire_acceptata"] = True
+                else:
+                    stare.pop("capturi", None)
+                for camp in ("motiv", "fara_scrieri", "amanare", "eroare"):
+                    stare.pop(camp, None)
+                stare["faza"] = "produs"
+                self.salveaza(nr, stare)
+                print(f"Sarcina {nr}: " + ("se publică fără o probă de pornire reușită." if forteaza else
+                                           "reiau proba de pornire a aplicației."))
+                faza = "produs"
+            if faza == "neconfirmat" and forteaza and stare.get("doar_citire_picata") and "rezultat" in stare:
+                # Sarcina 159: Andrei a văzut ce a schimbat lucrarea „doar citire” și o publică totuși, fără un nou
+                # apel al agentului (commitul lui Codex își face mai departe controlul lui).
+                stare["doar_citire_acceptata"] = stare.pop("doar_citire_picata")
+                for camp in ("motiv", "fara_scrieri", "amanare", "eroare"):
+                    stare.pop(camp, None)
+                stare["faza"] = "produs"
+                self.salveaza(nr, stare)
+                print(f"Sarcina {nr}: se publică, cu schimbările văzute de Andrei.")
+                faza = "produs"
+            if faza == "neconfirmat" and forteaza and ("promovare" in stare or "aplicare" in stare
+                                                      or stare.get("paza_picata")):
+                # Sarcina 67: pasul de scriere s-a oprit nepublicat (întrerupt, neîncheiat sau cu datele picate).
+                # După controlul lui Andrei, se publică fără o nouă promovare sau aplicare. Sarcina 120: la fel
+                # o sarcină cu text liber oprită de paza datelor, fără un nou apel al agentului.
+                for camp in ("motiv", "fara_scrieri", "amanare", "eroare", "paza_picata"):
+                    stare.pop(camp, None)
+                stare["faza"] = "produs"
+                self.salveaza(nr, stare)
+                print(f"Sarcina {nr}: se publică fără o nouă scriere în date.")
+                faza = "produs"
+            if faza == "neconfirmat" and forteaza and "produs" in (stare.get("eroare", {}).get("faza"),
+                                                                   stare.get("oprita_de_andrei", {}).get("faza")):
+                # Sarcina 68: lucrul era gata când a picat publicarea; după control se reia doar publicarea.
+                # Sarcina 160: la fel când Andrei a oprit-o în timpul publicării.
+                for camp in ("motiv", "fara_scrieri", "amanare", "eroare", "oprita_de_andrei"):
+                    stare.pop(camp, None)
+                stare["faza"] = "produs"
+                self.salveaza(nr, stare)
+                print(f"Sarcina {nr}: reiau publicarea.")
+                faza = "produs"
+            if faza == "neconfirmat":
+                fara_scrieri = stare.get("fara_scrieri") or self.fara_scrieri_prin_tip(nr)
+                if not fara_scrieri and not forteaza:
+                    raise RuntimeError(
+                        f"Sarcina {nr} poate avea scrieri: {stare.get('motiv', '')}\nControlează jurnalul și "
+                        f"datele, apoi `dirijor.py reia {nr} --forteaza` (continuă sesiunea) sau "
+                        f"`dirijor.py inchide {nr} --motiv \"…\"`.")
+                for camp in ("faza", "motiv", "retrimiteri", "corectie", "fara_scrieri", "amanare", "reluare",
+                             "eroare", "oprita_de_andrei"):
+                    stare.pop(camp, None)
+                if fara_scrieri and "comparatie" in stare and (
+                        stare["comparatie"].get("setari") != setari_comparatie(self.sarcina(nr))):
+                    # Sarcina 120: comparația schimbată după pornire începe din nou (rezultatele vechi sunt ale
+                    # altor setări).
+                    stare.pop("comparatie")
+                if fara_scrieri and "pachet" in stare and not self.pachet_valabil(nr, stare):
+                    # Sarcina 70: setările sau lucrătorul s-au schimbat, deci pachetul se pregătește din nou.
+                    for camp in ("pachet", "sablon_verdicte", "chei_fixate"):
+                        stare.pop(camp, None)
+                if fara_scrieri:
+                    # Producția pornește din nou de la prima parte; pachetul rămâne (dacă e tot al ei).
+                    for camp in ("productie", "parti_gata", "parte", "corecturi", "probe", "proba"):
+                        stare.pop(camp, None)
+                if fara_scrieri:
+                    # Nimic de păstrat: pornește din nou, eventual cu alt lucrător sau efort din fișier.
+                    stare.pop("copie_baza", None)
+                    # Sarcina 184: lucrarea pornește într-o copie nouă (dosarele noi din Lucru/ trec întâi în cel real).
+                    self.inchide_copia(nr, stare)
+                    stare.pop("copie", None)
+                    stare["incercari_anterioare"] = stare.get("incercari_anterioare", []) + stare.pop("incercari", [])
+                    for camp in ("sesiune", "lucrator", "efort", "verificare", "apis_local", "inlocuit", "log",
+                                 "depozite_inainte", "cognito_inainte", "doar_citire", "doar_citire_rulare",
+                                 "atelier_inainte", "raport_comis", "raport_necomis"):
+                        stare.pop(camp, None)
+                if "pachet" in stare and not Path(stare["pachet"]).is_dir():
+                    for camp in ("pachet", "sablon_verdicte", "chei_fixate"):
+                        stare.pop(camp, None)
+                self.salveaza(nr, stare)
+                self.renunta_la_asteptare(nr)        # sarcina 159: ceasul așteptării pornește de la reluare
+                print(f"Sarcina {nr} pregătită pentru reluare.")
+        self.sarcina(nr)
+        self.adauga([nr])
+
+    def inchide(self, nr, motiv):
+        if not NUMAR.fullmatch(nr) or not motiv.strip():
+            raise ValueError("inchide cere un număr de sarcină și --motiv.")
+        with self.fara_rulare(nr):
+            stare = self.citeste_stare(nr)
+            if stare.get("faza") == "publicat":
+                print(f"Sarcina {nr} are deja rezultat publicat.")
+                return
+            stare.update(faza="publicat", inchisa=motiv.strip(), inchisa_la=time.time(), publicat_la=time.time())
+            titlu = self.titlu(nr)
+            if titlu != nr:
+                stare["titlu"] = titlu               # sarcina 132: numele rămâne și după ce fișierul ei pleacă
+            for camp in ("motiv", "amanare", "reluare", "rezultat"):
+                stare.pop(camp, None)
+            rezultat = self.marcaj(nr).parent / "rezultat.md"
+            if not rezultat.exists():
+                scrie(rezultat, f"Închisă fără rezultat din coadă: {motiv.strip()}\n")
+            self.salveaza(nr, stare)
+            self.renunta_la_asteptare(nr)
+        print(f"Sarcina {nr} închisă.")
+        self.curata_copii_sigur()
+        self.stare()
+
+    def ciorne(self):
+        """Ciornele din Coada/ciorne/: [{sarcina, nume, titlu}], în ordinea numerelor."""
+        rezultat = []
+        for f in (self.coada / "ciorne").glob("*.md"):
+            m = re.fullmatch(r"([0-9]+[a-z]?)-.+\.md", f.name)
+            if not m:
+                continue
+            try:
+                titlu = next((x[2:].strip() for x in f.read_text(encoding="utf-8").splitlines()
+                              if x.startswith("# ")), f.stem)
+            except OSError:
+                titlu = f.stem
+            rezultat.append({"sarcina": m[1], "nume": f.stem, "titlu": re.sub(r"^Sarcina [0-9]+[a-z]?: ", "", titlu)})
+        return sorted(rezultat, key=lambda x: cheie_nr(x["sarcina"]))
+
+    def ciorna(self, nr):
+        """Trece ciorna `nr` din Coada/ciorne/ în Coada/ (sarcina 47); cu pornirea automată, intră și la rând."""
+        if not NUMAR.fullmatch(nr):
+            raise ValueError(f"Număr de sarcină nevalid: {nr}")
+        gasite = list((self.coada / "ciorne").glob(f"{nr}-*.md"))
+        if len(gasite) != 1:
+            raise ValueError(f"Nu găsesc ciorna {nr} în Coada/ciorne/.")
+        if list(self.coada.glob(f"{nr}-*.md")):
+            raise ValueError(f"Sarcina {nr} există deja în coadă; ciorna rămâne pe loc.")
+        tinta = self.coada / gasite[0].name
+        gasite[0].rename(tinta)
+        try:
+            self.sarcina(nr)
+        except ValueError as e:
+            tinta.rename(gasite[0])
+            raise ValueError(f"Ciorna {nr} nu se poate citi ca sarcină ({e}); a rămas în ciorne.") from None
+        print(f"Ciorna {nr} a intrat în coadă.")
+        plan = self.planifica()
+        if plan:
+            print("Puse în coadă: " + ", ".join(plan) + ".")
+        elif not (self.stari / "automat").exists():
+            print("Coada e oprită: sarcina pornește când pornești coada.")
+        self.stare()
+
+    # --- Panoul de control (sarcina 47) --------------------------------------------------------
+    def panou_oprit(self):
+        return any((self.stari / nume).exists() for nume in ("panou-oprit", "servicii-oprite"))
+
+    def asigura_panou(self):
+        """Pornește panoul (`_panou`, proces separat) dacă nu rulează deja. Rulează la `porneste`, `panou`,
+        la sfârșitul fiecărei sarcini și din veghe. Panoul ține lacătul panou.lock cât trăiește."""
+        if os.environ.get("COGNITO_FARA_PANOU") or not self.stari.is_dir() or self.panou_oprit():
+            return False
+        with lacat_liber(self.stari / "panou.lock") as liber:
+            if not liber:
+                return False
+        with (self.stari / "panou.log").open("a") as log:
+            subprocess.Popen([*self.cli, "_panou"], cwd=self.radacina, stdin=subprocess.DEVNULL, stdout=log,
+                             stderr=subprocess.STDOUT, start_new_session=True)
+        return True
+
+    def asteapta_oprirea_panoului(self):
+        info = self.stari / "panou.json"
+        termen = time.monotonic() + 15
+        while True:
+            with lacat_liber(self.stari / "panou.lock") as liber:
+                if liber:
+                    info.unlink(missing_ok=True)
+                    return
+                try:
+                    # Apelul din panou trebuie să-i răspundă înainte ca panoul să se închidă.
+                    if json.loads(info.read_text())["pid"] == os.getppid():
+                        return
+                except (FileNotFoundError, ValueError, KeyError, TypeError):
+                    pass
+            if time.monotonic() >= termen:
+                raise RuntimeError(f"Panoul nu s-a oprit în 15 s. Vezi {self.stari / 'panou.log'}.")
+            time.sleep(0.1)
+
+    def porneste_punte(self, panou):
+        """Puntea MCP pentru Claude Desktop (sarcina 60): copia din ~/.cognito/ și socketul ei, servit de panou cu
+        codul din mcp_cognito.py. Doar pentru Cognito-ul adevărat sau când COGNITO_PUNTE o cere (probele cu
+        --dosar nu ating ~/.cognito/). Întoarce funcția de oprire sau None; un eșec nu oprește panoul."""
+        if self.radacina != COGNITO and not os.environ.get("COGNITO_PUNTE"):
+            return None
+        try:
+            sys.modules.setdefault("dirijor", sys.modules[__name__])   # mcp_cognito folosește acest modul
+            sys.path.insert(0, str(SCRIPT.parent))
+            import mcp_cognito
+            # Sarcina 118: panoul ține panou.lock, deci un socket găsit la mcp.sock e străin și se înlocuiește.
+            opreste = mcp_cognito.porneste_punte(panou, inlocuieste=True)
+        except (OSError, ImportError, SyntaxError, ValueError) as e:      # ValueError: UTF-8 stricat în ~/.cognito/
+            print(f"Panou: puntea MCP pentru Claude Desktop nu pornește: {e}", flush=True)
+            return None
+        print(f"Panou: puntea MCP ascultă în {mcp_cognito.dosar_punte_implicit()}", flush=True)
+        return opreste
+
+    @staticmethod
+    def semnatura_panou():
+        def mtime(f):
+            try:
+                return f.stat().st_mtime_ns
+            except OSError:                          # lipsă (sau dispărut între verificare și citire)
+                return None
+        return tuple(mtime(f) for f in FISIERE_PANOU)
+
+    @staticmethod
+    def cod_panou_bun():
+        """True dacă fișierele panoului se compilează, False dacă unul nu se compilează, None dacă unul e încă în
+        scriere (sub 2 s) sau lipsește dirijor.py."""
+        try:
+            fisiere = [f for f in FISIERE_PANOU if f.exists()]
+            if SCRIPT not in fisiere or time.time() - max(f.stat().st_mtime for f in fisiere) < 2:
+                return None
+            for f in fisiere:
+                compile(f.read_bytes(), str(f), "exec")
+        except OSError:
+            return None
+        except (SyntaxError, ValueError) as e:
+            print(f"Panou: codul nou nu se compilează ({e}); rămân pe codul vechi.", flush=True)
+            return False
+        eroare = eroare_la_incarcare(SCRIPT)
+        if eroare:
+            print(f"Panou: dirijor.py nou nu se încarcă ({eroare}); rămân pe codul vechi.", flush=True)
+            return False
+        return True
+
+    def panou(self):
+        """Serverul panoului: pagina și acțiunile, doar pe 127.0.0.1, plus puntea MCP pentru Claude Desktop.
+        La schimbarea codului se repornește cu același cod de acces."""
+        if not self.stari.is_dir():
+            return 0
+        with lacat_liber(self.stari / "panou.lock") as liber, ExitStack() as semnale:
+            if not liber:
+                print("Panoul rulează deja.", flush=True)
+                return 0
+            oprit = False
+
+            def la_semnal(_semnal, _cadru):
+                nonlocal oprit
+                oprit = True
+
+            for semnal in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+                semnale.callback(signal.signal, semnal, signal.signal(semnal, la_semnal))
+            info = self.stari / "panou.json"
+            info.unlink(missing_ok=True)   # nimeni nu mai ține lacătul panoului anterior
+            if oprit or self.panou_oprit():
+                return 0
+            cod = os.environ.pop("COGNITO_PANOU_COD", "") or secrets.token_urlsafe(24)
+            panou = Panou(self, cod, PORT_PANOU)
+            with ExitStack() as inchidere:
+                inchidere.callback(info.unlink, missing_ok=True)
+                try:
+                    server = ServerPanou((GAZDA_PANOU, PORT_PANOU), panou)
+                except OSError as e:
+                    print(f"Panoul nu poate asculta pe {GAZDA_PANOU}:{PORT_PANOU}: {e}", flush=True)
+                    return 1
+                inchidere.callback(server.server_close)
+                semnatura = self.semnatura_panou()
+                opreste_punte = self.porneste_punte(panou)
+                if opreste_punte:
+                    inchidere.callback(opreste_punte)
+                threading.Thread(target=server.serve_forever, daemon=True).start()
+                inchidere.callback(server.shutdown)
+                scrie(info, json.dumps({"pid": os.getpid(), "adresa": ADRESA_PANOU, "pornit": time.time()}) + "\n")
+                print(f"Panoul ascultă la {ADRESA_PANOU}", flush=True)
+                esecuri, verificat, respins = 0, 0.0, None
+                while True:
+                    termen = time.monotonic() + PAS_VEGHE
+                    while True:
+                        if oprit or (self.panou_oprit() and not panou.actiune.locked()):
+                            return 0
+                        ramas = termen - time.monotonic()
+                        if ramas <= 0:
+                            break
+                        time.sleep(min(0.2, ramas))
+                    pe_disc = self.semnatura_panou()
+                    bun = self.cod_panou_bun() if pe_disc not in (semnatura, respins) else None
+                    if bun is False:
+                        respins = pe_disc                # nu se compilează: rămân pe codul meu
+                    elif bun:
+                        print("Panou: dirijor.py s-a schimbat; repornesc pe codul nou.", flush=True)
+                        break
+                    if time.time() - verificat >= 60:
+                        verificat = time.time()
+                        try:
+                            self.pueue("status", "--json", timeout=5)
+                            esecuri = 0
+                        except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+                            esecuri = 0 if acces_pueue_refuzat(e) or self.pid_pueue_viu() else esecuri + 1
+                        if esecuri >= PANOU_FARA_COADA:
+                            print("Panou: daemonul Pueue nu mai răspunde; mă opresc.", flush=True)
+                            return 0
+            if not oprit and not self.panou_oprit():
+                os.execve(sys.executable, [*self.cli, "_panou"], {**os.environ, "COGNITO_PANOU_COD": cod})
+            return 0
+
+    def inregistreaza_consum(self, s, incercari, consum_vechi=None):
+        randuri = []
+        for incercare in incercari:
+            if "id" not in incercare:
+                continue
+            data = datetime.fromtimestamp(incercare["inceput"]).strftime("%Y-%m-%d %H:%M")
+            tokeni, apeluri = incercare["tokeni"], incercare.get("apeluri")
+            pe_apel = round(tokeni / apeluri) if type(tokeni) is int and type(apeluri) is int and apeluri else None
+            valori = (data, s.fisier.stem, incercare.get("lucrator", s.lucrator), incercare.get("efort", s.efort),
+                      tokeni,
+                      round(incercare["durata"] / 60, 3),
+                      *(incercare.get(camp) for camp in CAMPI_CONSUM),
+                      incercare["rezultat"], incercare["id"], apeluri, pe_apel, incercare.get("model"),
+                      incercare.get("ocoliri_rtk"),
+                      # Sarcina 159: așteptarea dinaintea rulării, în minute, și motivul ei.
+                      None if incercare.get("asteptare") is None else round(incercare["asteptare"] / 60, 3),
+                      None if "asteptare" not in incercare else " ".join(
+                          str(incercare.get("motiv_asteptare") or "").split()))
+            randuri.append("\t".join("?" if v is None else str(v) for v in valori))
+        if consum_vechi:
+            randuri.append(consum_vechi)
+        if not randuri:
+            return
+        with lacat(self.stari / "consum.lock"):
+            tsv = self.echipa / "Consum.tsv"
+            continut = tsv.read_text(encoding="utf-8") if tsv.exists() else ""
+            antet, *existente = continut.splitlines() or [COLOANE]
+            if antet not in (COLOANE, COLOANE_V5, COLOANE_V4, COLOANE_V3, COLOANE_V2, COLOANE_VECHI):
+                raise ValueError(f"Antet necunoscut în {tsv}.")
+            latime = len(COLOANE.split("\t"))
+            existente = [r + "\t" * (latime - len(r.split("\t"))) for r in existente if r]
+            id_uri = {r.split("\t")[COL_INCERCARE] for r in existente}
+            for rand in randuri:
+                campuri = rand.split("\t")
+                if len(campuri) == latime:
+                    if campuri[COL_INCERCARE] in id_uri:
+                        continue
+                    id_uri.add(campuri[COL_INCERCARE])
+                else:
+                    rand += "\t" * (latime - len(campuri))
+                    if rand in existente:
+                        continue
+                existente.append(rand)
+            actualizat = "\n".join([COLOANE, *existente]) + "\n"
+            if actualizat != continut:
+                scrie(tsv, actualizat)
+
+    # --- Construirea aplicațiilor (sarcina 46) --------------------------------------------------
+    def script_construire(self, aplicatie):
+        _, relativ, variabila = APLICATII[aplicatie]
+        return Path(os.environ.get(variabila) or (self.radacina / relativ)).resolve()
+
+    def construieste(self, s, stare):
+        """Construiește și instalează aplicațiile din „Construiește:”, după „REZULTAT: făcut”, cu Tyto și
+        Tyto nou închise și, la înlocuirea din /Applications, cu banda de date ținută (sarcina 46b).
+        None când toate sunt gata; altfel codul de ieșire al jobului (75: așteaptă Tyto
+        închis, iar veghea o reia; 1: scriptul a picat, sarcina merge la „De decis”)."""
+        dosar = self.marcaj(s.nr).parent
+        construire = stare.setdefault("construire", {})
+        gata = construire.setdefault("gata", [])
+
+        def asteapta(nume, tyto):
+            if not construire.get("asteapta"):
+                construire["asteapta"] = time.time()
+                self.salveaza(s.nr, stare)
+            print(f"{motiv_tyto(tyto)}. Instalarea lui {nume} așteaptă.", flush=True)
+            return 75
+
+        def picata(nume, cod, log):
+            coada = log.read_text(encoding="utf-8", errors="replace").splitlines()[-RANDURI_EROARE:]
+            construire["esuata"] = aplicatie
+            stare.update(faza="neconfirmat", fara_scrieri=True, motiv=(
+                f"Construirea lui {nume} a picat (cod {cod}); lucrul agentului e gata și nu se repetă. "
+                f"Ultimele rânduri: " + " | ".join(x.strip() for x in coada if x.strip())))
+            self.salveaza(s.nr, stare)
+            print(stare["motiv"] + f" Vezi {log}", flush=True)
+            return 1
+
+        for aplicatie in s.construieste:
+            if aplicatie in gata:
+                continue
+            nume = APLICATII[aplicatie][0]
+            if (tyto := tyto_deschis()) is not False:
+                return asteapta(nume, tyto)
+            if construire.pop("asteapta", None) is not None:
+                # Sarcina 69 (defectul 12): salvat acum, nu abia după instalare, ca panoul să nu mai ceară
+                # „Închide Tyto” cât se construiește.
+                self.salveaza(s.nr, stare)
+            script = self.script_construire(aplicatie)
+            log = dosar / f"construire-{aplicatie}.log"
+            # 1. Construirea, cu --fara-instalare: durează minute și nu atinge datele, deci nu ține banda de date.
+            print(f"Construiesc {nume}: {script}", flush=True)
+            with lacat(self.stari / "construire.lock"), log.open("w") as iesire:
+                try:
+                    r = subprocess.run([str(script), "--fara-instalare"], cwd=script.parent, stdout=iesire,
+                                       stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=mediu_lucrator(),
+                                       timeout=TIMP_CONSTRUIRE)
+                    cod = r.returncode
+                except (OSError, subprocess.SubprocessError) as e:
+                    print(f"Scriptul nu a pornit sau nu s-a terminat: {e}", file=iesire, flush=True)
+                    cod = None
+            construit = CONSTRUIT.findall(log.read_text(encoding="utf-8", errors="replace"))
+            if cod == 0 and not (construit and Path(construit[-1]).is_dir()):
+                with log.open("a") as iesire:
+                    print("Scriptul nu a spus ce a construit (rândul „construit: …app”).", file=iesire)
+                cod = "fără aplicație"
+            if cod != 0:
+                return picata(nume, cod, log)
+            # 2. Înlocuirea din /Applications așteaptă scrierile în date (Gemini, 11.12) și Tyto închis.
+            aplicatie_noua = Path(construit[-1])
+            tinta = Path(os.environ.get(VAR_APLICATII) or "/Applications") / aplicatie_noua.name
+            with self.banda_date(s.fisier.stem, f"instalare {nume}"):
+                if (tyto := tyto_deschis()) is not False:
+                    return asteapta(nume, tyto)
+                print(f"Instalez {nume}: {tinta}", flush=True)
+                with log.open("a") as iesire:
+                    try:
+                        # Ca în script: rm -rf, apoi ditto (păstrează semnătura și atributele pachetului).
+                        if tinta.is_symlink() or tinta.is_file():
+                            tinta.unlink()
+                        elif tinta.exists():
+                            shutil.rmtree(tinta)
+                        r = subprocess.run(["ditto", str(aplicatie_noua), str(tinta)], stdout=iesire,
+                                           stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=600)
+                        cod = r.returncode
+                    except (OSError, subprocess.SubprocessError) as e:
+                        print(f"Instalarea nu a reușit: {e}", file=iesire, flush=True)
+                        cod = None
+                    if cod == 0:
+                        print(f"instalat: {tinta}", file=iesire, flush=True)
+            if cod != 0:
+                return picata(nume, cod, log)
+            gata.append(aplicatie)
+            construire["la"] = time.time()
+            self.salveaza(s.nr, stare)
+            print(f"Instalat: {nume}.", flush=True)
+        return None
+
+    # --- Commitul și capturile aplicației (sarcina 58) -------------------------------------------
+    def depozite_aplicatii(self, s):
+        """Depozitele Git ale aplicațiilor din „Construiește:” (al folderului scriptului), fără dubluri."""
+        depozite = []
+        for aplicatie in s.construieste:
+            try:
+                r = comanda("git", "-C", str(self.script_construire(aplicatie).parent), "rev-parse",
+                            "--show-toplevel", timeout=60)
+            except (OSError, subprocess.SubprocessError):
+                continue
+            top = r.stdout.strip()
+            if r.returncode == 0 and top and top not in depozite:
+                depozite.append(top)
+        return depozite
+
+    def instantaneu_depozite(self, s):
+        """Starea depozitelor aplicațiilor înainte de agent: ce era deja modificat rămâne în afara commitului."""
+        inainte = {}
+        for top in self.depozite_aplicatii(s):
+            try:
+                inainte[top] = stare_depozit(top)
+            except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+                print(f"Starea depozitului {top} nu s-a putut citi: {e}", flush=True)
+        return inainte
+
+    def comite(self, s, stare):
+        """Commitul schimbărilor sarcinii în depozitele aplicațiilor, după construirea reușită. None: gata
+        (sau nimic de făcut); 1: nu se poate fără Andrei, sarcina merge la „De decis” (fel „commit”)."""
+        c = stare.setdefault("commit", {})
+        if c.get("sarit"):
+            return None
+        gata = c.setdefault("gata", {})
+        inainte_toate = stare.get("depozite_inainte")
+        cu_tot = c.get("cu_tot", False)
+        mesaj = f"{self.titlu(s.nr)} (sarcina {s.nr})"
+
+        def esuat(top, motiv, fisiere=()):
+            c["esuat"] = {"depozit": top, "motiv": motiv, "fisiere": list(fisiere)}
+            stare.update(faza="neconfirmat", fara_scrieri=True, motiv=(
+                f"Lucrul e gata și aplicația e construită, dar commitul în {top} nu s-a făcut: {motiv}"
+                + (" Fișiere în joc: " + ", ".join(fisiere) + "." if fisiere else "")))
+            self.salveaza(s.nr, stare)
+            print(stare["motiv"], flush=True)
+            return 1
+
+        for top in self.depozite_aplicatii(s):
+            if top in gata:
+                continue
+            try:
+                with lacat_publicare_git(top):
+                    operatie = operatie_git(top)
+                    if operatie:
+                        return esuat(top, f"depozitul e în mijlocul unei alte operații ({operatie}).")
+                    acum = stare_depozit(top)
+                    inainte = (inainte_toate or {}).get(top)
+                    if inainte is None:
+                        schimbate = sorted(acum["fisiere"])
+                        if schimbate and not cu_tot:
+                            return esuat(top, "starea dinainte de sarcină nu e cunoscută, deci nu se știe care "
+                                              "fișiere sunt ale ei.", schimbate)
+                    else:
+                        schimbate = sorted(f for f, h in acum["fisiere"].items() if inainte["fisiere"].get(f) != h)
+                        atinse = [f for f in schimbate if f in inainte["fisiere"]]
+                        if atinse and not cu_tot:
+                            return esuat(top, "unele fișiere schimbate de sarcină erau deja modificate înainte "
+                                              "de ea.", atinse)
+                        if acum["ramura"] != inainte["ramura"] and schimbate and not cu_tot:
+                            return esuat(top, f"depozitul e pe {acum['ramura']}, nu pe {inainte['ramura']}, "
+                                              "ca la pornirea sarcinii.")
+                    if not schimbate:
+                        print(f"Commit: nimic schimbat de sarcină în {top}.", flush=True)
+                        gata[top] = None
+                        self.salveaza(s.nr, stare)
+                        continue
+                    git_depozit(top, "add", "-A", "--", *schimbate)
+                    git_depozit(top, "commit", "-q", "--only", "-m", mesaj, "--", *schimbate)
+                    gata[top] = {"commit": git_depozit(top, "rev-parse", "HEAD").strip(), "fisiere": len(schimbate),
+                                 "ramura": acum["ramura"]}
+            except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+                return esuat(top, f"git a refuzat ({' '.join(str(e).split())}).")
+            self.salveaza(s.nr, stare)
+            print(f"Commit în {top} ({acum['ramura']}): {len(schimbate)} fișiere, „{mesaj}”.", flush=True)
+        c.pop("esuat", None)
+        self.salveaza(s.nr, stare)
+        return None
+
+    def permise_codex(self, s, top):
+        """Căile (față de rădăcina depozitului) pe care sarcina codex le poate schimba; cele cu „/” sunt dosare."""
+        try:
+            baza = Path(os.path.relpath(s.dosar.resolve(), Path(top).resolve())).as_posix()
+        except ValueError:
+            baza = "."
+        baza = "" if baza == "." else baza + "/"
+        # Sarcina 179: cu atelierul separat, jurnalul e în atelier; Echipa/Jurnal.md din alt depozit (Cognito, cu
+        # Echipa veche) nu mai e al sarcinii.
+        jurnal = PERMISE_CODEX if (not self.atelier or (s.dosar / PERMISE_CODEX[0]).resolve()
+                                   == (self.echipa / "Jurnal.md").resolve()) else ()
+        return tuple(baza + x for x in jurnal + s.fisiere)
+
+    def jurnal_in_depozit(self, top):
+        """Calea jurnalului echipei față de rădăcina depozitului `top`, sau None dacă jurnalul nu e în el."""
+        try:
+            return (self.echipa / "Jurnal.md").resolve().relative_to(Path(top).resolve()).as_posix()
+        except ValueError:
+            return None
+
+    # --- Copia de lucru a unei lucrări Codex și jurnalul (sarcina 184) ---------------------------------------
+    def lucreaza_in_copie(self, s, stare):
+        """O lucrare Codex cu text liber rulează în copia ei de Git. Rămân în
+        dosarul comun: lucrările cu date separate (au copia lor), cele care scriu în Sistem/ sau construiesc
+        aplicațiile (scrierile lor nu se pot aduce dintr-o copie) și cele pornite înainte în dosarul comun."""
+        if "copie" in stare:
+            return True
+        return (s.lucrator == "codex" and s.text_liber and not s.baza_separata and not s.scrie_sistem
+                and not s.construieste and not stare.get("incercari") and "cognito_inainte" not in stare)
+
+    @staticmethod
+    def dosar_in_copie(c):
+        """Dosarul sarcinii, în copie (copia e a întregului depozit; dosarul poate fi un subdosar)."""
+        return Path(c["cale"]) if c["rel"] == "." else Path(c["cale"]) / c["rel"]
+
+    def legaturi_ignorate(self, top, cale):
+        """În copie, fișierele și dosarele ignorate de Git din rădăcină și din Lucru/ (clonele, probele, Aplicatia/)
+        devin legături spre cele reale, ca toate căile din sarcini să meargă. Întoarce căile legate."""
+        legate = []
+        for sub in ("", "Lucru"):
+            real = top / sub
+            if not real.is_dir() or real.is_symlink() or (cale / sub).is_symlink():
+                continue
+            for x in sorted(real.iterdir()):
+                rel = (Path(sub) / x.name).as_posix()
+                tinta = cale / rel
+                if x.name == ".git" or tinta.exists() or tinta.is_symlink():
+                    continue
+                r = comanda("git", "-C", str(top), "check-ignore", "-q", "--", rel + ("/" if x.is_dir() else ""),
+                            timeout=60)
+                if r.returncode != 0:
+                    continue
+                tinta.parent.mkdir(parents=True, exist_ok=True)
+                tinta.symlink_to(x)
+                legate.append(rel)
+        return legate
+
+    def scrieri_in_copie(self, c):
+        """Dosarele reale în care Codex mai scrie, pe lângă copie: cele din Lucru/ legate (ignorate de Git)."""
+        top = Path(c["top"])
+        return [str((top / x).resolve()) for x in c.get("legate", ())
+                if x.startswith("Lucru/") and (top / x).is_dir() and not (top / x).is_symlink()]
+
+    def pregateste_copia_lucrarii(self, s, stare):
+        """Copia de Git a lucrării, făcută o singură dată (la reluare, aceeași): un worktree al depozitului dosarului
+        la HEAD, cu fișierele modificate sau noi din dosarul comun puse peste (copia pornește din aceeași stare),
+        cu legăturile spre ce e ignorat, cu jurnalul echipei de acum în `Echipa/Jurnal.md` și cu o copie a bazei.
+        Întoarce dosarul în care rulează agentul."""
+        c = stare.get("copie")
+        if c is None:
+            top = Path(git_depozit(s.dosar, "rev-parse", "--show-toplevel").strip())
+            rel = Path(os.path.relpath(s.dosar.resolve(), top.resolve())).as_posix()
+            cale = self.marcaj(s.nr).parent / COPIE_LUCRARE
+            if cale.exists() or cale.is_symlink():
+                self.sterge_copia({"cale": str(cale), "top": str(top), "legate": []})
+            baza = git_depozit(top, "rev-parse", "--verify", "HEAD").strip()
+            git_depozit(top, "worktree", "add", "--detach", "--quiet", str(cale), baza)
+            for f in stare_depozit(top)["fisiere"]:
+                sursa, tinta = top / f, cale / f
+                if sursa.is_symlink():
+                    tinta.parent.mkdir(parents=True, exist_ok=True)
+                    tinta.unlink(missing_ok=True)
+                    tinta.symlink_to(os.readlink(sursa))
+                elif sursa.is_file():
+                    tinta.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(sursa, tinta)
+                elif not sursa.exists() and (tinta.is_file() or tinta.is_symlink()):
+                    tinta.unlink()
+            legate = self.legaturi_ignorate(top, cale)
+            c = {"cale": str(cale), "top": str(top), "rel": rel, "baza": baza, "legate": legate}
+            jurnal = self.echipa / "Jurnal.md"
+            text = jurnal.read_bytes() if jurnal.is_file() else b""
+            scrie_binar(self.marcaj(s.nr).parent / JURNAL_COPIE, text)
+            tinta = self.dosar_in_copie(c) / "Echipa/Jurnal.md"
+            tinta.parent.mkdir(parents=True, exist_ok=True)
+            if tinta.is_symlink():
+                tinta.unlink()
+            scrie_binar(tinta, text)
+            baza_date = top / "Sistem/cognito.db"
+            if baza_date.is_file() and (cale / "Sistem").is_dir():
+                if (self.radacina / "Sistem/import_copie.py").is_file():
+                    self.comanda_copie("copiaza", baza_date, cale / "Sistem/cognito.db")
+                else:
+                    shutil.copy2(baza_date, cale / "Sistem/cognito.db")
+            c["inainte"] = stare_depozit(cale)
+            c["date"] = {f: amprenta_fisier(cale / f) for f in FISIERE_DATE}
+            stare["copie"] = c
+            self.salveaza(s.nr, stare)
+            print(f"Lucrarea rulează în copia ei de Git: {cale}", flush=True)
+        if not Path(c["cale"]).is_dir():
+            raise RuntimeError(f"Copia lucrării lipsește: {c['cale']}. Închide lucrarea sau reia-o de la capăt.")
+        return self.dosar_in_copie(c)
+
+    def nota_copie(self, s, c):
+        permise = ", ".join(f"`{x}`" for x in s.fisiere) or "niciun alt fișier"
+        atelier = (f" Echipa/ adevărată (coada, imaginile) e în atelier, la `{self.echipa}`: o citești, nu scrii în ea."
+                   if self.atelier else "")
+        return (f"\n\n---\n\nDirijorul: lucrezi în copia ta de Git a dosarului, `{self.dosar_in_copie(c)}`, nu în "
+                f"`{s.dosar}`. Ce schimbi în copie e al tău: la sfârșit dirijorul aduce în dosar doar fișierele din "
+                f"„Schimbă:” ({permise}) și raportul; orice altă schimbare din copie (și orice scriere în Sistem/, "
+                "Harta/, Materii/) oprește lucrarea la „De decis”. Raportul îl adaugi la sfârșitul `Echipa/Jurnal.md` "
+                "din copie, iar dirijorul îl trece în jurnalul echipei." + atelier + " Dosarele din `Lucru/` ignorate "
+                "de Git sunt cele reale (legături), deci ce scrii acolo rămâne; alte fișiere ignorate de Git rămân în "
+                "copie. `Sistem/cognito.db` e o copie, doar de citit. Commitul îl face dirijorul.\n")
+
+    def amprenta_la_pornire(self, c, f):
+        """Conținutul fișierului `f` (față de rădăcina depozitului) la pornirea copiei: cel pus peste HEAD, dacă era
+        modificat în dosarul comun, altfel cel din commitul de bază."""
+        inainte = c["inainte"]["fisiere"]
+        if f in inainte:
+            return inainte[f]
+        r = subprocess.run(["git", "-C", c["top"], "ls-tree", "-z", c["baza"], "--", f], capture_output=True,
+                           timeout=60, env={**os.environ, "GIT_LITERAL_PATHSPECS": "1"})
+        if r.returncode or not r.stdout:
+            return LIPSA
+        mod, _, obiect = r.stdout.split(b"\t", 1)[0].decode().split(" ")
+        continut = subprocess.run(["git", "-C", c["top"], "cat-file", "blob", obiect], capture_output=True,
+                                  timeout=60, check=True).stdout
+        if mod == "120000":
+            return "legatura:" + continut.decode("utf-8", errors="surrogateescape")
+        return hashlib.sha1(continut).hexdigest()
+
+    def schimbarile_copiei(self, c):
+        """Ce a schimbat lucrarea în copia ei, față de pornirea copiei: (fișiere, date). Fișierele sunt căi față de
+        rădăcina depozitului, fără jurnal (se mută separat), fără ce scrie dirijorul și fără urmele sesiunilor.
+        Un fișier modificat la pornire și adus înapoi la HEAD contează și el ca schimbat. `date`: baza copiei
+        scrisă (sau un jurnal WAL cu conținut lângă ea)."""
+        cale = Path(c["cale"])
+        head = git_depozit(cale, "rev-parse", "HEAD").strip()
+        if head != c["baza"]:
+            raise RuntimeError(f"HEAD-ul copiei s-a mutat ({head[:9]}, nu {c['baza'][:9]}), deci nu se mai poate "
+                               "compara cu pornirea")
+        acum = stare_depozit(cale)["fisiere"]
+        inainte = c["inainte"]["fisiere"]
+        prefix = "" if c["rel"] == "." else c["rel"] + "/"
+        jurnal = prefix + "Echipa/Jurnal.md"
+        afara = tuple(prefix + x for x in FARA_AMPRENTA) + (".claude/", prefix + ".claude/")
+        fisiere = sorted(f for f in set(acum) | set(inainte)
+                         if acum.get(f) != inainte.get(f) and f != jurnal and not f.startswith(afara))
+        date = []
+        if amprenta_fisier(cale / "Sistem/cognito.db") != (c.get("date") or {}).get("Sistem/cognito.db", LIPSA):
+            date.append("Sistem/cognito.db (copia bazei, scrisă)")
+        wal = cale / "Sistem/cognito.db-wal"
+        if wal.is_file() and wal.stat().st_size > 0:
+            date.append("Sistem/cognito.db-wal (copia bazei, scrisă)")
+        return fisiere, date
+
+    def schimbari_in_atelier(self, s, stare):
+        """Sarcina 184 (verificarea 182): o lucrare cu dosarul în afara atelierului nu scrie în atelier decât
+        raportul. Fișierele schimbate în atelier de la pornirea ei, în afara celor scrise de Octopus și de dirijor
+        (ATELIER_AL_ALTORA, FARA_AMPRENTA), o opresc, ca o scriere în Harta/. Ce au comis alții între timp nu mai
+        apare ca schimbat. Lista goală dacă nu e atelier sau dacă starea de la pornire lipsește."""
+        inainte = stare.get("atelier_inainte")
+        if not inainte:
+            return []
+        try:
+            acum = stare_depozit(inainte["top"])["fisiere"]
+        except (OSError, RuntimeError, subprocess.SubprocessError, KeyError) as e:
+            return [f"atelier: starea Git nu s-a putut citi ({' '.join(str(e).split())[:160]})"]
+        prefix = os.path.relpath(self.echipa.parent.resolve(), Path(inainte["top"]).resolve())
+        prefix = "" if prefix == "." else Path(prefix).as_posix() + "/"
+        ale_altora = tuple(prefix + x for x in FARA_AMPRENTA + ATELIER_AL_ALTORA)
+        return [f"atelier: {f}" for f, h in sorted(acum.items())
+                if inainte["fisiere"].get(f) != h and not f.startswith(ale_altora)]
+
+    def comite_copia(self, s, stare):
+        """Sarcina 184: aduce din copia lucrării, în dosarul comun, fișierele din „Schimbă:” și le comite (doar pe
+        ele). Lucrarea se oprește la „De decis” (fel „commit”) dacă a schimbat în copie altceva (cu Sistem/, Harta/,
+        Materii/ și baza), dacă a scris în atelier sau dacă un fișier de adus a fost schimbat între timp și în dosarul
+        comun (nu se suprascrie munca altcuiva). Ce au schimbat alții în dosarul comun nu contează: nu e în copie.
+        `reia --forteaza` aduce tot ce s-a schimbat în copie, fără datele copiei; `reia --fara-commit`, nimic."""
+        c, commit = stare["copie"], stare.setdefault("commit", {})
+        if commit.get("sarit"):
+            return None
+        gata = commit.setdefault("gata", {})
+        top = c["top"]
+        if top in gata:
+            return None
+        cu_tot = commit.get("cu_tot", False)
+        mesaj = f"{self.titlu(s.nr)} (sarcina {s.nr})"
+
+        def esuat(motiv, fisiere=()):
+            commit["esuat"] = {"depozit": top, "motiv": motiv, "fisiere": list(fisiere), "codex": True}
+            stare.update(faza="neconfirmat", fara_scrieri=True, motiv=(
+                f"Lucrul e gata, dar n-am adus din copie ({c['cale']}) în {top}: {motiv}"
+                + (" Fișiere în joc: " + ", ".join(fisiere[:8]) + ("…" if len(fisiere) > 8 else "") + "."
+                   if fisiere else "")))
+            self.salveaza(s.nr, stare)
+            print(stare["motiv"], flush=True)
+            return 1
+
+        try:
+            fisiere, date = self.schimbarile_copiei(c)
+            permise = self.permise_codex(s, top)
+
+            def permis(f):
+                return any(f == p or (p.endswith("/") and f.startswith(p)) for p in permise)
+
+            straine = [f for f in fisiere if not permis(f)] + date + self.schimbari_in_atelier(s, stare)
+            if straine and not cu_tot:
+                return esuat("lucrarea a schimbat și fișiere pe care nu le avea în „Schimbă:” (permise: "
+                             + (", ".join(permise) or "doar raportul") + ").", straine)
+            de_adus = fisiere if cu_tot else [f for f in fisiere if permis(f)]
+            with lacat_publicare_git(top):
+                operatie = operatie_git(top)
+                if operatie:
+                    return esuat(f"depozitul e în mijlocul unei alte operații ({operatie}).")
+                luate = [f for f in de_adus if amprenta_fisier(Path(top) / f) != self.amprenta_la_pornire(c, f)]
+                if luate and not cu_tot:
+                    return esuat("fișiere de adus au fost schimbate între timp și în dosarul comun; nu suprascriu munca "
+                                 "altcuiva.", luate)
+                if not de_adus:
+                    print(f"Commit: nimic de adus din copie în {top}.", flush=True)
+                    gata[top] = None
+                    self.salveaza(s.nr, stare)
+                    return None
+                for f in de_adus:
+                    sursa, tinta = Path(c["cale"]) / f, Path(top) / f
+                    if tinta.is_symlink() or tinta.is_file():
+                        if not (sursa.is_symlink() or sursa.is_file()):
+                            tinta.unlink()
+                    if sursa.is_symlink():
+                        tinta.parent.mkdir(parents=True, exist_ok=True)
+                        tinta.unlink(missing_ok=True)
+                        tinta.symlink_to(os.readlink(sursa))
+                    elif sursa.is_file():
+                        tinta.parent.mkdir(parents=True, exist_ok=True)
+                        temporar = tinta.with_name(f".{tinta.name}.{uuid4().hex}.tmp")
+                        shutil.copy2(sursa, temporar)
+                        temporar.replace(tinta)
+                for incercare in range(50):
+                    try:
+                        git_depozit(top, "add", "-A", "--", *de_adus)
+                        git_depozit(top, "commit", "-q", "--only", "-m", mesaj, "--", *de_adus)
+                        break
+                    except RuntimeError as e:
+                        # Un commit al altcuiva chiar acum (index.lock): se așteaptă, nu e o oprire.
+                        if "index.lock" not in str(e) or incercare == 49:
+                            raise
+                        time.sleep(0.2)
+                gata[top] = {"commit": git_depozit(top, "rev-parse", "HEAD").strip(), "fisiere": len(de_adus),
+                             "din_copie": True}
+        except (OSError, RuntimeError, subprocess.SubprocessError, KeyError, TypeError, ValueError) as e:
+            return esuat(f"git sau copia au refuzat ({' '.join(str(e).split())}).")
+        commit.pop("esuat", None)
+        self.salveaza(s.nr, stare)
+        print(f"Adus din copie și comis în {top}: {len(de_adus)} fișiere, „{mesaj}”.", flush=True)
+        return None
+
+    def muta_jurnalul_copiei(self, s, stare):
+        """Sarcina 184: intrările noi din jurnalul copiei (raportul lucrării) trec la sfârșitul jurnalului echipei,
+        sub lacătul jurnalului: după fiecare încercare încheiată (și la una oprită la „De decis”, ca Octopus să-i
+        citească raportul) și la publicare. Fiecare intrare trece o singură dată; ce era în jurnal la pornirea copiei
+        nu se mută (e deja în jurnal)."""
+        c = stare["copie"]
+        dosar = self.marcaj(s.nr).parent
+        inainte = (dosar / JURNAL_COPIE).read_bytes().decode("utf-8", errors="surrogateescape") \
+            if (dosar / JURNAL_COPIE).is_file() else ""
+        cale = self.dosar_in_copie(c) / "Echipa/Jurnal.md"
+        text = cale.read_bytes().decode("utf-8", errors="surrogateescape") \
+            if cale.is_file() and not cale.is_symlink() else inainte
+        if text.startswith(inainte):
+            # Cazul obișnuit: lucrarea a adăugat la sfârșit. Un început fără titlu de intrare primește unul, ca
+            # raportul să rămână o intrare a lui (altfel s-ar lipi de intrarea de deasupra).
+            cap, gasite = bucati_jurnal(text[len(inainte):].lstrip("\n"))
+            gasite = ([cap] if cap.strip() else []) + gasite
+        else:
+            vechi = Counter(cheie_intrare(x) for x in bucati_jurnal(inainte)[1])
+            gasite = []
+            for x in bucati_jurnal(text)[1]:
+                if vechi[cheie_intrare(x)] > 0:
+                    vechi[cheie_intrare(x)] -= 1
+                else:
+                    gasite.append(x)
+        mutate = c.setdefault("jurnal_brut", [])
+        noi = []
+        for x in gasite:
+            if cheie_intrare(x) in mutate:
+                continue
+            mutate.append(cheie_intrare(x))
+            noi.append(x if bucati_jurnal(x)[1] and not bucati_jurnal(x)[0].strip() else
+                       f"## {datetime.now():%Y-%m-%d %H:%M} — {s.lucrator.capitalize()} → Claude (Octopus): "
+                       f"sarcina {s.nr} (titlul l-a pus dirijorul)\n\n" + x)
+        self.stari.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with lacat(self.stari / "jurnal.lock"):
+            if noi:
+                self._adauga_in_jurnal(noi)
+            c["jurnal_mutat"] = c.get("jurnal_mutat", []) + [cheie_intrare(x) for x in noi]
+            self.salveaza(s.nr, stare)
+        if noi:
+            print(f"Raportul din copie a trecut în jurnal ({cate_intrari(len(noi))}).", flush=True)
+
+    def comite_raportul(self, s, stare):
+        """Sarcina 184: commitul raportului lucrării în Git-ul jurnalului (atelierul sau Cognito), la publicare, sub
+        lacătul jurnalului, oricare ar fi dosarul lucrării. Intră doar intrările ei (cele mutate din copie sau cele
+        al căror titlu o numește) și cele rămase necomise ale lucrărilor deja publicate; rapoartele altora rămân în
+        jurnal, necomise, și nu opresc nimic. Commitul nu atinge copia de lucru și nici ce au pus alții în index.
+        Întoarce commitul sau None."""
+        jurnal = self.echipa / "Jurnal.md"
+        if not jurnal.is_file():
+            return None
+        r = comanda("git", "-C", str(self.echipa), "rev-parse", "--show-toplevel", timeout=60)
+        if r.returncode or not r.stdout.strip():
+            return None
+        top = r.stdout.strip()
+        rel = self.jurnal_in_depozit(top)
+        if rel is None:
+            return None
+        proprii = set((stare.get("copie") or {}).get("jurnal_mutat") or ())
+        publicate = {}
+
+        def publicata(n):
+            if n not in publicate:
+                publicate[n] = bool(NUMAR.fullmatch(n)) and self.citeste_stare(n).get("faza") == "publicat"
+            return publicate[n]
+
+        def a_lucrarii(intrare):
+            numere = sarcinile_intrarii(intrare)
+            return cheie_intrare(intrare) in proprii or s.nr in numere or any(publicata(n) for n in numere)
+
+        self.stari.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with lacat_publicare_git(top), lacat(self.stari / "jurnal.lock"):
+            operatie = operatie_git(top)
+            if operatie:
+                raise RuntimeError(f"depozitul jurnalului e în mijlocul unei alte operații ({operatie})")
+            text = jurnal.read_bytes().decode("utf-8", errors="surrogateescape")
+            commit = comite_continut(top, rel, lambda head: jurnal_de_comis(head, text, a_lucrarii),
+                                     f"Jurnal: raportul lucrării {s.nr} ({self.titlu(s.nr)})")
+        if commit:
+            print(f"Raportul lucrării {s.nr} e comis în {top} ({commit[:9]}).", flush=True)
+        return commit
+
+    def sterge_copia(self, c):
+        """Șterge copia de lucru: întâi legăturile spre fișierele reale (ca nimic să nu se șteargă prin ele), apoi
+        worktree-ul, din Git."""
+        cale = Path(c["cale"])
+        for rel in c.get("legate", ()):
+            legatura = cale / rel
+            if legatura.is_symlink():
+                legatura.unlink()
+        for legatura in (cale / "Lucru", cale):
+            if legatura.is_dir() and not legatura.is_symlink():
+                for x in legatura.iterdir():
+                    if x.is_symlink() and Path(os.readlink(x)).is_absolute():
+                        x.unlink()
+        r = comanda("git", "-C", c["top"], "worktree", "remove", "--force", str(cale), timeout=120)
+        if r.returncode and cale.exists():
+            raise RuntimeError(f"git worktree remove: {(r.stderr or r.stdout).strip()[:200]}")
+        comanda("git", "-C", c["top"], "worktree", "prune", timeout=120)
+
+    def inchide_copia(self, nr, stare):
+        """După publicare (sau la o reluare de la capăt): dosarele noi din Lucru/ ale copiei (ignorate de Git, deci
+        nu sunt aduse de commit) trec în Lucru/ real, dacă acolo nu există deja; apoi copia se șterge. O greșeală
+        nu oprește nimic: copia rămâne, cu motivul în stare."""
+        c = stare.get("copie")
+        if not c or c.get("stearsa"):
+            return
+        cale, top = Path(c["cale"]), Path(c["top"])
+        mutate = []
+        try:
+            lucru = cale / "Lucru"
+            if lucru.is_dir() and not lucru.is_symlink() and (top / "Lucru").is_dir():
+                for x in sorted(lucru.iterdir()):
+                    rel = f"Lucru/{x.name}"
+                    tinta = top / rel
+                    if x.is_symlink() or tinta.exists() or tinta.is_symlink():
+                        continue
+                    r = comanda("git", "-C", str(cale), "check-ignore", "-q", "--",
+                                rel + ("/" if x.is_dir() else ""), timeout=60)
+                    if r.returncode == 0:
+                        shutil.move(str(x), str(tinta))
+                        mutate.append(rel)
+            if cale.exists():
+                self.sterge_copia(c)
+            c.update(stearsa=True, lucru_mutat=mutate)
+            c.pop("eroare", None)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+            c["eroare"] = " ".join(str(e).split())[:300]
+            print(f"Copia lucrării {nr} n-a putut fi ștearsă: {c['eroare']}", flush=True)
+        self.salveaza(nr, stare)
+        if mutate:
+            print("Din copie au trecut în Lucru/: " + ", ".join(mutate) + ".", flush=True)
+
+    def comite_codex(self, s, stare):
+        """Sarcina 66: commitul unei sarcini codex cu text liber, făcut de dirijor (sandboxul lui Codex nu scrie
+        în .git). Doar dacă fișierele schimbate de sarcină sunt toate permise și niciunul nu era deja modificat
+        înainte; altfel sarcina merge la „De decis” (fel „commit”), ca la sarcina 58. None: gata sau nimic de făcut.
+        Sarcina 184: lucrarea făcută în copia ei se aduce din copie (`comite_copia`); aici rămân doar lucrările din
+        dosarul comun (cele care scriu în Sistem/ sau pornite înainte). Jurnalul nu mai intră în acest commit: intrarea
+        lucrării se comite separat (`comite_raportul`), iar rapoartele altora din el nu o mai opresc."""
+        if stare.get("copie"):
+            return self.comite_copia(s, stare)
+        if "cognito_inainte" in stare and stare["cognito_inainte"] is None:
+            return None                              # dosarul nu e într-un depozit Git
+        c = stare.setdefault("commit", {})
+        if c.get("sarit"):
+            return None
+        gata = c.setdefault("gata", {})
+        inainte = stare.get("cognito_inainte")
+        cu_tot = c.get("cu_tot", False)
+        mesaj = f"{self.titlu(s.nr)} (sarcina {s.nr})"
+        top = str(s.dosar)
+
+        def esuat(motiv, fisiere=()):
+            c["esuat"] = {"depozit": top, "motiv": motiv, "fisiere": list(fisiere), "codex": True}
+            stare.update(faza="neconfirmat", fara_scrieri=True, motiv=(
+                f"Lucrul e gata, dar commitul în {top} nu l-am făcut: {motiv}"
+                + (" Fișiere în joc: " + ", ".join(fisiere[:8]) + ("…" if len(fisiere) > 8 else "") + "."
+                   if fisiere else "")))
+            self.salveaza(s.nr, stare)
+            print(stare["motiv"], flush=True)
+            return 1
+
+        try:
+            if inainte is None:
+                acum = instantaneu_dosar_git(s.dosar)
+                if acum is None:
+                    return None
+            else:
+                acum = inainte
+            top = acum["top"]
+            with lacat_publicare_git(top):
+                acum = stare_depozit(top)
+                if top in gata:
+                    return None
+                permise = self.permise_codex(s, top)
+
+                def permis(f):
+                    return any(f == p or (p.endswith("/") and f.startswith(p)) for p in permise)
+
+                operatie = operatie_git(top)
+                if operatie:
+                    return esuat(f"depozitul e în mijlocul unei alte operații ({operatie}).")
+                jurnal = self.jurnal_in_depozit(top)
+                if inainte is None:
+                    schimbate = sorted(f for f in acum["fisiere"] if permis(f) and f != jurnal)
+                    if not cu_tot:
+                        return esuat("starea dinainte de sarcină nu e cunoscută, deci nu se știe care fișiere sunt "
+                                     "ale ei.", schimbate)
+                else:
+                    # Sarcina 159: ce s-a scris în banda de date cât lucra o lucrare „doar citire” nu e al ei.
+                    scuzate = set((stare.get("doar_citire") or {}).get("scuzate") or ())
+                    schimbate = sorted(f for f, h in acum["fisiere"].items()
+                                       if inainte["fisiere"].get(f) != h and not f.startswith(NESOCOTITE_CODEX)
+                                       and f not in scuzate and f != jurnal)
+                    straine = [f for f in schimbate if not permis(f)]
+                    atinse = [f for f in schimbate if f in inainte["fisiere"]]
+                    if not cu_tot:
+                        straine += self.schimbari_in_atelier(s, stare)
+                        if straine:
+                            return esuat("sarcina a schimbat și fișiere pe care nu le avea în „Schimbă:” (permise: "
+                                         + ", ".join(permise) + ").", straine)
+                        if atinse:
+                            return esuat("unele fișiere erau deja modificate înainte de sarcină; commitul le-ar lua "
+                                         "și pe ale altcuiva.", atinse)
+                        if acum["ramura"] != inainte["ramura"] and schimbate:
+                            return esuat(f"depozitul e pe {acum['ramura']}, nu pe {inainte['ramura']}, ca la pornire.")
+                if not schimbate:
+                    print(f"Commit: nimic schimbat de sarcină în {top}.", flush=True)
+                    gata[top] = None
+                    self.salveaza(s.nr, stare)
+                    return None
+                git_depozit(top, "add", "-A", "--", *schimbate)
+                git_depozit(top, "commit", "-q", "--only", "-m", mesaj, "--", *schimbate)
+                gata[top] = {"commit": git_depozit(top, "rev-parse", "HEAD").strip(), "fisiere": len(schimbate),
+                             "ramura": acum["ramura"]}
+        except (OSError, RuntimeError, subprocess.SubprocessError, KeyError, TypeError) as e:
+            return esuat(f"git a refuzat ({' '.join(str(e).split())}).")
+        c.pop("esuat", None)
+        self.salveaza(s.nr, stare)
+        print(f"Commit în {top} ({acum['ramura']}): {len(schimbate)} fișiere, „{mesaj}”.", flush=True)
+        return None
+
+    def electron(self, top):
+        """Electron-ul cu care rulează proba: din variabilă, din depozit sau din folderele de construcție."""
+        if os.environ.get(VAR_ELECTRON):
+            return Path(os.environ[VAR_ELECTRON])
+        for dosar in (Path(top), Path.home() / ".tyto-nou-build/app", Path.home() / ".tyto-build/app"):
+            cale = dosar / "node_modules/.bin/electron"
+            if cale.exists():
+                return cale
+        return None
+
+    def capturi(self, s, stare):
+        """Proba Electron a aplicației, pe o copie a datelor, cu capturile în Echipa/Imagini/sarcinaN/.
+        Nu atinge datele și nici aplicația instalată; dacă pică, se notează, iar sarcina merge mai departe."""
+        if "capturi" in stare:
+            return
+        probe = [top for top in self.depozite_aplicatii(s) if (Path(top) / PROBA_ELECTRON).is_file()]
+        rezultate = []
+        for top in probe:
+            tinta = self.echipa / "Imagini" / f"sarcina{s.nr}"
+            if len(probe) > 1:
+                tinta = tinta / Path(top).name
+            log = self.marcaj(s.nr).parent / f"capturi-{Path(top).name}.log"
+            rezultat = {"depozit": top, "dosar": str(tinta), "log": str(log)}
+            copie = Path(tempfile.mkdtemp(prefix=f"cognito-capturi-{s.nr}-"))
+            try:
+                electron = self.electron(top)
+                if electron is None:
+                    raise RuntimeError("Electron nu e instalat (nici în depozit, nici în folderul de construcție)")
+                (copie / "Cognito/Sistem").mkdir(parents=True)
+                for nume in DATE_PROBA:
+                    if (self.radacina / "Sistem" / nume).is_file():
+                        shutil.copy2(self.radacina / "Sistem" / nume, copie / "Cognito/Sistem" / nume)
+                tinta.mkdir(parents=True, exist_ok=True)
+                print(f"Proba Electron: {top}/{PROBA_ELECTRON} → {tinta}", flush=True)
+                with log.open("w") as iesire:
+                    r = subprocess.run([str(electron), PROBA_ELECTRON, str(copie / "Cognito"), str(tinta)],
+                                       cwd=top, stdout=iesire, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                       env=mediu_lucrator(), timeout=TIMP_PROBA)
+                imagini = sorted(p.name for p in tinta.glob("*.png"))
+                rezultat.update(ok=r.returncode == 0 and bool(imagini), cod=r.returncode, imagini=len(imagini))
+                if not rezultat["ok"]:
+                    picate = [x.strip() for x in log.read_text(encoding="utf-8", errors="replace").splitlines()
+                              if x.strip().startswith("FAIL")]
+                    rezultat["motiv"] = (f"proba a ieșit cu codul {r.returncode}" if r.returncode else
+                                         "proba n-a făcut nicio captură") + (": " + " | ".join(picate[:3])
+                                                                              if picate else "")
+            except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+                rezultat.update(ok=False, motiv=f"proba nu a pornit: {e}")
+            finally:
+                shutil.rmtree(copie, ignore_errors=True)
+            print(f"Proba Electron: {'reușită' if rezultat['ok'] else rezultat['motiv']}.", flush=True)
+            rezultate.append(rezultat)
+        stare["capturi"] = rezultate
+        self.salveaza(s.nr, stare)
+
+    def pornirea(self, s, stare):
+        """Sarcina 69: după instalare, proba Electron spune dacă aplicația pornește. Dacă a picat (sau n-a putut
+        rula), sarcina se oprește la „De decis” (fel „pornire”), cu ce a văzut; nimic din date nu s-a schimbat.
+        None: trecută, fără probă în depozit, sau acceptată de Andrei (`reia N --forteaza`)."""
+        picate = [c for c in stare.get("capturi") or [] if not c.get("ok")]
+        if not picate or stare.get("pornire_acceptata"):
+            return None
+        stare["pornire_esuata"] = True
+        stare.update(faza="neconfirmat", fara_scrieri=True, motiv=(
+            "Aplicația e construită și instalată, dar proba ei de pornire a picat: "
+            + "; ".join(f"{c.get('motiv', '?')} (vezi {c.get('log', '?')})" for c in picate)))
+        self.salveaza(s.nr, stare)
+        print(stare["motiv"], flush=True)
+        return 1
+
+    def asteapta_construirea(self, st):
+        """Sarcina e gata de lucru, dar instalarea aplicațiilor așteaptă Tyto închis."""
+        return st.get("faza") == "produs" and bool(st.get("construire", {}).get("asteapta"))
+
+    # --- Rândul pentru Andrei -----------------------------------------------------------------
+    def titlu(self, nr):
+        """Numele sarcinii, din primul titlu al fișierului ei, fără „Sarcina N:” și fără cod."""
+        fisiere = list(self.coada.glob(f"{nr}-*.md"))
+        if len(fisiere) != 1:
+            return nr
+        try:
+            with fisiere[0].open(encoding="utf-8") as f:
+                titlu = next((x[2:] for x in f if x.startswith("# ")), "")
+        except OSError:
+            titlu = ""
+        return self.titlu_curat(titlu) or fisiere[0].stem
+
+    @staticmethod
+    def titlu_curat(titlu):
+        titlu = " ".join(re.sub(r"^Sarcina\s+\S+?:\s*", "", titlu.replace("`", "")).split())
+        if not titlu:
+            return ""
+        titlu = titlu[0].upper() + titlu[1:]
+        return titlu if len(titlu) <= 70 else titlu[:70].rsplit(" ", 1)[0] + "…"
+
+    def titlu_din_git(self, nr):
+        """Sarcina 132: numele unei sarcini al cărei fișier a plecat din coadă, din ultima lui versiune în Git
+        (None dacă nu se găsește). Ținut minte cât trăiește dirijorul."""
+        cache = self.__dict__.setdefault("_titluri_git", {})
+        if nr in cache:
+            return cache[nr]
+        titlu = None
+        try:
+            top = git_depozit(self.coada, "rev-parse", "--show-toplevel", timeout=10).strip()
+            rel = self.coada.resolve().relative_to(Path(top).resolve()).as_posix()
+            # Cu tipar (fără GIT_LITERAL_PATHSPECS din git_depozit); numărul e validat de NUMAR.
+            if not NUMAR.fullmatch(nr):
+                raise ValueError(nr)
+            r = comanda("git", "-C", top, "log", "-1", "--diff-filter=D", "--name-only", "--format=%H", "--",
+                        f":(glob){rel}/{nr}-*.md", timeout=20,
+                        env={k: v for k, v in os.environ.items() if k != "GIT_LITERAL_PATHSPECS"})
+            iesire = r.stdout.split() if r.returncode == 0 else []
+            if len(iesire) >= 2:
+                text = git_depozit(top, "show", f"{iesire[0]}^:{iesire[1]}", timeout=10)
+                titlu = self.titlu_curat(next((x[2:] for x in text.splitlines() if x.startswith("# ")), "")) \
+                    or Path(iesire[1]).stem
+        except (RuntimeError, OSError, ValueError, subprocess.SubprocessError):
+            titlu = None
+        cache[nr] = titlu
+        return titlu
+
+    def rand_pentru_andrei(self, nr, st, text=None):
+        """Cel mult două propoziții pentru Andrei. La verificare și producție, compuse din cifre; la sarcinile
+        cu text liber, linia „PENTRU ANDREI:” din răspunsul lucrătorului."""
+        if st.get("pentru_andrei"):
+            return st["pentru_andrei"]
+        if st.get("inchisa"):
+            return "Lucrarea a fost închisă fără rezultat nou; nu ai nimic de făcut."
+        if st.get("comparatie", {}).get("rezultate"):
+            return self.rand_comparatie(st["comparatie"])
+        if "promovare" in st:
+            p = st["promovare"]
+            total = len(st.get("sablon_verdicte") or {}) or len(p.get("promovate", [])) + len(p.get("arbitraj", {}))
+            arbitraj = len(p.get("arbitraj", {}))
+            n = len(p.get("promovate", []))
+            if p.get("neconfirmata"):
+                # Sarcina 67 (defectul 3): o promovare neîncheiată nu spune „niciuna n-a intrat”.
+                sigur = (f"{n} {'a intrat' if n == 1 else 'au intrat'} sigur" if n else "niciuna nu a intrat sigur")
+                if total == 1 and not n:
+                    return ("Intrarea grilei verificate în banca ta de întrebări s-a întrerupt; nu se știe dacă a "
+                            "intrat, așa că trebuie controlată.")
+                return (f"Intrarea celor {total} grile verificate în banca ta de întrebări s-a întrerupt: {sigur}, "
+                        "iar pentru celelalte nu se știe, așa că trebuie controlate.")
+            rand = (f"Din {total} {'grilă verificată' if total == 1 else 'grile verificate'}, "
+                    + (f"{n} {'a intrat singură' if n == 1 else 'au intrat singure'} în banca ta de întrebări."
+                       if n else "niciuna n-a intrat singură în banca ta de întrebări."))
+            return rand + ((" Una te așteaptă să o arbitrezi." if arbitraj == 1 else
+                            f" {arbitraj} te așteaptă să le arbitrezi.") if arbitraj else " Nu ai nimic de arbitrat.")
+        if "aplicare" in st and "pachet" in st:
+            try:
+                n = len(json.loads((Path(st["pachet"]) / CAPITOL).read_text(encoding="utf-8")).get("grile", []))
+            except (OSError, ValueError, AttributeError):
+                n = None
+            if st["aplicare"].get("neconfirmata"):
+                return "Capitolul nou n-a putut fi confirmat în bancă și trebuie controlat."
+            if n == 1:
+                return "A intrat în bancă o grilă nouă, încă neverificată; urmează verificarea ei. Nu ai nimic de făcut."
+            return (f"Au intrat în bancă {n if n is not None else ''} grile noi, încă neverificate; urmează "
+                    "verificarea lor. Nu ai nimic de făcut.").replace("bancă  ", "bancă ")
+        if text is None:
+            f = self.marcaj(nr).parent / "rezultat.md"
+            text = f.read_text(encoding="utf-8", errors="replace") if f.is_file() else ""
+        randuri = [m[1].strip().strip("*_ ") for x in text.splitlines()
+                   if (m := LINIE_ANDREI.fullmatch(x.strip().strip("*_` ")))]
+        rand = randuri[-1] if randuri else ""
+        gata = [APLICATII[a][0] for a in st.get("construire", {}).get("gata", [])]
+        if gata:
+            rand = (rand + " " if rand else "") + " și ".join(gata) + (" s-a" if len(gata) == 1 else " s-au") \
+                + " instalat din nou."
+        capturi = st.get("capturi") or []
+        if capturi:
+            rand = (rand + " " if rand else "") + (
+                "Capturile de ecran ale aplicației sunt în Echipa/Imagini." if all(c.get("ok") for c in capturi)
+                else "Proba cu capturi de ecran n-a mers de data asta, deci imaginile lipsesc; aplicația e instalată.")
+        return rand or "(fără rând pentru Andrei)"
+
+    def rand_comparatie(self, cmp):
+        ref, total = cmp["referinta"], len(cmp["referinta"])
+        scoruri = sorted(((sum(r["chei"][i] == ref[i]["cheie"] for i in ref), -(r.get("tokeni") or 0),
+                           nume_configuratie(r["agent"], r["efort"], r["model"]))
+                          for r in cmp["rezultate"].values() if r.get("chei") is not None), reverse=True)
+        sarite = [nume_configuratie(r["agent"], r["efort"], r["model"])
+                  for r in cmp["rezultate"].values() if r.get("chei") is None]
+        if not scoruri:
+            rand = "Comparația verificatorilor n-a dat niciun rezultat"
+        else:
+            bun, _, nume = scoruri[0]
+            rand = (f"Am comparat {len(scoruri)} feluri de a verifica pe aceleași {total} grile deja verificate: "
+                    f"cel mai bun, {nume}, a nimerit {bun} din {total}")
+        rand += (f"; {' și '.join(sarite)} n-{'a' if len(sarite) == 1 else 'au'} putut lucra acum." if sarite else ".")
+        return rand + " Tabelul e în Lucru, la comparații; nu ai nimic de făcut."
+
+    def indreapta_ora_jurnal(self, nr, stare):
+        """Sarcina 132: ultima intrare a sarcinii din Echipa/Jurnal.md („## AAAA-LL-ZZ HH:MM — … sarcina N”) are
+        ora din titlu între începutul și sfârșitul ultimei încercări (la minut); altfel primește ora sfârșitului.
+        Întoarce nota pentru raport (sau None). Sarcina 157: sub lacătul jurnalului, ca să nu se încrucișeze
+        cu rotirea (amândouă rescriu fișierul)."""
+        self.stari.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with lacat(self.stari / "jurnal.lock"):
+            return self._indreapta_ora_jurnal(nr, stare)
+
+    def _indreapta_ora_jurnal(self, nr, stare):
+        incercari = [x for x in stare.get("incercari", []) if isinstance(x.get("inceput"), (int, float))]
+        jurnal = self.echipa / "Jurnal.md"
+        if not incercari or not jurnal.is_file():
+            return None
+        ultima = incercari[-1]
+        la_minut = lambda t: datetime.fromtimestamp(t).replace(second=0, microsecond=0)
+        inceput = la_minut(ultima["inceput"])
+        sfarsit = la_minut(ultima["inceput"] + max(0, ultima.get("durata") or 0))
+        titlu = re.compile(r"^(## \[?)(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):(\d{2})(\]?)(.*)$")
+        sarcina = re.compile(rf"\bsarcin(?:a|ii|ile)?\s+{re.escape(nr)}(?![\w-])", re.IGNORECASE)
+        linii = jurnal.read_text(encoding="utf-8").split("\n")
+        gasit = None
+        for i, linie in enumerate(linii):
+            m = titlu.match(linie)
+            if m and sarcina.search(m[6]):
+                gasit = (i, m)
+        if gasit is None:
+            return None
+        i, m = gasit
+        try:
+            ora = datetime.strptime(f"{m[2]} {int(m[3]):02d}:{m[4]}", "%Y-%m-%d %H:%M")
+        except ValueError:
+            ora = None
+        # O intrare scrisă într-o încercare anterioară (de pildă, înainte de o limită) își păstrează ora.
+        ferestre = [(la_minut(x["inceput"]), la_minut(x["inceput"] + max(0, x.get("durata") or 0))) for x in incercari]
+        if ora is not None and any(a <= ora <= b for a, b in ferestre):
+            return None
+        nou = f"{sfarsit:%Y-%m-%d %H:%M}"
+        linii[i] = f"{m[1]}{nou}{m[5]}{m[6]}"
+        scrie(jurnal, "\n".join(linii))
+        vechi = f"{m[2]} {m[3]}:{m[4]}"
+        return (f"Dirijorul: ora din titlul intrării din jurnal ({vechi}) nu era în timpul încercării "
+                f"({inceput:%H:%M}–{sfarsit:%H:%M}); am înlocuit-o cu {nou}.")
+
+    def publica(self, s, stare):
+        dosar = self.marcaj(s.nr).parent
+        if stare.get("copie") and s.text_liber:
+            # Sarcina 184: raportul scris în jurnalul copiei trece în jurnalul echipei, înaintea orei și a commiturilor.
+            self.muta_jurnalul_copiei(s, stare)
+        if s.text_liber and "ora_jurnal" not in stare and isinstance(stare.get("rezultat"), str):
+            # Sarcina 132: înainte de commituri, ca jurnalul îndreptat să intre în ele. Nota intră o singură dată
+            # în rezultat, înaintea liniei „PENTRU ANDREI:” (sau a ultimei linii), ca „REZULTAT:” să rămână ultima.
+            try:
+                nota = self.indreapta_ora_jurnal(s.nr, stare)
+            except (OSError, UnicodeDecodeError) as e:
+                nota = None
+                print(f"Ora din jurnal nu s-a putut verifica: {e}", flush=True)
+            if nota:
+                linii = stare["rezultat"].rstrip().split("\n")
+                poz = next((k for k, x in enumerate(linii) if x.strip().strip("*`_ ").startswith("PENTRU ANDREI:")),
+                           max(len(linii) - 1, 0))
+                linii[poz:poz] = [nota, ""]
+                stare["rezultat"] = "\n".join(linii)
+                print(nota, flush=True)
+            stare["ora_jurnal"] = nota or ""
+            self.salveaza(s.nr, stare)
+        if s.doar_citire and s.text_liber and not stare.get("doar_citire_acceptata"):
+            # Sarcina 159: înaintea commitului și a publicării.
+            cod = self.verifica_doar_citire(s, stare)
+            if cod is not None:
+                return cod
+        if s.construieste and s.text_liber:
+            cod = self.construieste(s, stare)
+            if cod is not None:
+                return cod
+            cod = self.comite(s, stare)
+            if cod is not None:
+                return cod
+            self.capturi(s, stare)
+            cod = self.pornirea(s, stare)
+            if cod is not None:
+                return cod
+        if s.lucrator == "codex" and s.text_liber and not s.baza_separata:
+            cod = self.comite_codex(s, stare)
+            if cod is not None:
+                return cod
+        # Sarcina 67 (defectele 2 și 3): o promovare sau o aplicare întreruptă ori neîncheiată nu se publică.
+        # Sarcina se oprește („De decis”), iar cele dependente nu pornesc; după control, `reia N --forteaza`
+        # o publică fără o nouă scriere (cu avertismentul în rezultat), sau `inchide N`.
+        dupa_control = f" După control: `reia {s.nr} --forteaza` (publică fără o nouă scriere) sau `inchide {s.nr}`."
+        if s.tip == "verificare":
+            if "promovare" not in stare:
+                lot = Path(stare["pachet"]) / "promovare.json"
+                if stare.get("promovare_pornita"):
+                    stare["promovare"] = {"promovate": [], "arbitraj": {}, "neconfirmata": (
+                        "aplicarea automată a pornit și nu s-a confirmat; controlează grilele în registru "
+                        f"și `{lot}` înainte de o nouă aplicare.")}
+                    return self.opreste_scrierea(s, stare, "Promovarea grilelor a fost întreruptă și nu s-a "
+                                                 f"confirmat; controlează registrul și `{lot}`." + dupa_control)
+                if (tyto := tyto_deschis()) is not False:
+                    print(f"{motiv_tyto(tyto)}. Promovarea grilelor așteaptă.", flush=True)
+                    return 75
+                stare["promovare_pornita"] = True
+                self.salveaza(s.nr, stare)
+                stare["promovare"] = self.promoveaza(s, stare)
+                if stare["promovare"].get("neconfirmata"):
+                    n = len(stare["promovare"]["promovate"])
+                    return self.opreste_scrierea(s, stare, (
+                        f"Promovarea grilelor nu s-a încheiat ({stare['promovare']['eroare']}); {n} confirmate, "
+                        f"restul nesigure. Controlează registrul și `{lot}`.") + dupa_control)
+                self.salveaza(s.nr, stare)
+            stare["rezultat"] = self.text_verificare(s, stare)
+        if s.tip == "productie":
+            if "aplicare" not in stare:
+                if stare.get("aplicare_pornita"):
+                    stare["aplicare"] = {"neconfirmata": (
+                        "aplicarea a pornit și nu s-a confirmat; rulează `python3 Sistem/importa.py --recupereaza` "
+                        f"și controlează registrul înainte de a aplica din nou `{Path(stare['pachet']) / CAPITOL}`.")}
+                    return self.opreste_scrierea(s, stare, (
+                        "Aplicarea capitolului a fost întreruptă și nu s-a confirmat; rulează "
+                        "`python3 Sistem/importa.py --recupereaza` și controlează registrul.") + dupa_control)
+                else:
+                    if (tyto := tyto_deschis()) is not False:
+                        print(f"{motiv_tyto(tyto)}. Aplicarea capitolului așteaptă.", flush=True)
+                        return 75
+                    stare["aplicare_pornita"] = True
+                    self.salveaza(s.nr, stare)
+                    aplicare = self.aplica_productia(s, stare)
+                    if aplicare["cod"] != 0:
+                        # importa.py e atomic: la un refuz curat nu a scris nimic, iar aplicarea se poate relua.
+                        curat = aplicare["cod"] is not None and "EROARE:" in aplicare["iesire"]
+                        if curat:
+                            stare.pop("aplicare_pornita")
+                        else:
+                            # Ca la o aplicare întreruptă: după control, `reia --forteaza` publică fără a reaplica.
+                            stare["aplicare"] = {"neconfirmata": (
+                                "aplicarea a eșuat fără confirmare; rulează `python3 Sistem/importa.py "
+                                "--recupereaza` și controlează registrul înainte de a aplica din nou "
+                                f"`{Path(stare['pachet']) / CAPITOL}`.")}
+                        stare.update(faza="neconfirmat", fara_scrieri=False, motiv=(
+                            "Aplicarea capitolului a eșuat după proba reușită: " + aplicare["iesire"][-400:]
+                            + (" Reia cu `dirijor.py reia " + s.nr + " --forteaza` (doar aplicarea)." if curat else
+                               " Rulează `python3 Sistem/importa.py --recupereaza` și controlează registrul."
+                               + dupa_control)))
+                        self.salveaza(s.nr, stare)
+                        print(stare["motiv"], flush=True)
+                        return 1
+                    stare["aplicare"] = aplicare
+                self.salveaza(s.nr, stare)
+            stare["rezultat"] = self.text_productie(s, stare)
+        # Sarcina 67 (defectul 6): paza datelor, cu banda ținută, înainte de „publicat”. Sarcina 120: și la
+        # sarcinile cu text liber care scriu în date (banda o ține `ruleaza` până după paza din `finally`).
+        if (s.pas_de_scriere or self.scrie_in_date(s)) and not self.pazeste_scrierea(s):
+            pas = {"verificare": "promovare", "productie": "aplicare"}.get(s.tip, "lucrul sarcinii")
+            if not s.pas_de_scriere:
+                stare["paza_picata"] = True          # `reia --forteaza` publică fără un nou apel al agentului
+            return self.opreste_scrierea(s, stare, (
+                f"Datele au picat verificarea după {pas} (vezi `Echipa/PAUZA`); sarcina nu s-a publicat.")
+                + dupa_control)
+        continut = stare["rezultat"].rstrip() + "\n"
+        rezultate = {"rezultat.md": continut}
+        if s.tip == "apis-local":
+            raport = json.loads(continut)
+            fara_potrivire = sum(not c["potriviri_registru"] for c in raport["candidati"])
+            rezultate = {
+                "candidati.json": json.dumps(raport, ensure_ascii=False, indent=2) + "\n",
+                "rezultat.md": (
+                    f"Apis local — {len(raport['pagini'])} pagini în {raport['secunde']} s.\n\n"
+                    f"{len(raport['candidati'])} candidați distincți după validarea OCR, "
+                    f"dintre care {fara_potrivire} fără potrivire exactă în registru.\n"
+                    "Propunerile și respingerile sunt în [candidati.json](candidati.json).\n"
+                ),
+            }
+        for nume, text in rezultate.items():
+            cale = dosar / nume
+            if not cale.exists():
+                scrie(cale, text)
+            elif cale.read_text(encoding="utf-8") != text:
+                raise RuntimeError(f"Rezultatul existent diferă de marcaj: {cale}")
+        incercari = stare["incercari"]
+        if incercari and not any("id" in incercare for incercare in incercari) and "consum" not in stare:
+            tokeni = tokeni_ccusage(stare["lucrator"], incercari)
+            minute = int(sum(x["durata"] for x in incercari) // 60)
+            data = datetime.fromtimestamp(stare["terminat"]).strftime("%Y-%m-%d %H:%M")
+            stare["consum"] = "\t".join(map(str, (data, s.fisier.stem, stare["lucrator"],
+                                                 stare["efort"], tokeni, minute)))
+            self.salveaza(s.nr, stare)
+        self.inregistreaza_consum(s, incercari, stare.get("consum"))
+        if s.text_liber and "raport_comis" not in stare:
+            # Sarcina 184: raportul lucrării se comite în Git-ul jurnalului; o greșeală aici nu oprește publicarea
+            # (raportul rămâne în jurnal, iar următoarea publicare îl comite, ca al unei lucrări publicate).
+            try:
+                stare["raport_comis"] = self.comite_raportul(s, stare)
+            except (OSError, RuntimeError, subprocess.SubprocessError, UnicodeError) as e:
+                stare["raport_comis"] = None
+                stare["raport_necomis"] = " ".join(str(e).split())[:300]
+                print(f"Raportul din jurnal n-a putut fi comis: {stare['raport_necomis']}", flush=True)
+            self.salveaza(s.nr, stare)
+        stare["pentru_andrei"] = self.rand_pentru_andrei(s.nr, stare, rezultate["rezultat.md"]
+                                                         if s.text_liber else None)
+        if s.tip == "apis-local":
+            stare["pentru_andrei"] = (f"Au apărut {len(raport['candidati'])} termeni noi propuși pentru Apis; "
+                                      "îi vei vedea după verificare.")
+        stare.update(faza="publicat", publicat_la=time.time())
+        stare.pop("rezultat")
+        stare.pop("motiv", None)
+        stare.pop("reluare", None)
+        stare.pop("eroare", None)
+        self.salveaza(s.nr, stare)
+        self.renunta_la_asteptare(s.nr)
+        print(f"Rezultat publicat: {dosar / 'rezultat.md'}")
+        if s.text_liber:
+            self.inchide_copia(s.nr, stare)
+            self.curata_copii_sigur()
+        try:
+            self.scurteaza_jurnalele()
+        except OSError as e:                         # curățenia nu oprește publicarea
+            print(f"Jurnalele vechi nu s-au scurtat: {e}", flush=True)
+        return 0
+
+    def scurteaza_jurnalele(self, zile=JURNALE_ZILE, randuri=JURNALE_RANDURI, acum=None):
+        """Sarcina 132: la sarcinile publicate de peste `zile` zile, fiecare jurnal de încercare (`<id>.log`)
+        devine `<id>.coada.log`, cu ultimele `randuri` rânduri, iar jurnalul întreg se șterge. stare.json,
+        rezultat.md, celelalte fișiere ale sarcinii, copii.json și stările din rădăcină nu se ating.
+        Întoarce lista jurnalelor scurtate."""
+        prag = (acum or time.time()) - zile * 86400
+        scurtate = []
+        for nr, st in self.stari_sarcini().items():
+            publicat = st.get("publicat_la")
+            if st.get("faza") != "publicat" or not isinstance(publicat, (int, float)) or publicat > prag:
+                continue
+            dosar = self.marcaj(nr).parent
+            ids = {x.get("id") for x in (*st.get("incercari", []), *st.get("incercari_anterioare", []))}
+            ids.add(str(st.get("log", "")).removesuffix(".log"))
+            for log in dosar.glob("*.log"):
+                incercare = log.stem in ids or re.fullmatch(r"[0-9a-f]{32}", log.stem)
+                if log.name.endswith(".coada.log") or not incercare or not log.is_file():
+                    continue
+                coada = log.with_name(f"{log.stem}.coada.log")
+                scrie_binar(coada, ultimele_randuri(log, randuri))
+                log.unlink()
+                scurtate.append(log)
+        if scurtate:
+            print(f"Jurnale de încercare scurtate la ultimele {randuri} de rânduri: {len(scurtate)}.", flush=True)
+        return scurtate
+
+    def opreste_scrierea(self, s, stare, motiv):
+        """Pasul de scriere se oprește nepublicat, cu posibile scrieri: ajunge la „De decis”."""
+        stare.update(faza="neconfirmat", fara_scrieri=False, motiv=motiv)
+        self.salveaza(s.nr, stare)
+        print(motiv, flush=True)
+        return 1
+
+    def ruleaza(self, nr, amana=False):
+        """amana=True (în coadă): limita și dependențele neterminate eliberează locul, nu așteaptă în el."""
+        self.verifica_pauza()
+        s = self.sarcina(nr)
+        dosar = self.marcaj(nr).parent
+        dosar.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # O sarcină care își declară scrierile în Sistem/ ține banda de date de la început până după paza datelor.
+        banda = self.banda_date(s.fisier.stem, "sarcina") if self.scrie_in_date(s) else nullcontext()
+        self._rulare_nr = nr                         # a cui e așteptarea la bandă (sarcina 159)
+        with lacat(dosar / "lucru.lock"):
+            # Sarcina 160: cine lucrează la sarcină (pentru `opreste-lucrarea`), din clipa în care ține lucru.lock.
+            proces = dosar / "proces.json"
+            try:
+                if amana:
+                    self._lucrare = nr
+                    eu = info_proces(os.getpid())
+                    scrie(proces, json.dumps({"pid": os.getpid(), "pornit": eu[1] if eu else None,
+                                              "inceput": time.time()}) + "\n")
+                with banda:
+                    # O rulare întreruptă poate fi scris orice: verificarea datelor se face oricum.
+                    # Sarcina 67 (defectul 6): pasul de scriere (promovarea, aplicarea) face paza el însuși, cu
+                    # banda de date ținută și înainte de „publicat”; aici rămâne doar dacă n-a făcut-o.
+                    self._paza = {"inainte": instantaneu_date(s.dosar),
+                                  "necunoscut": self.citeste_stare(nr).get("faza") == "in_lucru", "facuta": s.baza_separata}
+                    try:
+                        # Lacătul agentului se eliberează înainte de paza datelor (care cere banda de date):
+                        # ordinea e mereu banda de date → agent, deci fără blocaj între procese.
+                        with ExitStack() as agent:
+                            return self._ruleaza(s, dosar, amana, agent)
+                    except BaseException as e:
+                        # Sarcina 68 (defectul 5): în coadă, o eroare ieșea din job fără fază oprită, iar callbackul
+                        # o repunea la rând la nesfârșit. Acum sarcina se oprește la „De decis”; pauza nu e o
+                        # eroare. Sarcina 160: oprirea lucrării, la fel, dar ca oprită de Andrei.
+                        if amana and (isinstance(e, OpritaDeAndrei)
+                                      or isinstance(e, Exception) and not isinstance(e, Pauza)):
+                            try:
+                                if isinstance(e, OpritaDeAndrei):
+                                    self.opreste_de_andrei(nr, e)
+                                else:
+                                    self.opreste_la_eroare(nr, e)
+                            except Exception as alta:        # eroarea inițială rămâne cea raportată
+                                print(f"Sarcina {nr}: oprirea la „De decis” a eșuat: {alta}", flush=True)
+                        raise
+                    finally:
+                        # Paza, înainte ca banda de date (dacă e ținută) să fie dată altcuiva; un SIGTERM venit
+                        # acum n-o mai întrerupe (sarcina 160).
+                        self._fara_intrerupere += 1
+                        try:
+                            self._rulare_nr = None
+                            paza, self._paza = self._paza, None
+                            if not paza["facuta"] and not self.amana_paza(s, paza):
+                                self.pazeste_datele(s, paza["inainte"], paza["necunoscut"])
+                        finally:
+                            self._fara_intrerupere -= 1
+            except OpritaDeAndrei as e:
+                # Oprită cât aștepta banda de date (înainte de orice lucru).
+                if amana:
+                    self.opreste_de_andrei(nr, e)
+                raise
+            finally:
+                self._lucrare = None
+                if amana:
+                    proces.unlink(missing_ok=True)
+                    (dosar / "oprire.json").unlink(missing_ok=True)
+
+    def amana_paza(self, s, paza):
+        """Sarcina 150: în banda de lucru, cu banda de date ținută de altă sarcină, paza nu mai ține locul
+        agentului în Pueue: trece într-un job din banda de date (înaintea celorlalte), iar jobul acesta iese.
+        True dacă paza a fost amânată; False dacă se face aici (nimic de păzit, banda liberă, Pueue indisponibil)."""
+        if self.banda_curenta != "lucru" or self._date_tinut:
+            return False
+        if not paza["necunoscut"] and instantaneu_date(s.dosar) == paza["inainte"]:
+            return False
+        ocupant = self.ocupant_date()
+        if ocupant is None:
+            return False
+        cale = self.marcaj(s.nr).parent / "paza.json"
+        scrie(cale, json.dumps({"inainte": paza["inainte"], "ora": time.time()}, ensure_ascii=False) + "\n")
+        try:
+            id_ = self.pueue("add", "--print-task-id", "--group", BANDA_DATE, "--label", s.fisier.stem + SUFIX_PAZA,
+                             "--priority", "2", "--working-directory", str(self.radacina), "--",
+                             shlex.join(["exec", *self.cli, "_pazeste", s.nr])).strip()
+        except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+            cale.unlink(missing_ok=True)
+            print(f"Paza datelor nu s-a putut muta în banda de date ({e}); o aștept aici.", flush=True)
+            return False
+        print(f"Banda de date e ținută de {ocupant.get('sarcina') or 'altă sarcină'}: paza datelor trece în ea "
+              f"(Pueue #{id_}), iar banda lui {s.lucrator} se eliberează.", flush=True)
+        return True
+
+    def pazeste_amanat(self, nr):
+        """Jobul `_pazeste` din banda de date: paza amânată de `amana_paza`, o singură dată."""
+        s = self.sarcina(nr)
+        cale = self.marcaj(nr).parent / "paza.json"
+        with self.banda_date(s.fisier.stem, "verificarea datelor"):
+            if not cale.is_file():
+                return 0
+            inainte = obiect(cale.read_text(encoding="utf-8")).get("inainte") or {"fisiere": {}, "copii": []}
+            trecut = self._pazeste_datele(s, inainte, instantaneu_date(s.dosar))
+            cale.unlink(missing_ok=True)
+        return 0 if trecut else 1
+
+    def opreste_la_eroare(self, nr, e):
+        """Sarcina 68: oprește la „De decis” o sarcină din coadă ieșită cu eroare. Faza dinainte rămâne în
+        `eroare`: dacă era „produs” (lucrul gata, a picat publicarea), `reia --forteaza` reia doar publicarea."""
+        stare = self.citeste_stare(nr)
+        faza = stare.get("faza")
+        if faza in ("neconfirmat", "publicat"):
+            return                                   # s-a oprit deja singură (sau s-a publicat)
+        text = " ".join(str(e).split()) or type(e).__name__
+        stare.update(faza="neconfirmat", motiv=f"Eroare în dirijor: {text}", eroare={
+            "faza": faza, "text": text[:400], "ora": time.time()})
+        stare["fara_scrieri"] = self.fara_scrieri_la_cadere(stare, faza)
+        self.salveaza(nr, stare)
+        print(f"Sarcina {nr} oprită: {stare['motiv']}", flush=True)
+
+    @staticmethod
+    def fara_scrieri_la_cadere(stare, faza):
+        """Fără scrieri doar dacă agentul n-a apucat să lucreze și nicio scriere a dirijorului n-a pornit.
+        Sarcina 120: comparația lucrează doar în dosare temporare și nu scrie în date."""
+        return "comparatie" in stare or (
+            not stare.get("incercari") and faza not in ("in_lucru", "produs")
+            and not stare.get("promovare_pornita") and not stare.get("aplicare_pornita"))
+
+    # --- Oprirea unei singure lucrări (sarcina 160) -----------------------------------------------
+    def opreste_de_andrei(self, nr, e):
+        """Lucrarea `nr`, oprită (SIGTERM) cât rula în coadă, ajunge la „De decis”, cu „poate avea scrieri” după
+        aceleași reguli ca o cădere (`opreste_la_eroare`). Faza dinainte rămâne în `oprita_de_andrei`: dacă era
+        „produs” (lucrul gata), `reia --forteaza` reia doar publicarea."""
+        stare = self.citeste_stare(nr)
+        faza = stare.get("faza")
+        if faza in ("neconfirmat", "publicat"):
+            return
+        stare.update(faza="neconfirmat", motiv=str(e), fara_scrieri=self.fara_scrieri_la_cadere(stare, faza),
+                     oprita_de_andrei={"faza": faza, "ora": time.time(), "de_andrei": bool(e.de_andrei)})
+        stare.pop("amanare", None)
+        self.salveaza(nr, stare)
+        self.renunta_la_asteptare(nr)
+        print(f"Sarcina {nr} oprită: {stare['motiv']}", flush=True)
+
+    def la_semnal(self, semnal, cadru):
+        """SIGTERM în jobul `_ruleaza`: oprește procesele agentului (copiii și urmașii lor) și ridică
+        OpritaDeAndrei, ca `ruleaza` să lase sarcina la „De decis” și să facă paza datelor. Doar prima dată;
+        în timpul pazei datelor nu întrerupe nimic (jobul se încheie oricum imediat după ea)."""
+        if self._oprire is not None:
+            return
+        self._oprire = time.time()
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        nr = self._lucrare
+        de_andrei = False
+        if nr:
+            try:
+                info = obiect_sigur((self.marcaj(nr).parent / "oprire.json").read_text(encoding="utf-8"))
+                de_andrei = info.get("pid") == os.getpid()
+            except OSError:
+                pass
+        if self._fara_intrerupere:
+            print("Oprire cerută în timpul pazei datelor: paza se termină întâi, apoi jobul se încheie.", flush=True)
+            return
+        try:
+            opriti = opreste_procesele(descendenti(os.getpid()))
+        except (OSError, subprocess.SubprocessError) as e:
+            print(f"Procesele agentului n-au putut fi oprite toate: {e}", flush=True)
+            opriti = 0
+        if opriti:
+            print(f"{opriti} procese ale agentului n-au răspuns la SIGTERM și au fost oprite cu SIGKILL.", flush=True)
+        ora = datetime.now().strftime("%H:%M")
+        raise OpritaDeAndrei(f"Oprită de Andrei la {ora} (din panou sau din MCP), cât rula." if de_andrei else
+                             f"Oprită la {ora} de un semnal de oprire (SIGTERM) venit din afara dirijorului.",
+                             de_andrei)
+
+    def pid_lucrare(self, nr):
+        """Procesul jobului `_ruleaza` care lucrează acum la `nr` (din proces.json, cu lucru.lock ținut și ora
+        pornirii procesului aceeași ca la scriere, ca un pid refolosit să nu fie luat drept el), sau None."""
+        cale = self.marcaj(nr).parent / "proces.json"
+        if not cale.is_file() or not self.lucru_tinut(nr):
+            return None
+        try:
+            info = obiect_sigur(cale.read_text(encoding="utf-8"))
+        except OSError:
+            return None
+        pid = info.get("pid")
+        if type(pid) is not int or pid <= 1 or pid == os.getpid():
+            return None
+        acum = info_proces(pid)
+        if acum is None or acum[1] != info.get("pornit"):
+            return None
+        return pid
+
+    def opreste_lucrarea(self, nr, asteapta=None):
+        """„Oprește lucrarea” (panoul, MCP `opreste_sarcina`): SIGTERM doar jobului care lucrează la `nr`; jobul
+        își oprește agentul (cu urmașii lui), lasă sarcina la „De decis”, face paza datelor dacă ținea banda de
+        date și eliberează agentul. Restul cozii nu se atinge. Veghea și paza amânată nu se opresc de aici."""
+        if not isinstance(nr, str) or not NUMAR.fullmatch(nr):
+            raise ValueError(f"Număr de sarcină nevalid: {nr}")
+        asteapta = OPRIRE_ASTEPTARE if asteapta is None else asteapta
+        pid = self.pid_lucrare(nr)
+        if pid is None:
+            raise ValueError(f"Lucrarea {nr} nu rulează acum (veghea și paza datelor nu se opresc de aici).")
+        scrie(self.marcaj(nr).parent / "oprire.json",
+              json.dumps({"pid": pid, "ora": time.time()}) + "\n")
+        for semnal in (signal.SIGTERM, signal.SIGCONT):       # SIGCONT: jobul poate fi pe pauză (`opreste`)
+            try:
+                os.kill(pid, semnal)
+            except ProcessLookupError:
+                break
+        termen = time.monotonic() + asteapta
+        while proces_viu(pid) and self.lucru_tinut(nr) and time.monotonic() < termen:
+            time.sleep(0.2)
+        stare = self.citeste_stare(nr)
+        if proces_viu(pid) and self.lucru_tinut(nr):
+            print(f"Lucrarea {nr} se oprește încă (paza datelor poate dura); starea ei apare în panou când jobul "
+                  "se încheie.")
+            return
+        if stare.get("faza") == "publicat":
+            print(f"Lucrarea {nr} se terminase deja: e publicată.")
+        elif stare.get("faza") == "neconfirmat":
+            print(f"Lucrarea {nr} e oprită. " + (
+                "Nu apucase să schimbe nimic: o poți relua („Reia”)." if stare.get("fara_scrieri") else
+                "Poate avea scrieri: uită-te în jurnal, apoi „Reia după control” sau „Închide…”."))
+        else:
+            print(f"Jobul lucrării {nr} s-a încheiat (faza: {stare.get('faza') or 'nepornită'}).")
+        try:
+            self.stare()
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
+            print(f"Starea nu s-a putut rescrie: {e}", file=sys.stderr)
+
+    def pazeste_scrierea(self, s):
+        """Paza datelor după pasul de scriere, cu banda de date ținută (o singură dată pe rulare).
+        True dacă datele sunt bune sau neatinse; în afara lui `ruleaza`, nimic de păzit aici."""
+        paza = getattr(self, "_paza", None)
+        if not paza or paza["facuta"]:
+            return True
+        paza["facuta"] = True
+        return self.pazeste_datele(s, paza["inainte"], paza["necunoscut"])
+
+    def scrieri_interzise(self, s):
+        """Sarcina 46b: o sarcină cu text liber fără „Scrie în Sistem: da” nu poate scrie în Sistem/ (al lui
+        Cognito și al dosarului ei). Citirea rămâne; worktree-urile au alt Sistem/, deci codul se lucrează acolo."""
+        if s.scrie_sistem or not s.text_liber:
+            return ()
+        if s.doar_citire:
+            # Sarcina 159: o lucrare „doar citire” nu scrie nici în Harta/, nici în Materii/.
+            return self.dosare_protejate(s.dosar)
+        sisteme = [self.radacina / "Sistem"]
+        if (s.dosar / "Sistem").is_dir():
+            sisteme.append(s.dosar / "Sistem")
+        return tuple(dict.fromkeys(str(x.resolve()) for x in sisteme))
+
+    def scrieri_nepazite(self, s):
+        """Sarcina 67 (revizia lui Gemini, defectul 1): codex (`--sandbox workspace-write -C dosar`) și agy
+        (`--sandbox`) pot scrie oriunde în dosarul sarcinii; Sistem/ nu li se poate interzice ca lui claude.
+        Dacă datele reale (Sistem/ al lui Cognito) sunt în dosarul lor, sarcina e tratată ca una cu
+        „Scrie în Sistem: da”: așteaptă Tyto închis și ține banda de date. Într-o copie de lucru (alt dosar)
+        lucrează în paralel, ca până acum. Sarcina 159: nici o lucrare „Doar citire: da”, păzită după ea."""
+        if s.scrie_sistem or not s.text_liber or s.lucrator not in ("codex", "agy") or s.doar_citire:
+            return False
+        sistem = (self.radacina / "Sistem").resolve()
+        return sistem.is_dir() and sistem.is_relative_to(s.dosar.resolve())
+
+    def scrie_in_date(self, s):
+        """Sarcina poate scrie în date în timpul lucrului: își declară scrierile sau nu i se pot interzice."""
+        return not s.baza_separata and (s.scrie_sistem or self.scrieri_nepazite(s))
+
+    # --- Lucrările „doar citire” (sarcina 159) ----------------------------------------------------
+    @staticmethod
+    def nota_doar_citire(s):
+        permise = ", ".join(f"`{x}`" for x in PERMISE_CODEX + s.fisiere)
+        return ("\n\n---\n\nDirijorul: lucrarea are „Doar citire: da”. Ai voie să schimbi doar " + permise + ". Nu "
+                "scrii în Sistem/, Harta/ sau Materii/ și nu rulezi scripturi care scriu în date; orice altă scriere "
+                "oprește publicarea la „De decis”.\n")
+
+    def date_atinse(self, s, rulare, acum=None):
+        """Ce a schimbat în date o rulare „doar citire”: (atinse, scuzate), liste de texte cu fișierul și motivul.
+        Nu se pun în seama ei: schimbările făcute cât altă lucrare ținea banda de date (după ora schimbării
+        fișierului, cu o toleranță de TOLERANTA_BANDA), lexic.json și cognito.db cât Tyto era deschis la începutul
+        sau la sfârșitul rulării, jurnalul WAL gol sau șters (îl face orice cititor al bazei)."""
+        acum = acum or time.time()
+        inainte = rulare.get("date") or {}
+        de_la = rulare.get("ora") if isinstance(rulare.get("ora"), (int, float)) else acum
+        dupa = instantaneu_date(s.dosar)
+        ferestre = self.ferestre_banda(de_la, acum, fara=s.fisier.stem)
+        tyto = {"rulare": rulare.get("tyto")}
+
+        def tyto_deschis_atunci():
+            if "acum" not in tyto:
+                tyto["acum"] = tyto_deschis()
+            return tyto["rulare"] is True or tyto["acum"] is True
+
+        def fereastra(cale):
+            try:
+                st = cale.stat()
+            except OSError:
+                return None
+            t = max(st.st_mtime, st.st_ctime)
+            return next((w for w in ferestre if w[0] - TOLERANTA_BANDA <= t <= w[1] + TOLERANTA_BANDA), None), t
+
+        atinse, scuzate = [], []
+
+        def judeca(nume, cale, tyto_scrie=False):
+            gasit = fereastra(cale)
+            if gasit is None:
+                (scuzate if ferestre else atinse).append(
+                    f"{nume} (dispărut" + (f"; banda de date ținută de {ferestre[-1][2]})" if ferestre else ")"))
+                return
+            w, t = gasit
+            if w:
+                scuzate.append(f"{nume} (scris de {w[2]}, în banda de date)")
+            elif tyto_scrie and tyto_deschis_atunci():
+                scuzate.append(f"{nume} (Tyto deschis)")
+            else:
+                atinse.append(f"{nume} (schimbat la {datetime.fromtimestamp(t):%H:%M:%S})")
+
+        vechi = (inainte.get("fisiere") or {}) if isinstance(inainte, dict) else {}
+        for f in FISIERE_DATE:
+            a, b = vechi.get(f), dupa["fisiere"].get(f)
+            if a == b:
+                continue
+            if f.endswith("-wal") and (b is None or b[1] == 0):
+                scuzate.append(f"{f} ({'șters' if b is None else 'gol'}: îl face orice cititor al bazei)")
+                continue
+            judeca(f, s.dosar / f, tyto_scrie=f in SCRIE_TYTO)
+        copii_vechi = set(inainte.get("copii") or []) if isinstance(inainte, dict) else set()
+        for c in sorted(set(dupa["copii"]) - copii_vechi):
+            judeca(f"Sistem/.copii/{c}", s.dosar / "Sistem/.copii" / c)
+        for c in sorted(copii_vechi - set(dupa["copii"])):
+            (scuzate if ferestre else atinse).append(f"Sistem/.copii/{c} (ștearsă)")
+        return atinse, scuzate
+
+    def fisiere_doar_citire(self, s, stare, acum=None):
+        """Fișierele din afara datelor schimbate de o lucrare „doar citire” față de starea Git de la pornire și
+        nepermise ei: (nepermise, scuzate). Un fișier din Sistem/, Harta/ sau Materii/ schimbat cât altă lucrare
+        ținea banda de date nu se pune în seama ei."""
+        acum = acum or time.time()
+        if stare.get("copie"):
+            # Sarcina 184: lucrarea a rulat în copia ei; tot ce s-a schimbat acolo e al ei.
+            c = stare["copie"]
+            try:
+                fisiere, date = self.schimbarile_copiei(c)
+            except (OSError, RuntimeError, subprocess.SubprocessError, KeyError) as e:
+                return [f"(copia nu s-a putut citi: {' '.join(str(e).split())[:200]})"], []
+            permise = self.permise_codex(s, c["top"])
+            return ([f for f in fisiere if not any(f == p or (p.endswith("/") and f.startswith(p)) for p in permise)]
+                    + date + self.schimbari_in_atelier(s, stare)), []
+        inainte = stare.get("cognito_inainte")
+        if not inainte:
+            return self.schimbari_in_atelier(s, stare), []   # dosarul nu e în Git (sau starea lipsește)
+        try:
+            dupa = stare_depozit(inainte["top"])
+        except (OSError, RuntimeError, subprocess.SubprocessError, KeyError) as e:
+            return [f"(starea Git nu s-a putut citi: {' '.join(str(e).split())[:200]})"], []
+        top = Path(inainte["top"])
+        permise = self.permise_codex(s, top)
+        protejate = []
+        for p in self.dosare_protejate(s.dosar):
+            try:
+                protejate.append(Path(os.path.relpath(p, top.resolve())).as_posix() + "/")
+            except ValueError:
+                continue
+        de_la = (stare.get("doar_citire") or {}).get("de_la")
+        ferestre = self.ferestre_banda(de_la, acum, fara=s.fisier.stem) if isinstance(de_la, (int, float)) else []
+        nepermise, scuzate = [], []
+        for f, h in sorted(dupa["fisiere"].items()):
+            if (inainte.get("fisiere") or {}).get(f) == h or f.startswith(NESOCOTITE_CODEX):
+                continue
+            if any(f == p or (p.endswith("/") and f.startswith(p)) for p in permise):
+                continue
+            if ferestre and any(f.casefold().startswith(p.casefold()) for p in protejate):
+                try:
+                    st = (top / f).stat()
+                    t = max(st.st_mtime, st.st_ctime)
+                except OSError:
+                    t = None
+                w = next((w for w in ferestre if t is None or w[0] - TOLERANTA_BANDA <= t <= w[1] + TOLERANTA_BANDA),
+                         None)
+                if w:
+                    scuzate.append(f)
+                    continue
+            nepermise.append(f)
+        return nepermise + self.schimbari_in_atelier(s, stare), scuzate
+
+    def verifica_doar_citire(self, s, stare):
+        """Înaintea publicării unei lucrări „doar citire”: dacă a schimbat date sau alte fișiere decât cele permise,
+        se oprește la „De decis”, cu fișierele numite (codul 1); altfel None. `reia N --forteaza` o publică totuși."""
+        dc = stare.setdefault("doar_citire", {})
+        nepermise, scuzate = self.fisiere_doar_citire(s, stare)
+        dc["scuzate"] = scuzate
+        date = dc.get("date_atinse") or []
+        if not date and not nepermise:
+            self.salveaza(s.nr, stare)
+            return None
+        stare["doar_citire_picata"] = {"date": date, "fisiere": nepermise}
+        parti = []
+        if date:
+            parti.append("datele: " + ", ".join(date[:6]) + ("…" if len(date) > 6 else ""))
+        if nepermise:
+            parti.append("fișiere nepermise: " + ", ".join(nepermise[:8]) + ("…" if len(nepermise) > 8 else ""))
+        stare.update(faza="neconfirmat", fara_scrieri=False, motiv=(
+            "Lucrarea „doar citire” a schimbat " + "; ".join(parti) + f" (permise: "
+            + ", ".join(PERMISE_CODEX + s.fisiere) + "). Nu s-a publicat. După control: "
+            f"`reia {s.nr} --forteaza` (publică fără un nou apel al agentului) sau `inchide {s.nr}`."))
+        self.salveaza(s.nr, stare)
+        print(stare["motiv"], flush=True)
+        return 1
+
+    def agent_ocupat(self, agent):
+        cale = self.stari / f"agent-{agent}.lock"
+        if not cale.is_file():
+            return False
+        with lacat_liber(cale) as liber:
+            return not liber
+
+    def ia_agentul(self, s, stiva):
+        """Cel mult o sarcină pe agent, în toate benzile. Cine ține banda de date nu așteaptă agentul:
+        False dacă agentul lucrează la altă sarcină (banda de date se eliberează)."""
+        cale = self.stari / f"agent-{s.lucrator}.lock"
+        if self._date_tinut:
+            if not stiva.enter_context(lacat_liber(cale)):
+                return False
+        else:
+            if not lacat_liber_acum(cale):
+                ocupat = self.ocupantul_agentului(s.lucrator)
+                self.noteaza_asteptarea(s.nr, f"agentul {s.lucrator} lucrează la {ocupat}" if ocupat
+                                        else f"agentul {s.lucrator} e ocupat")
+            stiva.enter_context(lacat(cale))
+        # Sarcina 159: cine ține agentul, ca așteptarea celorlalte să spună după cine stau.
+        ocupant = self.stari / f"agent-{s.lucrator}.json"
+        try:
+            scrie(ocupant, json.dumps({"sarcina": s.fisier.stem, "inceput": time.time()}, ensure_ascii=False) + "\n")
+            stiva.callback(ocupant.unlink, missing_ok=True)
+        except OSError:
+            pass
+        return True
+
+    def ocupantul_agentului(self, agent):
+        """Lucrarea la care e agentul acum (eticheta), sau None dacă e liber ori nu se știe."""
+        if not self.agent_ocupat(agent):
+            return None
+        cale = self.stari / f"agent-{agent}.json"
+        try:
+            return obiect_sigur(cale.read_text(encoding="utf-8")).get("sarcina") if cale.is_file() else None
+        except OSError:
+            return None
+
+    def cale_echipa(self, cale):
+        return (Path("Echipa") / cale.relative_to(self.echipa)).as_posix()
+
+    def comanda_copie(self, *argumente):
+        script = self.radacina / "Sistem/import_copie.py"
+        r = comanda(sys.executable, "-B", str(script), *map(str, argumente), cwd=self.radacina, timeout=300)
+        if r.returncode:
+            raise RuntimeError(r.stderr.strip() or r.stdout.strip() or "Comanda copiei a eșuat.")
+        return r.stdout
+
+    def pregateste_copia_bazei(self, s, stare):
+        dosar = self.marcaj(s.nr).parent
+        if "copie_baza" not in stare:
+            id_copie = uuid4().hex
+            lucru = Path(tempfile.mkdtemp(prefix="cognito-db-", dir="/tmp")).resolve()
+            sistem = lucru / "Sistem"
+            sistem.mkdir(mode=0o700)
+            baza = dosar / f"{id_copie}.db"
+            shutil.copyfile(self.radacina / "Sistem/registru.py", sistem / "registru.py")
+            if s.date_separate:
+                for n in ("apis.py", "tyto.py", "importa.py", "import_copie.py", "import_json_copie.py"):
+                    shutil.copyfile(self.radacina / "Sistem" / n, sistem / n)
+                harti = [self.radacina / "Harta/Harta_cunoasterii.md"]
+                if "date.json" in s.date_separate:
+                    harti.extend(self.radacina.glob("Materii/*/Harta materiei.md"))
+                for harta in harti:
+                    tinta = lucru / harta.relative_to(self.radacina)
+                    tinta.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(harta, tinta)
+                    tinta.chmod(0o400)
+                self.comanda_copie("instantaneu", self.radacina, baza.with_suffix(""), sistem, *s.date_separate)
+            else:
+                self.comanda_copie("copiaza", self.radacina / "Sistem/cognito.db", baza)
+                self.comanda_copie("copiaza", baza, sistem / "cognito.db")
+            stare["copie_baza"] = {"id": id_copie, "lucru": str(lucru), "fisiere": list(s.date_separate)}
+            self.salveaza(s.nr, stare)
+        copie = stare["copie_baza"]
+        if tuple(copie.get("fisiere", ())) != s.date_separate:
+            raise RuntimeError("Declarația de fișiere diferă de instantaneu. Deschide o lucrare nouă.")
+        lucru = Path(copie["lucru"])
+        for n in s.date_separate or ("cognito.db",):
+            if not (lucru / "Sistem" / n).is_file():
+                raise RuntimeError(f"Copia de lucru lipsește: {lucru / 'Sistem' / n}. Deschide o lucrare nouă.")
+        return lucru
+
+    def preda_copia_bazei(self, s, stare):
+        copie = stare["copie_baza"]
+        dosar = self.marcaj(s.nr).parent
+        cale = dosar / f"{copie['id']}.json"
+        if not cale.exists():
+            sistem = Path(copie["lucru"]) / "Sistem"
+            nume = tuple(copie.get("fisiere", ()))
+            if nume:
+                if sistem.resolve() != sistem:
+                    raise RuntimeError("Directorul Sistem al copiei a fost înlocuit cu o legătură.")
+                date = self.comanda_copie("diferente-fisiere", cale.with_suffix(""), sistem, copie["id"], *nume)
+            else:
+                candidat = sistem / "cognito.db"
+                if not candidat.is_file() or candidat.resolve() != candidat:
+                    raise RuntimeError("Copia de lucru lipsește sau a fost înlocuită cu o legătură.")
+                date = self.comanda_copie("diferente", cale.with_suffix(".db"), candidat, copie["id"])
+            scrie(cale, date)
+        return cale
+
+    def import_pendinte(self):
+        return any((self.radacina / "Sistem/.copii").glob("import-*/in_curs"))
+
+    def recupereaza_importul_intrerupt(self):
+        """Primul pas al veghei. Întoarce False cât importul încă trebuie recuperat."""
+        if not self.import_pendinte():
+            return True
+        try:
+            with self.banda_date(pas="recuperarea importului"):
+                if not self.import_pendinte():
+                    return True
+                if tyto_deschis() is not False:
+                    return False
+                script = self.radacina / "Sistem/importa.py"
+                r = comanda(sys.executable, "-B", str(script), "--dosar", str(self.radacina),
+                            "--recupereaza", cwd=self.radacina, timeout=300)
+                if r.returncode:
+                    raise RuntimeError(r.stderr.strip() or r.stdout.strip() or "Recuperarea importului a eșuat.")
+                print(r.stdout.strip(), flush=True)
+                return not self.import_pendinte()
+        finally:
+            self.stare()
+
+    def importa_copia_bazei(self, s, stare):
+        diferenta = self.preda_copia_bazei(s, stare)
+        repo = self.radacina
+        rel = Path("Sistem/importuri") / f"{s.nr}-{diferenta.name}"
+        tinta = repo / rel
+        continut = diferenta.read_text(encoding="utf-8")
+        top = Path(git_depozit(repo, "rev-parse", "--show-toplevel").strip()).resolve()
+        if top != repo.resolve() or tinta.resolve() != repo.resolve() / rel:
+            raise RuntimeError(f"Predarea importului cere un depozit Cognito și o cale locală: {rel}")
+        operatie = operatie_git(repo)
+        if operatie:
+            raise RuntimeError(f"Depozitul Cognito are o operație Git în desfășurare ({operatie}).")
+        if tinta.exists() and tinta.read_text(encoding="utf-8") != continut:
+            raise RuntimeError(f"Fișierul de import are alt conținut: {rel}")
+        with self.banda_date(s.fisier.stem, "importul copiei"):
+            self.verifica_pauza()
+            cu_json = obiect(continut).get("fisiere")
+            tyto = tyto_deschis() if cu_json else False
+            if tyto is False:
+                print(self.comanda_copie("importa", repo, diferenta).strip(), flush=True)
+        if tyto is not False:
+            return self.amana(s.nr, stare, motiv_tyto(tyto))
+        # Bonul din aceeași tranzacție SQLite permite reluarea dacă procesul cade înainte de commitul Git.
+        with lacat(self.stari / "import-git.lock"):
+            tinta.parent.mkdir(exist_ok=True)
+            if not tinta.exists():
+                scrie(tinta, continut)
+            ultima = git_depozit(repo, "log", "-1", "--format=%H", "--", str(rel)).strip()
+            if not ultima:
+                git_depozit(repo, "add", "--", str(rel))
+                git_depozit(repo, "commit", "-q", "--only", "-m", f"{self.titlu(s.nr)} (sarcina {s.nr})",
+                            "--", str(rel))
+                ultima = git_depozit(repo, "rev-parse", "HEAD").strip()
+            elif git_depozit(repo, "show", f"HEAD:{rel}") != continut:
+                raise RuntimeError(f"Predarea din Git are alt conținut: {rel}")
+        stare["import_copie"] = {"fisier": str(rel), "commit": ultima}
+        self.salveaza(s.nr, stare)
+        return self.publica(s, stare)
+
+    def pas_de_scriere(self, s, stare):
+        """Publicarea. Promovarea și aplicarea (scrieri în Sistem/) trec prin banda de date: jobul din banda de
+        lucru lasă sarcina „produs”, iar jobul ei de scriere (din banda de date, după el) o publică."""
+        if not s.pas_de_scriere:
+            return self.publica(s, stare)
+        if self.banda_curenta == "lucru":
+            pas = "importul copiei" if s.baza_separata else "promovarea sau aplicarea"
+            print(f"Lucrul s-a terminat; {pas} trece prin banda de date.", flush=True)
+            return 0
+        if s.baza_separata:
+            return self.importa_copia_bazei(s, stare)
+        with self.banda_date(s.fisier.stem, "promovare" if s.tip == "verificare" else "aplicare"):
+            try:
+                return self.publica(s, stare)
+            finally:
+                # Și când pasul se oprește înainte de publicare (sau aruncă): paza, înainte de eliberarea benzii.
+                self.pazeste_scrierea(s)
+
+    def amana(self, nr, stare, motiv):
+        stare["amanare"] = motiv
+        self.salveaza(nr, stare)
+        self.noteaza_asteptarea(nr, motiv)
+
+        print(f"Amânată: {motiv}", flush=True)
+        # Sarcina 131: jobul acesta iese cu succes, deci joburile puse în Pueue după el ar porni doar ca să se
+        # amâne și ele (iar `adauga` nu le-ar mai înlocui, fiindcă eticheta le e „activă”). Le scot; `planifica`
+        # le pune din nou, cu dependențele de acum, când pot porni.
+        self.scoate_joburi_moarte(amanata=nr)
+        return 0
+
+    def job_fara_rost(self, eticheta):
+        """Un job neînceput cu această etichetă, ale cărui dependențe din Pueue s-au terminat, ar porni doar ca să
+        se amâne (sarcina are dependențe nepublicate) sau ca să nu scrie nimic (pasul de scriere al unei sarcini
+        al cărei lucru nu s-a terminat)."""
+        m = re.match(r"([0-9]+[a-z]?)-", eticheta or "")
+        if not m:
+            return False
+        try:
+            s = self.sarcina(m[1])
+        except (ValueError, OSError):
+            return False
+        if eticheta not in (s.fisier.stem, s.fisier.stem + SUFIX_SCRIERE):
+            return False
+        if any(self.citeste_stare(dep).get("faza") != "publicat" for dep in s.depinde):
+            return True
+        return eticheta.endswith(SUFIX_SCRIERE) and self.citeste_stare(s.nr).get("faza") not in ("produs", "publicat")
+
+    def joburi_moarte(self, tasks, amanata=None):
+        """Id-urile joburilor Pueue neîncepute care ar porni doar ca să se amâne (sarcina 131): cele puse după
+        jobul care tocmai amână sarcina `amanata` și cele ale căror dependențe din Pueue s-au terminat, dar care
+        n-au încă rost (`job_fara_rost`). Cu tot cu joburile care depind de ele, fiindcă Pueue nu scoate un job
+        fără dependenții lui; un grup în care ar intra și un job pornit sau terminat rămâne neatins."""
+        def fel(j):
+            st = j.get("status")
+            return next(iter(st), "") if isinstance(st, dict) else str(st or "")
+        tasks = {str(i): j for i, j in tasks.items()}
+        neincepute = {i for i, j in tasks.items() if fel(j) in JOBURI_NEINCEPUTE}
+        dependenti = {}
+        for i, j in tasks.items():
+            for dep in j.get("dependencies") or ():
+                dependenti.setdefault(str(dep), set()).add(i)
+        seminte = set()
+        if amanata:
+            s = self.sarcina(amanata)
+            etichete = (s.fisier.stem, s.fisier.stem + SUFIX_SCRIERE)
+            for i, j in tasks.items():
+                if j.get("label") in etichete and fel(j) == "Running":
+                    seminte |= dependenti.get(i, set())
+        for i in neincepute:
+            deps = [str(d) for d in tasks[i].get("dependencies") or ()]
+            eticheta = tasks[i].get("label") or ""
+            nr = eticheta.partition("-")[0]
+            if deps and self.este_lot_apis(nr) and any(
+                self.este_lot_apis((tasks[d].get("label") or "").partition("-")[0])
+                for d in deps if d in tasks
+            ):
+                seminte.add(i)
+            elif all(fel(tasks[d]) == "Done" for d in deps if d in tasks) and self.job_fara_rost(eticheta):
+                seminte.add(i)
+        moarte = set()
+        for i in seminte:
+            grup, stiva = set(), [i]
+            while stiva:
+                x = stiva.pop()
+                if x in grup:
+                    continue
+                if x not in neincepute:
+                    break
+                grup.add(x)
+                stiva.extend(dependenti.get(x, ()))
+            else:
+                moarte |= grup
+        return sorted(moarte, key=int)
+
+    def scoate_joburi_moarte(self, amanata=None):
+        """Scoate din Pueue joburile `joburi_moarte`; întoarce id-urile scoase. O eroare nu oprește nimic: jobul
+        rămas doar se amână când îi vine rândul, ca înainte."""
+        if not self.config.is_file():
+            return []                                # fără daemonul cozii (probe, coadă nepornită): nimic de scos
+        try:
+            with lacat(self.stari / "coada.lock"):
+                tasks = json.loads(self.pueue("status", "--json")).get("tasks") or {}
+                ids = self.joburi_moarte(tasks, amanata)
+                if ids:
+                    self.pueue("remove", *ids)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
+            print(f"Dirijor: joburile fără rost din Pueue n-au putut fi scoase ({e}).", flush=True)
+            return []
+        if ids:
+            etichete = [tasks[i].get("label") or f"#{i}" for i in ids]
+            print(f"Scoase din Pueue {len(ids)} joburi care ar fi pornit doar ca să se amâne (#" + ", #".join(ids)
+                  + "): " + ", ".join(etichete) + ". Revin în coadă când pot porni.", flush=True)
+        return ids
+
+    def _ruleaza(self, s, dosar, amana, agent):
+        nr = s.nr
+        stare = self.citeste_stare(nr)
+        self.inregistreaza_consum(s, stare.get("incercari", ()))
+        faza = stare.get("faza")
+        if faza == "publicat":
+            return 0
+        if faza == "produs":
+            return self.pas_de_scriere(s, stare)
+        if self.banda_curenta == "date" and s.pas_de_scriere:
+            # Jobul de scriere a pornit fără ca lucrul să se fi terminat (limită, amânare): nimic de scris.
+            print(f"Nimic de scris: lucrul sarcinii nu s-a terminat (faza {faza or 'nepornită'}).", flush=True)
+            return 0
+        pilot = s.fisier.stem == PILOT_EXPLICATII
+        if faza == "neconfirmat" and (not pilot or ("prag_pilot" in stare
+                                                   and not stare.get("aprobare_in_asteptare"))):
+            print("Încercarea anterioară " + ("a eșuat fără scrieri: `dirijor.py reia " + nr + "`."
+                  if stare.get("fara_scrieri") or s.tip == "apis-local" else
+                  "poate avea scrieri. Verifică jurnalul, apoi `dirijor.py reia " + nr + " --forteaza`."))
+            return 1
+        nepublicate = [dep for dep in s.depinde if self.citeste_stare(dep).get("faza") != "publicat"]
+        if nepublicate:
+            if amana:
+                return self.amana(nr, stare, "așteaptă sarcina " + ", ".join(nepublicate))
+            print("Dependență fără rezultat publicat.")
+            return 1
+        if pilot:
+            try:
+                return self.prag_pilot(s, stare)
+            except (OSError, ValueError, KeyError, TypeError) as e:
+                stare.pop("aprobare_in_asteptare", None)
+                stare.update(faza="neconfirmat", motiv=f"Pragul pilotului nu s-a putut calcula: {e}",
+                             fara_scrieri=True, prag_pilot={"fel": "date", "aproba": False})
+                self.salveaza(nr, stare)
+                print(stare["motiv"], flush=True)
+                return 1
+        if s.tip == "comparatie":
+            return self.ruleaza_comparatia(s, stare, amana)
+        if stare.get("inlocuit"):
+            s.lucrator = stare["lucrator"]
+        elif (s.tip == "verificare" and not stare.get("incercari") and "pachet" not in stare
+              and self.la_limita(s.lucrator)):
+            alt = self.verificator_liber(s)
+            if alt:
+                stare["inlocuit"] = {"numit": s.lucrator, "cu": alt, "motiv": (
+                    f"{s.lucrator} la limită până la {ora_scurta(self.la_limita(s.lucrator))}")}
+                print(f"Verificatorul {s.lucrator} e la limită; preia {alt}.", flush=True)
+                s.lucrator = alt
+        if stare.get("incercari"):
+            # Sarcina 153: alegerea din tabel rămâne cea de la pornire, chiar dacă modele.json s-a schimbat între timp.
+            if stare.get("efort_din") == "tabel" and s.efort_din == "tabel" and stare.get("efort"):
+                s.efort = stare["efort"]
+            if stare.get("model_din") == "tabel" and s.model_din == "tabel" and stare.get("model"):
+                s.model = "" if stare["model"] == MODEL_IMPLICIT else stare["model"]
+        if stare.get("incercari") and (stare["lucrator"], stare["efort"]) != (s.lucrator, s.efort):
+            raise ValueError("Lucrătorul și efortul s-au schimbat după începerea sarcinii.")
+        verificare, apis_local, productie = self.setari_tip(s)
+        if s.text_liber:
+            r = comanda("git", "-C", str(s.dosar), "rev-parse", "--show-toplevel", timeout=60)
+            if r.returncode or not r.stdout.strip():
+                motiv = (f"Lucrarea cu text liber cere un dosar într-un depozit Git: {s.dosar}. "
+                         "Corectează «Dosar:» înainte de a relua.")
+                stare.update(faza="neconfirmat", motiv=motiv, fara_scrieri=True)
+                self.salveaza(nr, stare)
+                print(motiv, flush=True)
+                return 1
+        in_copie = self.lucreaza_in_copie(s, stare)            # sarcina 184
+        if (stare.get("incercari") or faza == "in_lucru") and stare.get("verificare") != verificare:
+            raise ValueError("Tipul sau setările verificării s-au schimbat după pornire.")
+        if (stare.get("incercari") or faza == "in_lucru") and stare.get("apis_local") != apis_local:
+            raise ValueError("Textul sau paginile Apis local s-au schimbat după pornire.")
+        if (stare.get("incercari") or faza == "in_lucru") and stare.get("productie") != productie:
+            raise ValueError("Sursa, paginile, profilul sau părțile producției s-au schimbat după pornire.")
+        stare.setdefault("incercari", [])
+        stare.update(lucrator=s.lucrator, efort=s.efort, model=s.model or MODEL_IMPLICIT)
+        stare.update({k: v for k, v in (("fel", s.fel), ("model_din", s.model_din), ("efort_din", s.efort_din)) if v})
+        if verificare:
+            stare["verificare"] = verificare
+        elif apis_local:
+            stare["apis_local"] = apis_local
+            prompt = ""
+        elif productie:
+            stare["productie"] = productie
+            if stare.get("proba"):
+                # Proba a trecut; a rămas doar aplicarea (de pildă după `reia --forteaza`).
+                stare.update(faza="produs", rezultat="productie")
+                self.salveaza(nr, stare)
+                return self.pas_de_scriere(s, stare)
+        else:
+            prompt = (self.coada / "_comun.md").read_text(encoding="utf-8") + "\n\n"
+            prompt += s.fisier.read_text(encoding="utf-8")
+            if s.doar_citire:
+                prompt += self.nota_doar_citire(s)
+            if not s.baza_separata and not in_copie:
+                prompt += self.nota_atelier()
+            if s.baza_separata:
+                python_cli = shlex.quote(sys.executable)
+                nume = ", ".join(s.date_separate or ("cognito.db",))
+                prompt += (f"\n\nDirijorul: directorul de lucru este copia privată a datelor ({nume}). "
+                           f"Rulează scripturile din Sistem/ cu `{python_cli} -B` și `--dosar .`. "
+                           "Lucrează doar pe fișierele declarate. Din lexic se pot preda doar etichetele termenilor. "
+                           "Pune raportul în răspunsul final. Dirijorul generează diferența și o importă.")
+        if not self.ia_agentul(s, agent):
+            motiv = f"{s.lucrator} lucrează la altă sarcină"
+            if amana:
+                return self.amana(nr, stare, motiv)
+            print(f"{motiv}; reia mai târziu.", flush=True)
+            return 75
+        while True:
+            cod = urma = None
+            rulat = inlocuit = False
+            if stare.get("faza") != "in_lucru":
+                if not shutil.which(s.lucrator):
+                    # Sarcina 68 (defectul 5): oprită la „De decis”, nu repusă la rând la nesfârșit.
+                    stare.update(faza="neconfirmat", fara_scrieri=not stare.get("incercari"),
+                                 motiv=f"CLI lipsă: {s.lucrator}", eroare={
+                                     "faza": stare.get("faza"), "ora": time.time(), "text": (
+                                         f"Programul agentului {s.lucrator} ({dict(AGENTI)[s.lucrator]}) nu se "
+                                         "găsește pe acest Mac")})
+                    self.salveaza(nr, stare)
+                    print(stare["motiv"])
+                    return 127
+                limita_agent = self.la_limita(s.lucrator)
+                if limita_agent and limita_agent > stare.get("reluare", 0):
+                    stare.update(reluare=limita_agent)
+                while (ramas := stare.get("reluare", 0) - time.time()) > 0:
+                    self.verifica_pauza()
+                    if amana:
+                        if stare.get("faza") is None:
+                            stare["faza"] = "limita"
+                        return self.amana(nr, stare, f"{s.lucrator} la limită până la "
+                                                     f"{ora_scurta(stare['reluare'])}")
+                    time.sleep(min(60, ramas))
+                self.verifica_pauza()
+                if self.scrie_in_date(s) and (tyto := tyto_deschis()) is not False:
+                    stare.update(faza="tyto_deschis" if tyto else "tyto_neverificat", motiv=motiv_tyto(tyto))
+                    self.salveaza(nr, stare)
+                    self.noteaza_asteptarea(nr, "Tyto deschis (scrie în date)" if tyto else motiv_tyto(tyto))
+                    print(stare["motiv"])
+                    return 75
+                if not s.dosar.is_dir():
+                    raise ValueError(f"Dosarul sarcinii lipsește: {s.dosar}")
+                dosar_cli, intrare = s.dosar, None
+                if productie:
+                    try:
+                        dosar_cli, argv, intrare = self.pregateste_productie(s, stare)
+                    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
+                        stare.update(faza="neconfirmat", motiv=f"Pregătirea producției a eșuat: {e}",
+                                     fara_scrieri=True)
+                        self.salveaza(nr, stare)
+                        print(stare["motiv"])
+                        return 1
+                elif verificare:
+                    try:
+                        dosar_cli, argv, intrare = self.pregateste_etapa(s, stare)
+                    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
+                        stare.update(faza="neconfirmat", motiv=f"Pregătirea verificării a eșuat: {e}",
+                                     fara_scrieri=True)
+                        self.salveaza(nr, stare)
+                        print(stare["motiv"])
+                        return 1
+                elif s.baza_separata:
+                    dosar_cli = self.pregateste_copia_bazei(s, stare)
+                    argv = replace(s, dosar=dosar_cli).cli(
+                        prompt, stare.get("sesiune"), (str(self.radacina), str(self.echipa)))
+                elif in_copie:
+                    # Sarcina 184: în copia ei de Git; ce scriu alții între timp în dosarul comun nu e în copie.
+                    try:
+                        dosar_cli = self.pregateste_copia_lucrarii(s, stare)
+                    except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+                        stare.update(faza="neconfirmat", fara_scrieri=True,
+                                     motiv=f"Copia de lucru a lucrării nu s-a putut pregăti: {e}")
+                        self.salveaza(nr, stare)
+                        print(stare["motiv"], flush=True)
+                        return 1
+                    argv = replace(s, dosar=dosar_cli).cli(
+                        prompt + self.nota_copie(s, stare["copie"]), stare.get("sesiune"),
+                        in_copie=self.scrieri_in_copie(stare["copie"]))
+                else:
+                    argv = s.cli(prompt, stare.get("sesiune"), self.scrieri_interzise(s),
+                                 rtk=(self.radacina / RTK_BAZA).resolve() if s.lucrator == "claude" else None,
+                                 reluare_apis=dosar / "pagini-apis" if apis_local else None,
+                                 atelier=self.atelier, blocate=self.echipa_veche())
+                stare.pop("amanare", None)
+                # Apis local scrie doar rezultatele paginilor în dosarul sarcinii.
+                urma = None if verificare or productie or apis_local or s.baza_separata else amprenta(dosar_cli)
+                if s.construieste and "depozite_inainte" not in stare:
+                    # Ce era deja modificat în depozitele aplicațiilor nu intră în commitul sarcinii (sarcina 58).
+                    stare["depozite_inainte"] = self.instantaneu_depozite(s)
+                if (s.lucrator in ("codex", "agy") and s.text_liber or s.doar_citire) and not s.baza_separata \
+                        and self.atelier and "atelier_inainte" not in stare \
+                        and not s.dosar.resolve().is_relative_to(self.atelier):
+                    # Sarcina 184: ce era deja schimbat în atelier nu se pune în seama lucrării; ce schimbă ea, da.
+                    try:
+                        stare["atelier_inainte"] = instantaneu_dosar_git(self.atelier)
+                    except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+                        print(f"Starea Git a atelierului nu s-a putut citi ({e}).", flush=True)
+                if (s.lucrator == "codex" and s.text_liber or s.doar_citire) and not s.baza_separata \
+                        and not in_copie and "cognito_inainte" not in stare:
+                    # Ce era deja modificat în dosar nu intră în commitul făcut de dirijor (sarcina 66) și nu se pune
+                    # în seama unei lucrări „doar citire” (sarcina 159).
+                    try:
+                        stare["cognito_inainte"] = instantaneu_dosar_git(s.dosar)
+                    except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+                        print(f"Starea Git dinainte nu s-a putut citi ({e}); commitul va cere decizia.", flush=True)
+                # Împărțit: apelurile agenților merg în paralel (fiecare ține lacătul lui, mai sus), dar nu
+                # odată cu o rulare a predărilor, care ia modele.lock exclusiv (predare.py).
+                if not lacat_impartit_liber(self.echipa / "modele.lock"):
+                    self.noteaza_asteptarea(nr, "o rulare a predărilor (modele.lock)")
+                with lacat(self.echipa / "modele.lock", impartit=True):
+                    self.verifica_pauza()
+                    inceput = time.time()
+                    # Sarcina 159: așteptarea de până acum trece în încercare; de aici începe lucrul.
+                    asteptat, motiv_asteptat = self.incheie_asteptarea(nr, inceput)
+                    self._rulare_nr = None
+                    stare.update(faza="in_lucru", inceput=inceput, log=f"{uuid4().hex}.log",
+                                 banda="date" if self._date_tinut else "lucru",
+                                 asteptare_rulare=[round(asteptat, 1), motiv_asteptat])
+                    if s.doar_citire:
+                        stare.setdefault("doar_citire", {}).setdefault("de_la", inceput)
+                        stare["doar_citire_rulare"] = {"date": instantaneu_date(s.dosar), "ora": inceput,
+                                                       "tyto": tyto_deschis()}
+                    self.salveaza(nr, stare)
+                    with (dosar / stare["log"]).open("x+") as log:
+                        try:
+                            flux = {"stdin": subprocess.DEVNULL} if intrare is None else {"input": intrare}
+                            flux["env"] = self.mediu_echipa(mediu_rtk(self.radacina) if s.lucrator == "claude"
+                                                            else mediu_lucrator())
+                            if s.baza_separata:
+                                flux["env"].pop(VAR_COGNITO, None)
+                                flux["env"].pop(VAR_ECHIPA, None)
+                            r = subprocess.run(argv, cwd=dosar_cli, stdout=log, stderr=subprocess.STDOUT,
+                                               text=True, **flux)
+                            cod = r.returncode
+                        except OSError as e:
+                            print(f"Pornirea CLI a eșuat: {e}", file=log, flush=True)
+                        os.fsync(log.fileno())
+                        inlocuit = recupereaza_jurnalul(log, dosar / stare["log"])
+                    rulat = True
+            log = dosar / stare["log"]
+            citit = citeste_log(log, s.lucrator)
+            # Sarcina 146: ora de sfârșit e a ceasului când procesul s-a încheiat sub ochii noștri; mtime-ul
+            # jurnalului (ora creării, dacă jurnalul e gol) rămâne doar pentru o rulare preluată după întrerupere.
+            sfarsit = time.time() if rulat or not log.exists() else log.stat().st_mtime
+            motiv = citit.get("diagnostic") or f"Fără rezultat terminal (cod CLI: {cod})."
+            if rulat and log.exists() and log.stat().st_size == 0:
+                motiv += " Procesul s-a încheiat, dar jurnalul încercării e gol."
+            if inlocuit:
+                print("Jurnalul încercării a fost înlocuit în timpul rulării; ieșirea a fost recuperată din "
+                      "fișierul deschis.", flush=True)
+            sesiune = citit["sesiune"] or (None if verificare or productie else stare.get("sesiune"))
+            if verificare:
+                rezultat, motiv = self.rezultat_etapa(stare, citit, cod, motiv)
+            elif productie:
+                rezultat, motiv = self.rezultat_productie(s, stare, citit, cod, motiv)
+            else:
+                rezultat = "produs" if citit["rezultat"] else "limita" if citit["limita"] else "neconfirmat"
+                if rezultat == "produs" and s.text_liber:
+                    facut, motiv = verdict_lucrator(citit["rezultat"])
+                    if not facut:
+                        # Răspunsul rămâne lângă log; sarcina nu se publică și cele dependente nu pornesc.
+                        scrie(dosar / f"raspuns-{log.stem}.md", citit["rezultat"].rstrip() + "\n")
+                        rezultat = "neconfirmat"
+            incercare = {"id": log.stem, "inceput": stare["inceput"], "sesiune": sesiune,
+                         "durata": max(0, sfarsit - stare["inceput"]), "rezultat": rezultat,
+                         "model": citit["model"] or s.model or MODEL_IMPLICIT,
+                         **{k: citit[k] for k in ("tokeni", *CAMPI_CONSUM, "apeluri", "ocoliri_rtk")}}
+            asteptare = stare.pop("asteptare_rulare", None)
+            if isinstance(asteptare, list) and len(asteptare) == 2:
+                incercare.update(asteptare=asteptare[0], motiv_asteptare=asteptare[1])
+            if "doar_citire_rulare" in stare:
+                # Sarcina 159: ce a schimbat rularea „doar citire” în date, fără ce se explică prin altcineva.
+                rulare = stare.pop("doar_citire_rulare")
+                atinse, scuzate = self.date_atinse(s, rulare)
+                dc = stare.setdefault("doar_citire", {})
+                dc["date_atinse"] = list(dict.fromkeys(dc.get("date_atinse", []) + atinse))
+                dc["date_scuzate"] = list(dict.fromkeys(dc.get("date_scuzate", []) + scuzate))
+            if rezultat in ("reluare_verificare", "reluare_productie", "neconfirmat"):
+                incercare["motiv"] = motiv
+            if productie:
+                incercare["parte"] = stare.get("parte")
+            if inlocuit:
+                incercare["jurnal_inlocuit"] = True
+            stare["incercari"].append(incercare)
+            stare.update(faza=rezultat)
+            if rezultat == "produs":
+                stare.update(rezultat=citit["rezultat"], terminat=sfarsit)
+            elif rezultat == "limita":
+                reluare = reluare_la(citit["limita"], sfarsit)
+                # Ora exactă din câmpurile limitei, când CLI-ul o dă și e plauzibilă (cel mult o săptămână).
+                if sfarsit < citit.get("reluare", 0) <= sfarsit + 7 * 86400:
+                    reluare = citit["reluare"]
+                stare.update(reluare=reluare, sesiune=sesiune)
+            elif rezultat in ("reluare_verificare", "reluare_productie"):
+                stare["motiv"] = motiv
+            elif rezultat == "neconfirmat":
+                stare["motiv"] = motiv
+                if productie or apis_local:
+                    # Producătorul nu are unelte de scriere; Apis local păstrează doar rezultate în dosarul sarcinii.
+                    stare["fara_scrieri"] = True
+                elif verificare:
+                    # Verificatorul nu are unelte de scriere; dirijorul scrie în date doar la promovare.
+                    stare["fara_scrieri"] = not stare.get("promovare_pornita")
+                elif s.baza_separata:
+                    stare["fara_scrieri"] = True
+                else:
+                    dupa = amprenta(dosar_cli) if urma is not None else {}
+                    schimbate = sorted(k for k in dupa.keys() | urma.keys()
+                                       if dupa.get(k) != urma.get(k)) if urma is not None else []
+                    scurt = incercare["durata"] <= PRAG_FARA_SCRIERI
+                    stare["fara_scrieri"] = urma is not None and scurt and not schimbate
+                    if urma is None:
+                        stare["motiv"] += " Rularea a fost întreruptă; scrierile nu se pot exclude."
+                    elif schimbate:
+                        stare["motiv"] += " Fișiere schimbate: " + ", ".join(
+                            Path(k).name for k in schimbate[:4]) + ("…" if len(schimbate) > 4 else "") + "."
+                    elif not scurt:
+                        stare["motiv"] += f" A rulat {round(incercare['durata'] / 60)} min."
+            if rezultat == "produs":
+                if s.baza_separata:
+                    try:
+                        self.preda_copia_bazei(s, stare)
+                    except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+                        stare.update(faza="neconfirmat", motiv=str(e), fara_scrieri=True)
+                        stare.pop("rezultat", None)
+                        stare["incercari"][-1].update(rezultat="neconfirmat", motiv=str(e))
+                        self.salveaza(nr, stare)
+                        print(stare["motiv"], flush=True)
+                        return 1
+                self.sterge_limita(s.lucrator)
+            elif rezultat == "limita":
+                self.noteaza_limita(s.lucrator, reluare, nr)
+            self.salveaza(nr, stare)
+            self.inregistreaza_consum(s, [incercare])
+            if stare.get("copie") and rezultat in ("produs", "neconfirmat"):
+                # Sarcina 184: raportul din copie ajunge în jurnal și când lucrarea se oprește înainte de publicare.
+                try:
+                    self.muta_jurnalul_copiei(s, stare)
+                except (OSError, RuntimeError, UnicodeError) as e:
+                    print(f"Raportul din copie n-a putut trece în jurnal: {e}", flush=True)
+            if rezultat == "produs":
+                return self.pas_de_scriere(s, stare)
+            if rezultat == "limita":
+                print(f"Limită la {s.fisier.stem}. Reiau la {datetime.fromtimestamp(reluare):%d.%m %H:%M}.",
+                      flush=True)
+                self.stare()
+                if amana:
+                    return 0
+            elif rezultat == "reluare_verificare":
+                print(f"{motiv} Reiau o singură dată. Vezi {log}", flush=True)
+            elif rezultat == "reluare_productie":
+                print(f"{motiv} Retrimit. Vezi {log}", flush=True)
+            elif rezultat == "parte_gata":
+                print(f"Partea {incercare['parte']} primită.", flush=True)
+            elif rezultat == "neconfirmat":
+                print(f"{motiv} Vezi {log}")
+                return 1
+
+    def rezultat_etapa(self, stare, citit, cod, motiv):
+        sablon = stare.get("sablon_verdicte")
+        if not sablon:
+            return "neconfirmat", "Verificarea a pornit înainte de introducerea celor două etape."
+        corectie = stare.pop("corectie", None)
+        fixe = stare.get("chei_fixate")
+        etapa = 1 if fixe is None else 2
+        retrimise = stare.setdefault("retrimiteri", [])
+
+        def reia(motiv, erori=None):
+            # O singură retrimitere pe etapă; la JSON nevalid, doar cu lista erorilor.
+            if etapa in retrimise:
+                return "neconfirmat", motiv
+            retrimise.append(etapa)
+            if erori:
+                stare["corectie"] = {"sesiune": citit["sesiune"], "erori": erori}
+            return "reluare_verificare", motiv
+
+        if citit["citire_esuata"]:
+            return reia("Verificatorul a raportat o citire eșuată.")
+        if citit["limita"]:
+            if corectie:
+                stare["corectie"] = corectie
+            return "limita", ""
+        if not (citit.get("succes") or citit["rezultat"] is not None or citit["structurat"] is not None
+                or cod == 0):
+            return "neconfirmat", motiv
+        harta = chei_schema(list(sablon))
+        try:
+            doc = raspuns_json(citit)
+            erori = erori_raspuns(doc, list(harta.values()), etapa)
+        except ValueError as e:
+            erori = [str(e)]
+        if erori:
+            return reia(f"Răspuns JSON nevalid în etapa {etapa}: " + "; ".join(erori[:5]), erori[:40])
+        doc = {i: doc[k] for i, k in harta.items()}       # înapoi la ID-urile grilelor
+        pachet = Path(stare["pachet"])
+        if etapa == 1:
+            if (pachet / "propunere.json").exists():
+                return "neconfirmat", "Propunerea a devenit vizibilă în etapa de rezolvare din sursă."
+            verdicte = {i: {**v, "cheia_din_sursa": doc[i]["cheia_din_sursa"]} for i, v in sablon.items()}
+        else:
+            verdicte = {}
+            for i, v in sablon.items():
+                r = doc[i]
+                verdicte[i] = {**v, "cheia_din_sursa": fixe[i], "verdict": r["verdict"],
+                               "motiv": r["motiv"].strip(), "pagina": r["pagina"]}
+                if r["verdict"] == "corectura":
+                    verdicte[i]["variante_corectate"] = r["variante_corectate"]
+        scrie(pachet / VERDICTE, json.dumps(verdicte, ensure_ascii=False, indent=2) + "\n")
+        try:
+            verdicte = citeste_verdicte(pachet, sablon, fixe)
+        except (OSError, ValueError, KeyError) as e:
+            return "neconfirmat", f"Verdictele nu pot fi confirmate: {e}"
+        if etapa == 1:
+            stare["chei_fixate"] = {i: v["cheia_din_sursa"] for i, v in verdicte.items()}
+            return "chei_fixate", ""
+        citit["rezultat"] = "verificare"          # rezultat.md îl compune publica(), după promovare
+        return "produs", ""
+
+    def promoveaza(self, s, stare):
+        """Aplică automat doar grilele sigure; restul rămân nesigure, pentru arbitraj."""
+        pachet = Path(stare["pachet"])
+        verdicte = json.loads((pachet / VERDICTE).read_text(encoding="utf-8"))
+        propuse = json.loads((pachet / "propunere.json").read_text(encoding="utf-8"))["grile"]
+        fixe = stare["chei_fixate"]
+        sigure, arbitraj = {}, {}
+        for i, v in verdicte.items():
+            motive = []
+            cheie = propuse[i].get("cheie")
+            if fixe[i] != cheie:
+                motive.append(f"cheia oarbă {fixe[i] or '—'} ≠ cheia propunerii {cheie or '—'}")
+            if v["verdict"] != "ok":
+                motive.append(f"verdict {v['verdict']}: {v['motiv']}")
+            semnale = propuse[i].get("semnale")
+            if not isinstance(semnale, list):
+                motive.append("propunerea nu are semnalele grilei")
+            elif blocante := [x for x in semnale if (x.split(" · ") + [""])[1] not in SEMNALE_INDICII]:
+                motive.append("semnale: " + "; ".join(blocante))
+            if motive:
+                arbitraj[i] = motive
+            else:
+                sigure[i] = v
+        promovate, neconfirmate, eroare = [], [], ""
+        if sigure:
+            lot = pachet / "promovare.json"
+            scrie(lot, json.dumps(sigure, ensure_ascii=False, indent=2) + "\n")
+            try:
+                # Sarcina 120: `-u`, ca rândurile „OK” deja scrise să ajungă în `e.stdout` și la un timeout.
+                r = subprocess.run([sys.executable, "-u", str(s.dosar / "Sistem/pachet_verificare.py"), "aplica",
+                                    "--dosar", str(s.dosar), str(lot), f"--de={VERIFICATORI[stare['lucrator']]}"],
+                                   cwd=s.dosar, text=True, capture_output=True, timeout=1800)
+                iesire, eroare = r.stdout, r.stderr.strip()
+            except (OSError, subprocess.SubprocessError) as e:
+                # Sarcina 67 (defectul 3): ce a apucat să confirme înainte de timeout rămâne promovat.
+                iesire = getattr(e, "stdout", None) or ""
+                eroare = (f"a depășit {e.timeout:g} s" if isinstance(e, subprocess.TimeoutExpired) else str(e))
+                if isinstance(iesire, bytes):
+                    iesire = iesire.decode("utf-8", "replace")
+            for i in sigure:
+                ok = re.search(rf"^OK {re.escape(i)}: ", iesire, re.M)
+                refuz = re.search(rf"^REFUZAT {re.escape(i)}: (.*)$", iesire, re.M)
+                if ok:
+                    promovate.append(i)
+                else:
+                    arbitraj[i] = [f"aplicarea a refuzat: {refuz[1]}" if refuz else
+                                   f"aplicarea nu a confirmat grila ({eroare or 'fără mesaj'})"]
+                    if not refuz:
+                        neconfirmate.append(i)
+        de_sondat = [i for i in promovate
+                     if any((x.split(" · ") + [""])[1] == "OCR" for x in propuse[i].get("semnale") or ())]
+        rezultat = {"promovate": promovate, "arbitraj": arbitraj, "de_sondat": de_sondat}
+        if neconfirmate:
+            # Aplicarea s-a oprit (timeout, eroare) înainte să spună ce a făcut cu aceste grile: pot fi scrise.
+            rezultat["eroare"] = " ".join((eroare or "fără mesaj").split())[-300:]
+            rezultat["neconfirmata"] = (
+                f"aplicarea automată nu s-a încheiat ({rezultat['eroare']}); grilele "
+                + ", ".join(f"`{i}`" for i in neconfirmate) + " pot fi intrate în bancă sau nu. Controlează-le "
+                f"în registru și `{pachet / 'promovare.json'}` înainte de o nouă aplicare.")
+        return rezultat
+
+    def text_verificare(self, s, stare):
+        pachet = Path(stare["pachet"])
+        p = stare["promovare"]
+        total = len(stare["sablon_verdicte"])
+        randuri = [f"# Verificare {s.profil} — {VERIFICATORI[stare['lucrator']]}", "",
+                   f"{total} grile: {len(p['promovate'])} promovate automat, {len(p['arbitraj'])} de arbitrat.", ""]
+        if p.get("neconfirmata"):
+            randuri += [f"**Atenție:** {p['neconfirmata']}", ""]
+        randuri += ["## Promovate automat", "", *([f"- `{i}`" for i in p["promovate"]] or ["- niciuna"])]
+        if p.get("de_sondat"):
+            randuri += ["", "## De sondat pe scan (promovate cu semnal OCR)", "", *[f"- `{i}`" for i in p["de_sondat"]]]
+        randuri += ["", "## De arbitrat", "",
+                    *([f"- `{i}` — " + "; ".join(m) for i, m in p["arbitraj"].items()] or ["- niciuna"])]
+        randuri += ["", f"Verdictele: `{pachet / VERDICTE}`. Propunerea: `{pachet / 'propunere.json'}`."]
+        return "\n".join(randuri)
+
+    def stare(self):
+        """Rescrie Stare.md și, din aceleași date, Coada/stare/tablou.json (pentru panoul de control)."""
+        with lacat(self.stari / "stare.lock"):
+            self._tablou = {"actualizat": datetime.now().astimezone().isoformat(timespec="seconds")}
+            cale = self.echipa / "Stare.md"
+            tablou = self.stari / "tablou.json"
+            pueue = self.citeste_pueue()
+            self.nota_stare = None
+            self.pueue_refuzat = acces_pueue_refuzat(pueue[3])
+            if self.pueue_refuzat and tablou.is_file():
+                varsta = max(0, round(time.time() - tablou.stat().st_mtime))
+                self.nota_stare = f"Acces refuzat la socketul Pueue. Tablou salvat acum {varsta} s."
+            scrie(cale, self.rezumat(pueue))
+            if not self.nota_stare:
+                scrie(tablou, json.dumps(self._tablou, ensure_ascii=False, indent=2) + "\n")
+        return cale
+
+    def tablou(self, cheie, valoare):
+        """O parte din tablou.json, cât se rescrie Stare.md (în afara lui `stare()`, nu se păstrează)."""
+        if isinstance(getattr(self, "_tablou", None), dict):
+            self._tablou[cheie] = valoare
+
+    def rezumat_predari(self):
+        etichete = {"blocat": "blocată", "revizie_contestata": "contestată",
+                    "gata_de_decizie": "gata pentru decizia lui Andrei", "in_lucru": "în lucru",
+                    "asteapta_verificari": "așteaptă verdicte", "asteapta": "în așteptare",
+                    "la_andrei": "ajunsă la Andrei",
+                    "depasita": "depășită"}
+        try:
+            rezultat = comanda(sys.executable, "-B", str(SCRIPT.with_name("predare.py")),
+                               "--dosar", str(self.radacina), "lista", check=True)
+            predari = json.loads(rezultat.stdout)
+            ordine = sorted(predari, key=lambda x: list(etichete).index(x["stare"]))
+            randuri = []
+            for fisa in ordine[:3]:
+                stare = etichete[fisa["stare"]]
+                subiect = " ".join(fisa["subiect"].split())
+                la = f" · la {fisa['la']}" if fisa["la"] and fisa["la"] != "andrei" and fisa["stare"] != "depasita" else ""
+                legatura = fisa.get("legatura")
+                sarcina = (f" · sarcina {legatura['sarcina']}, revizia {legatura['revizie_material']}"
+                           if legatura else "")
+                progres = (f" · {fisa['verificari_primite']}/{fisa['verificari_necesare']}"
+                           if "verificari_primite" in fisa else "")
+                randuri.append(f"  - `{fisa['id']}` {subiect}{sarcina}{progres} · {stare}{la}.")
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            return [f"- Predări ({ora_sursa()}) — situație indisponibilă."]
+        if not ordine:
+            return [f"- Predări ({ora_sursa()}) — nicio fișă."]
+        if len(ordine) > 3:
+            randuri.append(f"  - Alte fișe — {len(ordine) - 3}.")
+        numar = len(ordine)
+        substantiv = "fișă" if numar == 1 else "fișe"
+        return [f"- Predări ({ora_sursa()}) — {numar} {substantiv}.", *randuri]
+
+    def stari_sarcini(self):
+        rezultat = {}
+        if self.stari.is_dir():
+            for d in self.stari.iterdir():
+                if (d / "stare.json").is_file() and NUMAR.fullmatch(d.name):
+                    try:
+                        rezultat[d.name] = json.loads((d / "stare.json").read_text(encoding="utf-8"))
+                    except ValueError:
+                        continue
+        return rezultat
+
+    def eticheta(self, nr):
+        fisiere = list(self.coada.glob(f"{nr}-*.md"))
+        return fisiere[0].stem if len(fisiere) == 1 else nr
+
+    def coada_blocata(self, date):
+        """Sarcina 68 (defectele 4 și 7): de ce stă pe loc o coadă pornită ([] dacă merge), din starea Pueue."""
+        grupuri = date.get("groups") or {}
+        motive = []
+        benzi = [g for g in (BANDA_DATE, *GRUPURI_BANDA_LUCRU) if g in grupuri]
+        pe_pauza = [g for g in benzi if grupuri[g].get("status") == "Paused"]
+        if pe_pauza:
+            motive.append("toate benzile sunt pe pauză" if len(pe_pauza) == len(benzi) else
+                          "benzile " + ", ".join(pe_pauza) + " sunt pe pauză")
+        veghe_pornita = grupuri.get("veghe", {}).get("status") != "Paused"
+        vie = any("Running" in j["status"] or ("Queued" in j["status"] and veghe_pornita)
+                  for j in (date.get("tasks") or {}).values() if j.get("label") == "veghe")
+        if not vie:
+            motive.append("veghea, care ia sarcinile noi și pe cele ieșite din limită, nu rulează")
+        return motive
+
+    def motiv_repaus(self, date):
+        """(motiv, acțiune, buton), numai dacă nicio sarcină nu rulează și niciuna nu poate porni."""
+        if (self.echipa / "PAUZA").is_file() or not (self.stari / "automat").is_file():
+            return None
+        jobs = (date.get("tasks") or {}).values()
+        grupuri = date.get("groups") or {}
+        if any("Running" in j["status"] and j.get("label") != "veghe" for j in jobs):
+            return None
+        numere = self.numere_coada()
+        if any(self.lucru_tinut(nr) for nr in numere):
+            return None
+        if any("Queued" in j["status"] and j.get("label") != "veghe"
+               and grupuri.get(j.get("group", "default"), {}).get("status") != "Paused"
+               and not self.job_fara_rost(j.get("label")) for j in jobs):
+            return None
+        blocaje = self.coada_blocata(date)
+        if blocaje:
+            return " / ".join(blocaje), "Repornirea cozii poate debloca lucrul.", "porneste"
+        stari = self.stari_sarcini()
+        plan, gata = self.gata_de_pornire()
+        candidate = [nr for nr in plan if all(gata.get(dep) == "publicat" for dep in self.sarcina(nr).depinde)]
+        if candidate:
+            pazite = [nr for nr in candidate if self.scrie_acum(nr) or (
+                self.sarcina(nr).construieste and stari.get(nr, {}).get("faza") == "produs")]
+            if len(pazite) == len(candidate):
+                tyto = tyto_deschis()
+                if tyto is None:
+                    return motiv_tyto(tyto), "Verifică accesul veghei la lista de procese.", None
+                if tyto:
+                    return "Scrierile sau instalările așteaptă", "Închide Tyto și Tyto nou.", None
+            etichete = {self.eticheta(nr) for nr in candidate}
+            tinute = {(j.get("label") or "").removesuffix(SUFIX_SCRIERE) for j in jobs
+                       if any(fel in j["status"] for fel in ("Stashed", "Paused", "Locked"))}
+            if etichete <= tinute:
+                return ("Sarcinile gata de lucru sunt puse deoparte sau ținute în coadă",
+                        "Verifică sarcinile în așteptare din panou.", None)
+            return None
+        probleme = self.probleme_coada(stari)
+        if probleme:
+            return f"Fișierul sarcinii {probleme[0][0]} împiedică pornirea", "Vezi detaliile din panou.", None
+        for nr in numere:
+            st = stari.get(nr, {})
+            fel = self.fel_oprita(st)
+            if fel:
+                return f"Sarcina {nr} așteaptă o decizie", "Vezi «De făcut de tine» în panou.", None
+        ramase = [nr for nr in numere if stari.get(nr, {}).get("faza") != "publicat"]
+        agenti = {stari.get(nr, {}).get("lucrator") or self.sarcina(nr).lucrator for nr in ramase}
+        limite = [(agent, pana) for agent, pana in sorted(self.limite().items())
+                  if agent in agenti and isinstance(pana, dict) and pana.get("reluare", 0) > time.time()]
+        if limite:
+            agent, pana = limite[0]
+            return f"{agent} își reface cota la {ora_scurta(pana['reluare'])}", (
+                "Poți porni între timp o lucrare independentă din ciorne."), None
+        if ramase:
+            return "Sarcinile rămase își așteaptă dependențele", "Vezi blocajele din panou.", None
+        return "Nu mai sunt sarcini de pornit", "Poți porni o ciornă sau adăuga o sarcină.", None
+
+    def urmareste_repausul(self, date, acum=None):
+        """Păstrează momentul și motivul între trecerile veghei și actualizările panoului."""
+        acum = time.time() if acum is None else acum
+        cale = self.stari / "repaus.json"
+        with lacat(self.stari / "repaus.lock"):
+            motiv = self.motiv_repaus(date)
+            vechi = obiect(cale.read_text(encoding="utf-8")) if cale.is_file() else {}
+            if motiv is None:
+                if vechi:
+                    scrie(cale, "{}\n")
+                return None
+            inceput = vechi.get("inceput", acum)
+            repro = {"inceput": inceput, "motiv": list(motiv), "anuntat": False}
+            if vechi.get("motiv") == repro["motiv"]:
+                repro["anuntat"] = vechi.get("anuntat", False)
+            mesaj, actiune, buton = motiv
+            anunt = {"motiv": mesaj, "actiune": actiune, "buton": buton} if acum - inceput >= REPAUS_COADA else None
+            if anunt and not repro["anuntat"]:
+                repro["anuntat"] = anunta("Cognito: coada așteaptă", f"{mesaj}. {actiune}")
+            if repro != vechi:
+                scrie(cale, json.dumps(repro, ensure_ascii=False) + "\n")
+            return anunt
+
+    def agent_liber(self, agent, stari):
+        """Agentul nu lucrează (nicio sarcină în lucru, lacătul lui liber) și nu e la limită."""
+        if any(st.get("lucrator") == agent and st.get("faza") == "in_lucru" for st in stari.values()):
+            return False
+        return not self.agent_ocupat(agent) and not self.la_limita(agent)
+
+    @staticmethod
+    def cota_peste_prag(c, praguri, acum):
+        """Textul cotei („5 h: 80% · săpt.: 60%”) dacă ferestrele cunoscute sunt toate peste prag; altfel None.
+        Agentul fără fereastră de 5 ore se judecă după cea săptămânală; fără nicio fereastră, None."""
+        if not isinstance(c, dict) or c.get("lipsa"):
+            return None
+        parti = []
+        for cheie, nume in FERESTRE:
+            f = c.get(cheie)
+            if not isinstance(f, dict) or not isinstance(f.get("ramas"), (int, float)):
+                continue
+            ramas = 100.0 if f.get("reset") and f["reset"] <= acum else f["ramas"]
+            if ramas < praguri[cheie]:
+                return None
+            parti.append(f"{nume}: {ramas:.0f}%")
+        return " · ".join(parti) or None
+
+    def urmareste_agentii_liberi(self, acum=None):
+        """Sarcina 153: agenții liberi de cel puțin `minute` minute, cu cota peste prag în ambele ferestre.
+        Fiecare perioadă liberă se anunță o singură dată; perioada se termină când agentul primește de lucru.
+        Modelul local nu se anunță. [{agent, nume, de_la, cota}]."""
+        if not self.stari.is_dir():
+            return []
+        acum = time.time() if acum is None else acum
+        praguri = self.praguri_liber()
+        cale = self.stari / "liberi.json"
+        rezultat = []
+        with lacat(self.stari / "liberi.lock"):
+            vechi = obiect(cale.read_text(encoding="utf-8")) if cale.is_file() else {}
+            stari = self.stari_sarcini()
+            nou, cote = {}, None
+            for agent, nume in AGENTI:
+                if agent == "ollama" or not self.agent_liber(agent, stari):
+                    continue
+                v = vechi.get(agent) if isinstance(vechi.get(agent), dict) else {}
+                de_la = v.get("de_la") if isinstance(v.get("de_la"), (int, float)) else acum
+                intrare = nou[agent] = {"de_la": de_la, "anuntat": bool(v.get("anuntat"))}
+                if acum - de_la < praguri["minute"] * 60:
+                    continue
+                if cote is None:
+                    cote = self.date_agenti().get("cote") or {}
+                text = self.cota_peste_prag(cote.get(agent), praguri, acum)
+                if not text:
+                    continue
+                rezultat.append({"agent": agent, "nume": nume, "de_la": de_la, "cota": text})
+                if not intrare["anuntat"]:
+                    intrare["anuntat"] = anunta("Cognito: agent liber",
+                                                f"{nume} e liber de la {ora_scurta(de_la, acum)}, cu cotă: {text}. "
+                                                "Îi dai ceva de lucru?")
+            if nou != vechi:
+                scrie(cale, json.dumps(nou, ensure_ascii=False) + "\n")
+        return rezultat
+
+    def probleme_coada(self, stari):
+        """Sarcina 68 (defectul 9): fișierele din Coada/ care nu pornesc niciodată, fără ca cineva să afle:
+        antet greșit, dependență care nu există sau dependență circulară. [(nr, text)]."""
+        numere = list(dict.fromkeys(self.numere_coada()))
+        publicate = {nr for nr, st in stari.items() if st.get("faza") == "publicat"}
+        sarcini, probleme = {}, []
+        for nr in numere:
+            if nr in publicate:
+                continue
+            try:
+                sarcini[nr] = self.sarcina(nr)
+            except ValueError as e:
+                probleme.append((nr, f"fișierul ei din `Echipa/Coada/` nu se poate citi: {str(e).rstrip('.')}"))
+
+        def ajunge(nr, tinta, vazute):
+            """Din `nr`, pe „Depinde de”, se ajunge la `tinta`."""
+            for dep in sarcini[nr].depinde if nr in sarcini else ():
+                if dep == tinta:
+                    return True
+                if dep not in vazute:
+                    vazute.add(dep)
+                    if ajunge(dep, tinta, vazute):
+                        return True
+            return False
+        for nr, s in sarcini.items():
+            lipsa = [d for d in s.depinde if d not in numere and d not in publicate]
+            if lipsa:
+                probleme.append((nr, f"depinde de sarcina {', '.join(lipsa)}, care nu există în `Echipa/Coada/`"))
+            elif ajunge(nr, nr, set()):
+                probleme.append((nr, "are o dependență circulară („Depinde de” se întoarce la ea)"))
+        return sorted(probleme, key=lambda x: cheie_nr(x[0]))
+
+    def de_decis(self, pueue=None):
+        """„De decis de Andrei”. `pueue`: starea Pueue citită acum (None dacă nu se știe: fără alarmă de coadă)."""
+        puncte = []
+        decizii = []                          # pentru tablou.json: {fel, sarcina, text}
+
+        def punct(fel, nr, text, **extra):
+            puncte.append(text)
+            decizii.append({"fel": fel, "sarcina": nr, "titlu": self.titlu(nr) if nr else None,
+                            "text": text.removeprefix("- "), **extra})
+        if self.import_pendinte():
+            punct("import_pendinte", None, "- **Import de date în curs sau întrerupt.** "
+                  "Ține Tyto și Tyto nou închise până când dispare acest mesaj. Veghea recuperează importul.")
+        pauza = self.echipa / "PAUZA"
+        if pauza.is_file():
+            text = pauza.read_text(encoding="utf-8", errors="replace")
+            if text.startswith("Oprită de dirijor"):
+                copie = re.search(r"Ultima copie bună: (.*?)\.\n", text)
+                punct("date", None, "- **Datele au picat verificarea; coada e oprită.** "
+                      + (f"Ultima copie bună: {copie[1]}. " if copie else "")
+                      + "Restaurarea o decizi tu; detalii în `Echipa/PAUZA`.")
+        jurnal = self.stare_jurnal().get("esuat") if self.stari.is_dir() else None
+        if isinstance(jurnal, dict):
+            punct("jurnal", None, f"- **Rotirea jurnalului s-a oprit, fără commit** ({jurnal.get('la', '?')}): "
+                  f"{jurnal.get('motiv', '?')} Rotirea e doar la cerere: după control, „Arhivează jurnalul acum” "
+                  "din panou sau `python3 Echipa/dirijor.py roteste-jurnalul` o reia (`--proba` arată doar ce ar "
+                  "muta).")
+        vechi = self.jurnale_vechi_neprivite() if self.stari.is_dir() else []
+        if vechi:
+            punct("jurnal_vechi", None, "- **Cineva a scris într-un jurnal vechi, scos la rotire** ("
+                  + ", ".join(f"`{x}`" for x in vechi) + "), iar veghea nu l-a pus încă înapoi. "
+                  "`python3 Echipa/dirijor.py roteste-jurnalul` îl pune înapoi în Jurnal.md.")
+        pornita = (self.stari / "automat").exists() and not pauza.is_file()
+        motive = self.coada_blocata(pueue) if pornita and pueue is not None else []
+        repaus = self.urmareste_repausul(pueue) if pueue is not None and self.stari.is_dir() else None
+        if repaus:
+            punct("repaus", None, f"- **Coada așteaptă:** {repaus['motiv']}. {repaus['actiune']}", **repaus)
+        elif motive:
+            punct("coada_blocata", None, "- **Coada e pornită, dar stă pe loc:** " + "; ".join(motive)
+                  + ". Din panou: „Repornește coada” (`python3 Echipa/dirijor.py porneste`).")
+        if not getattr(self, "pueue_refuzat", False):
+            for liber in self.urmareste_agentii_liberi():
+                punct("agent_liber", None, f"- **{liber['nume']} e liber de la {ora_scurta(liber['de_la'])}, cu cotă "
+                      f"multă** ({liber['cota']}). Îi dai ceva din `Echipa/De_facut.md` sau rămâne liber? "
+                      "(regula „Agentul liber”)", **liber)
+        stari = self.stari_sarcini()
+        for nr, problema in self.probleme_coada(stari):
+            punct("antet", nr, f"- `{self.eticheta(nr)}` nu pornește: {problema}. Până o corectezi (sau o "
+                  f"închizi cu `inchide {nr} --motiv \"…\"`), nu pornesc nici sarcinile care depind de ea.")
+        scriu, instalari = [], []
+        if pornita:
+            # Sarcina 68 (defectul 9): scrierile în Sistem/ gata de pornire, ținute de Tyto deschis (ca în
+            # `planifica`). Doar cele cu dependențele publicate: pe celelalte le țin întâi dependențele.
+            # Instalarea aplicațiilor are punctul ei, mai jos.
+            plan, gata = self.gata_de_pornire()
+            scriu = [nr for nr in plan if self.scrie_acum(nr) and not self.asteapta_construirea(stari.get(nr, {}))
+                     and all(gata.get(dep) == "publicat" for dep in self.sarcina(nr).depinde)]
+            # Sarcina 120: și instalarea reluată (fază „produs”, fără `asteapta`), ținută de `planifica`.
+            instalari = [nr for nr in plan if nr not in scriu and self.sarcina(nr).construieste
+                         and stari.get(nr, {}).get("faza") == "produs"
+                         and not self.asteapta_construirea(stari.get(nr, {}))]
+        constructii = [nr for nr, st in stari.items() if self.asteapta_construirea(st)]
+        tyto = tyto_deschis() if scriu or instalari or constructii else False
+        if tyto is None:
+            punct("tyto_neverificat", None, f"- **{motiv_tyto(tyto)}.** Scrierile și instalările așteaptă.",
+                  motiv=motiv_tyto(tyto))
+        if tyto:
+            for nr in scriu:
+                punct("tyto_scrie", nr, f"- **Închide Tyto și Tyto nou:** „{self.titlu(nr)}” scrie în date "
+                      "și așteaptă să le închizi; după ea pornesc și sarcinile care depind de ea.")
+            for nr in instalari:
+                punct("inchide_tyto", nr, f"- **Închide Tyto și Tyto nou:** după „{self.titlu(nr)}” se "
+                      "instalează aplicația din nou. Restul cozii merge mai departe.")
+        for nr, st in sorted(stari.items(), key=lambda x: cheie_nr(x[0])):
+            if tyto and self.asteapta_construirea(st):
+                aplicatii = " și ".join(APLICATII[a][0] for a in CONSTRUIRI.get(
+                    self.campuri_construire(nr), ()) if a not in st["construire"].get("gata", []))
+                punct("inchide_tyto", nr, f"- **Închide Tyto și Tyto nou** (de la {ora_scurta(st['construire']['asteapta'])}"
+                      f"): după „{self.titlu(nr)}” se instalează {aplicatii or 'aplicația'} din nou. "
+                      "Restul cozii merge mai departe.")
+        copii = self.stari / "copii.json"
+        for nr, c in (obiect(copii.read_text(encoding="utf-8")) if copii.is_file() else {}).items():
+            cale = c.get("cale", "")
+            try:
+                cale = str(Path(cale).resolve().relative_to(self.radacina.resolve()))
+            except ValueError:
+                pass
+            ce = (f"Copia de lucru a lui `{self.eticheta(nr)}` (`{cale}`)" if c.get("cale") else
+                  f"Ramura `{c.get('ramura', '?')}` a lui `{self.eticheta(nr)}` (fără copie de lucru)")
+            punct("copie_de_lucru", nr, f"- {ce} n-a fost ștearsă: "
+                  f"{c.get('motiv', '?')}. O aduci pe `main` sau o arunci; până atunci rămâne.")
+        for nr, st in sorted(stari.items(), key=lambda x: cheie_nr(x[0])):
+            fel = self.fel_oprita(st)
+            if fel is None:
+                continue
+            motiv = " ".join(str(st.get("motiv", "")).split()).rstrip(".")
+            motiv = motiv if len(motiv) <= 160 else motiv[:160].rsplit(" ", 1)[0] + "…"
+            if fel == "aproba":
+                punct(fel, nr, f"- `{self.eticheta(nr)}` așteaptă aprobarea: {st['motiv']}", motiv=st["motiv"])
+            elif fel == "commit":
+                e = st["commit"]["esuat"]
+                fisiere = e.get("fisiere") or []
+                punct("commit", nr, f"- `{self.eticheta(nr)}` e gata" + ("" if e.get("codex") else " și construită")
+                      + f", dar commitul în `{e['depozit']}` "
+                      f"nu s-a făcut: {e['motiv']}"
+                      + (" Fișiere în joc: " + ", ".join(f"`{f}`" for f in fisiere[:8])
+                         + ("…" if len(fisiere) > 8 else "") + "." if fisiere else "")
+                      + f" Din panou: „Reia commitul” (după ce ai rezolvat; `reia {nr}`), „Commit cu tot” "
+                      f"(`reia {nr} --forteaza`) sau „Fără commit” (`reia {nr} --fara-commit`).")
+            elif fel == "construire":
+                # Motivul are ultimele rânduri ale scriptului: nu se scurtează la 160 de caractere.
+                motiv = " ".join(str(st.get("motiv", "")).split()).rstrip(".")[:900]
+                punct("construire", nr, f"- `{self.eticheta(nr)}`: {motiv}. Se reia doar construirea cu "
+                      f"`python3 Echipa/dirijor.py reia {nr}`.")
+            elif fel == "pornire":
+                # Sarcina 69: aplicația e instalată, dar proba ei de pornire a picat; ce a văzut, întreg.
+                vazut = "; ".join(f"{c.get('motiv', '?')} (jurnalul probei: `{c.get('log', '?')}`)"
+                                  for c in st.get("capturi") or [] if not c.get("ok"))
+                punct("pornire", nr, f"- `{self.eticheta(nr)}` e gata și instalată, dar proba de pornire a "
+                      f"aplicației a picat: {vazut[:900]}. Din panou: „Reia proba” (`reia {nr}`), „Publică "
+                      f"totuși” (`reia {nr} --forteaza`) sau „Închide…”.")
+            elif fel == "eroare":
+                # Sarcina 68 (defectul 5): o eroare de configurare sau a dirijorului, nu a agentului.
+                eroare = " ".join(str(st["eroare"].get("text") or motiv).split()).rstrip(".")
+                punct("eroare", nr, fara_scrieri=bool(st.get("fara_scrieri")), text=
+                      f"- `{self.eticheta(nr)}` s-a oprit dintr-o problemă de configurare, nu din "
+                      f"lucrul agentului: {eroare}. "
+                      + ("Nu a apucat să schimbe nimic. " if st.get("fara_scrieri") else
+                         "Poate avea scrieri: uită-te întâi în jurnal. ")
+                      + f"După ce rezolvi: din panou „Reia” (`reia {nr} --forteaza`) sau „Închide…”.")
+            elif fel == "reia" and (st.get("oprita_de_andrei") or {}).get("de_andrei"):
+                punct("reia", nr, f"- `{self.eticheta(nr)}` a fost oprită de tine înainte să apuce să lucreze. "
+                      f"Se reia cu `python3 Echipa/dirijor.py reia {nr}`.", de_andrei=True)
+            elif fel == "reia":
+                punct("reia", nr, f"- `{self.eticheta(nr)}` a eșuat fără scrieri ({motiv}). "
+                      f"Se reia cu `python3 Echipa/dirijor.py reia {nr}`.")
+            elif isinstance(st.get("doar_citire_picata"), dict):
+                # Sarcina 159: fișierele numite întregi (motivul obișnuit se scurtează la 160 de caractere).
+                p = st["doar_citire_picata"]
+                ce = [x for x in ((("datele: " + ", ".join(f"`{f}`" for f in p.get("date", [])[:8])) if p.get("date")
+                                   else ""), (("alte fișiere: " + ", ".join(f"`{f}`" for f in p.get("fisiere", [])[:8]))
+                                              if p.get("fisiere") else "")) if x]
+                punct("oprita", nr, f"- `{self.eticheta(nr)}` e o lucrare „doar citire”, dar a schimbat "
+                      + "; ".join(ce) + ". Nu s-a publicat. După control: `reia " + nr + " --forteaza` (publică fără "
+                      f"un nou apel al agentului) sau `inchide {nr} --motiv \"…\"`.")
+            elif (st.get("oprita_de_andrei") or {}).get("de_andrei"):
+                # Sarcina 160: Andrei a oprit-o din panou sau din MCP cât lucra.
+                punct("oprita", nr, f"- `{self.eticheta(nr)}` a fost oprită de tine cât lucra și poate avea "
+                      f"scrieri. După control: `reia {nr} --forteaza` (continuă de unde a rămas) sau "
+                      f"`inchide {nr} --motiv \"…\"`.", de_andrei=True)
+            else:
+                punct("oprita", nr, f"- `{self.eticheta(nr)}` e oprită și poate avea scrieri: {motiv}"
+                      f"{'' if motiv.endswith('…') else '.'} "
+                      f"După control: `reia {nr} --forteaza` sau `inchide {nr} --motiv \"…\"`.")
+        self.tablou("de_decis", decizii)
+        if not getattr(self, "pueue_refuzat", False):
+            self.anunta_decizii(decizii)
+        return ["**De decis de Andrei:** nimic."] if not puncte else ["**De decis de Andrei:**", "", *puncte]
+
+    @staticmethod
+    def fel_oprita(st):
+        """Felul deciziei pentru o sarcină oprită („neconfirmat”), sau None dacă nu e oprită. Același pentru
+        „De decis” și pentru panou (sarcina 69: panoul judecă pe starea de acum, nu pe tablou.json)."""
+        if st.get("faza") != "neconfirmat" or st.get("aprobare_in_asteptare"):
+            return None
+        if st.get("prag_pilot", {}).get("aproba"):
+            return "aproba"
+        if st.get("commit", {}).get("esuat"):
+            return "commit"
+        if st.get("construire", {}).get("esuata"):
+            return "construire"
+        if st.get("pornire_esuata"):
+            return "pornire"
+        if st.get("eroare"):
+            return "eroare"
+        return "reia" if st.get("fara_scrieri") else "oprita"
+
+    def feluri_de_decis(self, nr):
+        """Felurile de decizie pe care le așteaptă acum sarcina `nr`, citite din starea ei (pentru panou)."""
+        stari = self.stari_sarcini()
+        feluri = {self.fel_oprita(stari.get(nr, {}))} - {None}
+        if self.asteapta_construirea(stari.get(nr, {})):
+            feluri.add("inchide_tyto")
+        if nr in self.numere_coada() and any(n == nr for n, _ in self.probleme_coada(stari)):
+            feluri.add("antet")
+        return feluri
+
+    def anunta_decizii(self, decizii):
+        """Notificarea macOS pentru fiecare lucru nou de la „De făcut de tine”, o singură dată (sarcina 47).
+        Cheia unui lucru e felul și sarcina; un lucru ieșit din listă și apărut din nou se anunță din nou."""
+        if not self.stari.is_dir():
+            return
+        cale = self.stari / "anuntate.json"
+        try:
+            vechi = set(json.loads(cale.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            vechi = set()
+        # Repausul și agentul liber își țin singure anunțul (o dată pe perioadă).
+        curente = {f"{d['fel']}:{d['sarcina'] or ''}": d for d in decizii
+                   if d["fel"] not in ("repaus", "coada_blocata", "agent_liber")}
+        pastrate = set(curente) & vechi
+        for cheie, d in curente.items():
+            if cheie not in vechi and anunta("Cognito: de făcut de tine", text_simplu(d["text"])):
+                pastrate.add(cheie)
+        if pastrate != vechi:
+            scrie(cale, json.dumps(sorted(pastrate), ensure_ascii=False) + "\n")
+
+    def campuri_construire(self, nr):
+        try:
+            s = self.sarcina(nr)
+        except ValueError:
+            return ""
+        return next((k for k, v in CONSTRUIRI.items() if v == s.construieste), "")
+
+    def date_agenti(self):
+        """Tokenii (ccusage) și cotele (CodexBar, apoi agy usage și jurnalele Codex), păstrate 10 minute."""
+        cale = self.stari / "agenti.json"
+        try:
+            vechi = json.loads(cale.read_text(encoding="utf-8"))
+            # Cotele vechi (text, dinainte de sarcina 47) se citesc din nou.
+            if time.time() - vechi["ora"] < 600 and all(isinstance(c, dict) for c in vechi["cote"].values()):
+                return vechi
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        date = {"ora": time.time(), "tokeni": {}, "cote": {}}
+        azi = datetime.now().date()
+        prag = (azi - timedelta(days=6)).strftime("%Y%m%d")
+        for agent, surse in (("claude", ("claude",)), ("codex", ("codex",)), ("agy", ("antigravity", "gemini"))):
+            zile = Counter()
+            for sursa in surse:
+                try:
+                    r = comanda("ccusage", sursa, "daily", "--json", "--offline", "--since", prag, timeout=60)
+                except (OSError, subprocess.SubprocessError):
+                    continue
+                if r.returncode == 0:
+                    for rand in obiect(r.stdout).get("daily", []):
+                        if isinstance(rand, dict) and isinstance(rand.get("totalTokens"), int):
+                            zile[str(rand.get("date"))] += rand["totalTokens"]
+            if zile:
+                date["tokeni"][agent] = [zile.get(azi.isoformat(), 0), sum(zile.values())]
+        date["cote"] = cote_agenti(self.stari)
+        if self.stari.is_dir():
+            scrie(cale, json.dumps(date, ensure_ascii=False) + "\n")
+            try:
+                self.noteaza_cotele(date["cote"], date["ora"])
+            except OSError as e:
+                print(f"Dirijor: istoricul cotelor nu s-a scris: {e}", file=sys.stderr)
+        return date
+
+    # --- Consumul pe model (sarcina 153) -----------------------------------------------------------
+    def noteaza_cotele(self, cote, ora):
+        """Adaugă citirile cotei în Coada/stare/cote.jsonl (o linie pe citire nouă a unui agent); păstrează 14 zile."""
+        cale = self.stari / COTE_ISTORIC
+        with lacat(self.stari / "cote.lock"):
+            linii = cale.read_text(encoding="utf-8").splitlines() if cale.is_file() else []
+            vechi = [obiect(x) for x in linii]
+            ultima = {}
+            for x in vechi:
+                if x.get("agent"):
+                    ultima[x["agent"]] = x.get("citita")
+            noi = []
+            for agent, c in (cote or {}).items():
+                if not isinstance(c, dict) or c.get("lipsa") or agent == "ollama":
+                    continue
+                ferestre = {cheie: c[cheie] for cheie, _ in FERESTRE if isinstance(c.get(cheie), dict)}
+                citita = c.get("citita") or ora
+                if not ferestre or citita == ultima.get(agent):
+                    continue
+                noi.append({"agent": agent, "citita": citita, "sursa": c.get("sursa"), **ferestre})
+            if not noi:
+                return
+            prag = ora - COTE_ISTORIC_ZILE * 86400
+            pastrate = [x for x in vechi if isinstance(x.get("citita"), (int, float)) and x["citita"] >= prag]
+            if len(pastrate) == len(vechi):
+                with cale.open("a", encoding="utf-8") as f:
+                    f.writelines(json.dumps(x, ensure_ascii=False) + "\n" for x in noi)
+            else:
+                scrie(cale, "".join(json.dumps(x, ensure_ascii=False) + "\n" for x in pastrate + noi))
+
+    def citiri_cote(self):
+        """{agent: [citiri, în ordinea timpului]} din cote.jsonl."""
+        cale = self.stari / COTE_ISTORIC
+        citiri = {}
+        if cale.is_file():
+            for linie in cale.read_text(encoding="utf-8").splitlines():
+                x = obiect(linie)
+                if x.get("agent") and isinstance(x.get("citita"), (int, float)):
+                    citiri.setdefault(x["agent"], []).append(x)
+        for lista in citiri.values():
+            lista.sort(key=lambda x: x["citita"])
+        return citiri
+
+    @staticmethod
+    def scaderea_cotei(rulare, citiri, alte_rulari):
+        """{fereastră: puncte procentuale scăzute} pentru o rulare (inceput, sfarsit), din ultima citire dinainte și
+        prima de după, fiecare la cel mult 30 de minute de rulare. None („nu se știe”) dacă lipsește vreuna sau dacă
+        între ele a mai rulat același agent; fereastra resetată între citiri lipsește din rezultat."""
+        inceput, sfarsit = rulare
+        inainte = [x for x in citiri if x["citita"] <= inceput]
+        dupa = [x for x in citiri if x["citita"] >= sfarsit]
+        if not inainte or not dupa:
+            return None
+        a, b = inainte[-1], dupa[0]
+        if inceput - a["citita"] > COTE_DISTANTA or b["citita"] - sfarsit > COTE_DISTANTA:
+            return None
+        if any(i < b["citita"] and s > a["citita"] for i, s in alte_rulari):
+            return None
+        scaderi = {}
+        for cheie, _ in FERESTRE:
+            fa, fb = a.get(cheie), b.get(cheie)
+            if not (isinstance(fa, dict) and isinstance(fb, dict)):
+                continue
+            if fa.get("reset") and fa["reset"] <= b["citita"]:
+                continue                                  # fereastra s-a golit între citiri: nu se poate compara
+            scadere = fa["ramas"] - fb["ramas"]
+            if scadere >= -0.5:                           # o creștere înseamnă o fereastră care a alunecat
+                scaderi[cheie] = max(0.0, scadere)
+        return scaderi or None
+
+    def consum_pe_modele(self, zile=7, acum=None):
+        """Din Consum.tsv, pe lucrător și model, pe ultimele `zile` zile: rulări, tokeni, tokeni în afara cache-ului,
+        minute și, unde se poate, cât a scăzut cota (puncte procentuale)."""
+        acum = datetime.now() if acum is None else acum
+        tsv = self.echipa / "Consum.tsv"
+        if not tsv.is_file():
+            return []
+        prag = acum.date() - timedelta(days=zile - 1)
+        rulari = []
+        with tsv.open(encoding="utf-8") as f:
+            for r in csv.DictReader(f, delimiter="\t"):
+                try:
+                    inceput = datetime.fromisoformat(r["data"])
+                except (ValueError, TypeError, KeyError):
+                    continue
+                if not prag <= inceput.date() <= acum.date():
+                    continue
+
+                def numar(camp, tip=int):
+                    try:
+                        return tip(r.get(camp) or "")
+                    except ValueError:
+                        return None
+                minute = numar("minute", float)
+                model = (r.get("model") or "").strip()
+                rulari.append({"lucrator": r.get("lucrator") or "?",
+                               "model": model if model and model != "?" else "necunoscut",
+                               "tokeni": numar("tokeni"), "cache": numar("cache"), "minute": minute,
+                               "interval": (inceput.timestamp(), inceput.timestamp() + 60 * (minute or 0))})
+        citiri = self.citiri_cote()
+        grupuri = {}
+        for r in rulari:
+            g = grupuri.setdefault((r["lucrator"], r["model"]), {
+                "lucrator": r["lucrator"], "model": r["model"], "rulari": 0, "tokeni": 0, "fara_tokeni": 0,
+                "fara_cache": 0, "fara_cache_necunoscut": 0, "minute": 0.0, "masurate": 0,
+                "cota": {cheie: 0.0 for cheie, _ in FERESTRE}, "masurate_fereastra": {cheie: 0 for cheie, _ in FERESTRE}})
+            g["rulari"] += 1
+            g["minute"] += r["minute"] or 0
+            if r["tokeni"] is None:
+                g["fara_tokeni"] += 1
+            else:
+                g["tokeni"] += r["tokeni"]
+            if r["tokeni"] is not None and r["cache"] is not None:
+                g["fara_cache"] += max(0, r["tokeni"] - r["cache"])
+            else:
+                g["fara_cache_necunoscut"] += 1
+            # Alte rulări ale aceluiași agent între cele două citiri fac scăderea neatribuibilă.
+            alte = [x["interval"] for x in rulari if x is not r and x["lucrator"] == r["lucrator"]]
+            scaderi = self.scaderea_cotei(r["interval"], citiri.get(r["lucrator"], []), alte)
+            if scaderi:
+                g["masurate"] += 1
+                for cheie, valoare in scaderi.items():
+                    g["cota"][cheie] += valoare
+                    g["masurate_fereastra"][cheie] += 1
+        for g in grupuri.values():
+            g["minute"] = round(g["minute"], 1)
+            g["cota"] = {k: round(v, 1) for k, v in g["cota"].items()}
+        return sorted(grupuri.values(), key=lambda g: (g["lucrator"], -g["rulari"], g["model"]))
+
+    @staticmethod
+    def text_cota_model(g):
+        """„5 h −4,0% (−2,0%/rulare, 2 măsurate) · săpt. −1,0% (…)” sau „cota: nu se știe”."""
+        parti = []
+        for cheie, nume in FERESTRE:
+            n = g["masurate_fereastra"][cheie]
+            if n:
+                parti.append(f"{nume} −{g['cota'][cheie]:.1f}% (−{g['cota'][cheie] / n:.1f}%/rulare, {n} "
+                             f"{'măsurată' if n == 1 else 'măsurate'})")
+        if g["lucrator"] == "ollama":
+            return "model local, fără cotă"
+        if not parti:
+            return "cota: nu se știe (nicio citire a cotei înainte și după)"
+        rest = g["rulari"] - g["masurate"]
+        return "cota: " + " · ".join(parti) + (f"; la {rest} nu se știe" if rest else "")
+
+    def text_consum_modele(self, grupuri, zile=7):
+        if not grupuri:
+            return f"Consumul pe model, ultimele {zile} zile: nicio rulare în Echipa/Consum.tsv."
+        randuri = [f"Consumul pe model, ultimele {zile} zile (Echipa/Consum.tsv; cota din citirile CodexBar, "
+                   "în puncte procentuale ale ferestrei, cu tot ce a mai folosit contul între citiri):"]
+        for g in grupuri:
+            tokeni = "tokeni necunoscuți" if g["fara_tokeni"] == g["rulari"] else \
+                f"{tokeni_scurt(g['tokeni'])} tokeni" + (f" ({g['fara_tokeni']} fără număr)" if g["fara_tokeni"] else "")
+            fara_cache = "în afara cache-ului: nu se știe" if g["fara_cache_necunoscut"] == g["rulari"] else \
+                f"{tokeni_scurt(g['fara_cache'])} în afara cache-ului" + (
+                    f" ({g['fara_cache_necunoscut']} fără cache cunoscut)" if g["fara_cache_necunoscut"] else "")
+            randuri.append(f"- {g['lucrator']} · {g['model']}: {g['rulari']} "
+                           f"{'rulare' if g['rulari'] == 1 else 'rulări'}, {tokeni}, {fara_cache}, "
+                           f"{g['minute']:g} min; {self.text_cota_model(g)}.")
+        return "\n".join(randuri)
+
+    def rand_consum_modele(self, grupuri):
+        """Rândul din Stare.md."""
+        if not grupuri:
+            return "- **Consum pe model, 7 zile** — nicio rulare."
+        parti = []
+        for g in grupuri:
+            cota = []
+            for cheie, nume in FERESTRE:
+                n = g["masurate_fereastra"][cheie]
+                if n:
+                    cota.append(f"{nume} −{g['cota'][cheie] / n:.1f}%/rulare")
+            fara_cache = "" if g["fara_cache_necunoscut"] == g["rulari"] else \
+                f" ({tokeni_scurt(g['fara_cache'])} fără cache)"
+            parti.append(f"{g['lucrator']}/{g['model']} {g['rulari']}× {tokeni_scurt(g['tokeni'])}{fara_cache}, "
+                         f"{g['minute']:.0f} min" + ("" if g["lucrator"] == "ollama" else
+                                                     ", " + (", ".join(cota) if cota else "cota nu se știe")))
+        return "- **Consum pe model, 7 zile** — " + "; ".join(parti) + ". Detalii: `dirijor.py consum-modele`."
+
+    def lucru_tinut(self, nr):
+        """Un proces lucrează acum la sarcina `nr` (îi ține `lucru.lock`)."""
+        cale = self.marcaj(nr).parent / "lucru.lock"
+        if not cale.is_file():
+            return False
+        with lacat_liber(cale) as liber:
+            return not liber
+
+    def lucrul_agentului(self, agent, nr, pueue):
+        """Sarcina 69 (defectul 12): None dacă agentul chiar lucrează la `nr`; altfel de ce stă: „prabusit”
+        (nimeni nu ține lacătul agentului: procesul a murit cu faza „in_lucru”) sau „pauza” (jobul ei e pe pauză
+        în Pueue, după `opreste`). Fără starea Pueue de acum, doar lacătul."""
+        if not self.agent_ocupat(agent):
+            return "prabusit"
+        joburi = (pueue or {}).get("tasks") or {}
+        # Sarcina 120: jobul de scriere al unei verificări sau producții stă „Queued” după `opreste`; contează
+        # doar jobul de lucru.
+        stari_job = [j.get("status") for j in joburi.values() if isinstance(j, dict)
+                     and str(j.get("label") or "").split("-", 1)[0] == nr
+                     and not str(j.get("label") or "").endswith((SUFIX_SCRIERE, SUFIX_PAZA))
+                     and "Done" not in (j.get("status") or {})]
+        if stari_job and all("Paused" in (st or {}) for st in stari_job):
+            return "pauza"
+        return None
+
+    def consum_coada(self):
+        coada = Counter()
+        tsv = self.echipa / "Consum.tsv"
+        if tsv.exists():
+            azi = datetime.now().date()
+            with tsv.open(encoding="utf-8") as f:
+                for r in csv.DictReader(f, delimiter="\t"):
+                    try:
+                        zi = datetime.fromisoformat(r["data"]).date()
+                    except (ValueError, TypeError, KeyError):
+                        continue
+                    if (r.get("tokeni") or "").isdigit() and 0 <= (azi - zi).days <= 6:
+                        coada[(r["lucrator"], zi == azi)] += int(r["tokeni"])
+        return coada
+
+    def tablou_agenti(self, pueue=None, verificabil=True):
+        """`pueue`: starea Pueue citită acum (None dacă nu se știe)."""
+        acum = time.time()
+        stari = self.stari_sarcini()
+        date = self.date_agenti()
+        coada = self.consum_coada()
+        randuri = ["| Agent | Acum | Ultima sarcină terminată | Tokeni azi · 7 zile | Cotă rămasă |",
+                   "|---|---|---|---|---|"]
+        agenti = []
+        for agent, nume in AGENTI:
+            lucru = [nr for nr, st in stari.items() if st.get("lucrator") == agent and st.get("faza") == "in_lucru"]
+            # Sarcina 120: dintre mai multe „in_lucru” (una rămasă prăbușită), întâi cea care își ține lacătul.
+            lucru.sort(key=lambda nr: not self.lucru_tinut(nr))
+            limita = self.la_limita(agent)
+            oprit = self.lucrul_agentului(agent, lucru[0], pueue) if lucru and verificabil else None
+            if lucru and not verificabil:
+                acum_face = f"Ultima sarcină observată: „{self.titlu(lucru[0])}”. Activitate neverificată."
+                stare_agent = {"stare": "neverificata", "sarcina": lucru[0]}
+            elif oprit:
+                acum_face = f"oprit la „{self.titlu(lucru[0])}” (`{self.eticheta(lucru[0])}`): " + (
+                    "procesul nu mai rulează" if oprit == "prabusit" else "coada e pe pauză")
+                stare_agent = {"stare": "oprit", "motiv": oprit, "sarcina": lucru[0],
+                               "eticheta": self.eticheta(lucru[0]), "titlu": self.titlu(lucru[0])}
+            elif lucru:
+                inceput = stari[lucru[0]].get("inceput")
+                banda = stari[lucru[0]].get("banda", "lucru")
+                acum_face = f"lucrează la „{self.titlu(lucru[0])}” (`{self.eticheta(lucru[0])}`), în " \
+                            f"{NUME_BANDA[banda]}" + (f" (de la {ora_scurta(inceput, acum)})" if inceput else "") \
+                            + f", {alegere_text(stari[lucru[0]])}"
+                stare_agent = {"stare": "lucreaza", "sarcina": lucru[0], "eticheta": self.eticheta(lucru[0]),
+                               "titlu": self.titlu(lucru[0]), "banda": banda, "de_la": inceput,
+                               "model": model_folosit(stari[lucru[0]]),
+                               "model_din": stari[lucru[0]].get("model_din"), "fel": stari[lucru[0]].get("fel")}
+            elif limita:
+                acum_face = f"la limită până la {ora_scurta(limita, acum)}"
+                stare_agent = {"stare": "limita", "pana_la": limita}
+            else:
+                acum_face = "liber"
+                stare_agent = {"stare": "liber"}
+            terminate = []
+            for nr, st in stari.items():
+                incercari = [x for x in st.get("incercari", []) if "inceput" in x]
+                if st.get("lucrator") == agent and incercari and st.get("faza") != "in_lucru":
+                    sfarsit = st.get("terminat") or incercari[-1]["inceput"] + incercari[-1].get("durata", 0)
+                    terminate.append((sfarsit, nr, st.get("faza")))
+            if terminate:
+                sfarsit, nr, faza = max(terminate)
+                ultima = f"`{self.eticheta(nr)}` · {faza} ({ora_scurta(sfarsit, acum)}) · {alegere_text(stari[nr])}"
+            else:
+                ultima = "—"
+            if agent in date["tokeni"]:
+                azi_t, sapt = date["tokeni"][agent]
+                tokeni = f"{tokeni_scurt(azi_t)} · {tokeni_scurt(sapt)}"
+                sursa_t = "ccusage"
+            else:
+                azi_t, sapt = coada[(agent, True)], coada[(agent, True)] + coada[(agent, False)]
+                tokeni = f"{tokeni_scurt(azi_t)} · {tokeni_scurt(sapt)} (doar coada)"
+                sursa_t = "coada"
+            cote = date["cote"].get(agent) if isinstance(date["cote"].get(agent), dict) else None
+            cota = cota_text(cote, acum) or ("locală, fără cotă" if agent == "ollama" else "necunoscută")
+            randuri.append(f"| {nume} | {acum_face} | {ultima} | {tokeni} | {cota} |")
+            agenti.append({"agent": agent, "nume": nume, "acum": stare_agent,
+                           "ultima": {"sarcina": nr, "eticheta": self.eticheta(nr), "faza": faza, "la": sfarsit,
+                                      "model": model_folosit(stari[nr]), "model_din": stari[nr].get("model_din"),
+                                      "fel": stari[nr].get("fel")}
+                           if terminate else None,
+                           "tokeni": {"azi": azi_t, "sapte_zile": sapt, "sursa": sursa_t}, "cota": cota,
+                           "cote": cote})
+        self.tablou("agenti", agenti)
+        rtk = total_rtk(self.radacina)
+        if rtk:
+            self.tablou("rtk", rtk)
+            procent = round(100 * rtk["scutiti"] / rtk["intrare"]) if rtk["intrare"] else 0
+            randuri += ["", f"RTK în coadă: {rtk['comenzi']} comenzi, {tokeni_scurt(rtk['intrare'])} tokeni la "
+                        f"intrare, {tokeni_scurt(rtk['scutiti'])} scutiți ({procent}%)."]
+        ocupant = self.ocupant_date()
+        self.tablou("banda_date", ocupant)
+        if ocupant is None:
+            randuri += ["", "Banda de date: liberă."]
+        else:
+            inceput = ocupant.get("inceput")
+            randuri += ["", f"Banda de date: `{ocupant.get('sarcina') or '?'}` · {ocupant.get('pas') or 'scriere'}"
+                        + (f" (de la {ora_scurta(inceput, acum)})" if isinstance(inceput, (int, float)) else "")
+                        + "."]
+        return randuri + self.ultimele_lucrari(stari, acum)
+
+    def ultimele_lucrari(self, stari, acum):
+        """Ultimele lucrări publicate, cu ora, agentul și rândul pentru Andrei."""
+        lucrari = []
+        for nr, st in stari.items():
+            if st.get("faza") != "publicat":
+                continue
+            ora = st.get("publicat_la") or st.get("inchisa_la") or st.get("terminat")
+            if not isinstance(ora, (int, float)):
+                f = self.marcaj(nr).parent / "rezultat.md"
+                ora = f.stat().st_mtime if f.is_file() else 0
+            lucrari.append((ora, nr, st))
+        lucrari.sort(key=lambda x: x[0], reverse=True)
+        nume = dict(AGENTI)
+        date, randuri = [], ["", "**Ultimele lucrări, pe scurt**", ""]
+        for ora, nr, st in lucrari[:ULTIMELE]:
+            agent = nume.get(st.get("lucrator"), st.get("lucrator") or "?")
+            rand = self.rand_pentru_andrei(nr, st)
+            titlu = self.titlu(nr)
+            if st.get("inchisa"):
+                # Sarcina 132: închisă de Andrei, fără lucrător; numele și când fișierul ei nu mai e în coadă.
+                agent = "închisă de Andrei"
+                if titlu == nr:
+                    titlu = st.get("titlu") or self.titlu_din_git(nr) or f"Sarcina {nr}"
+            randuri.append(f"- {ora_scurta(ora, acum) if ora else '?'} · {agent} · {titlu}: {rand}")
+            date.append({"sarcina": nr, "eticheta": self.eticheta(nr), "titlu": titlu, "agent": st.get("lucrator"),
+                         "nume_agent": agent, "model": model_folosit(st), "la": ora or None, "pentru_andrei": rand})
+        self.tablou("ultimele_lucrari", date)
+        return randuri if date else ["", "**Ultimele lucrări, pe scurt:** nimic publicat încă."]
+
+    def citeste_pueue(self):
+        """(date, ora, vie, eroare): starea Pueue de acum (vie=True) sau, fără daemon, ultima salvată (vie=False);
+        date=None și eroarea dacă nu se poate citi nici una."""
+        try:
+            try:
+                return json.loads(self.pueue("status", "--json")), ora_sursa(), True, None
+            except (RuntimeError, subprocess.SubprocessError, OSError) as e:
+                if acces_pueue_refuzat(e):
+                    return None, None, False, e
+                instantaneu = self.stari / "pueue" / "state.json"
+                date = json.loads(instantaneu.read_text(encoding="utf-8"))
+                moment = datetime.fromtimestamp(instantaneu.stat().st_mtime).astimezone()
+                return date, f"stare salvată la {moment:%d.%m.%Y %H:%M:%S %z}", False, None
+        except (RuntimeError, subprocess.SubprocessError, OSError, ValueError) as e:
+            return None, None, False, e
+
+    def incercari_andrei(self, acum=None):
+        """Sarcina 132: încercările lui Andrei, {azi, sapte_zile} (ultimele 7 zile calendaristice, cu azi), din
+        Sistem/incercari.jsonl și tabelul `incercari` din cognito.db, numărate o singură dată după id. Doar citire;
+        None dacă nu se poate citi niciuna dintre surse."""
+        acum = acum or datetime.now()
+        zile = {}                                    # id -> ziua (AAAA-LL-ZZ)
+        citit = False
+        jsonl = self.radacina / "Sistem/incercari.jsonl"
+        try:
+            with jsonl.open(encoding="utf-8") as f:
+                citit = True
+                for linie in f:
+                    try:
+                        x = json.loads(linie)
+                    except ValueError:
+                        continue
+                    if isinstance(x, dict) and x.get("id") and isinstance(x.get("data"), str):
+                        zile.setdefault(str(x["id"]), x["data"][:10])
+        except OSError:
+            pass
+        baza = self.radacina / "Sistem/cognito.db"
+        if baza.is_file():
+            def citeste(cale):
+                con = sqlite3.connect(f"file:{cale}?mode=ro", uri=True, timeout=2)
+                try:
+                    return con.execute("SELECT id, data FROM incercari").fetchall()
+                finally:
+                    con.close()
+            try:
+                try:
+                    randuri = citeste(baza)
+                except sqlite3.Error:
+                    # Fără drept de scriere lângă bază (-shm), citește o copie (cu jurnalul WAL).
+                    with tempfile.TemporaryDirectory() as tmp:
+                        for sufix in ("", "-wal"):
+                            if Path(f"{baza}{sufix}").is_file():
+                                shutil.copy2(f"{baza}{sufix}", Path(tmp) / f"cognito.db{sufix}")
+                        randuri = citeste(Path(tmp) / "cognito.db")
+                citit = True
+                for i, data in randuri:
+                    if i and isinstance(data, str):
+                        zile.setdefault(str(i), data[:10])
+            except (sqlite3.Error, OSError):
+                pass
+        if not citit:
+            return None
+        azi = acum.date().isoformat()
+        prima = (acum.date() - timedelta(days=6)).isoformat()
+        return {"azi": sum(z == azi for z in zile.values()),
+                "sapte_zile": sum(prima <= z <= azi for z in zile.values())}
+
+    def noteaza_la_rand(self, eticheta, grup, tasks):
+        """Sarcina 159: un job neînceput al unei lucrări (jobul ei de lucru, nu pasul de scriere) își primește
+        motivul de acum: cine ține banda sau agentul, ori dependențele."""
+        nr = eticheta.split("-", 1)[0]
+        if not NUMAR.fullmatch(nr):
+            return
+        try:
+            s = self.sarcina(nr)
+        except (ValueError, OSError):
+            return
+        if eticheta != s.fisier.stem or self.citeste_stare(nr).get("faza") in ("publicat", "neconfirmat", "produs"):
+            return
+        self.noteaza_asteptarea(nr, self.motiv_la_rand(s, grup, tasks))
+
+    def rezumat_asteptari(self, acum):
+        """Rândurile din Stare.md cu lucrările care așteaptă acum să pornească: de cât timp și de ce."""
+        try:
+            asteptari = self.asteptari(acum)
+        except (OSError, ValueError) as e:
+            self.tablou("asteptari", None)
+            return ["", f"- **Lucrări care așteaptă** — indisponibil ({e})."]
+        self.tablou("asteptari", asteptari)
+        if not asteptari:
+            return []
+        randuri = ["", "**Lucrări care așteaptă să pornească**", ""]
+        for a in asteptari[:8]:
+            rand = f"- `{a['eticheta']}` așteaptă de {durata_asteptare(acum - a['de_la'])}"
+            if a.get("motiv"):
+                rand += f": {a['motiv']}"
+                if isinstance(a.get("motiv_de_la"), (int, float)) and a["motiv_de_la"] - a["de_la"] >= 60:
+                    rand += f" (de {durata_asteptare(acum - a['motiv_de_la'])})"
+            alte = [x for x in (a.get("motive") or "").split("; ") if a.get("motiv") and not x.startswith(a["motiv"])]
+            if alte:
+                rand += "; înainte: " + "; ".join(alte[:2])
+            randuri.append(rand + ".")
+        if len(asteptari) > 8:
+            randuri.append(f"- Alte lucrări care așteaptă — {len(asteptari) - 8}.")
+        return randuri + [""]
+
+    def rezumat(self, pueue=None):
+        acum = datetime.now()
+        date_pueue, ora_pueue, pueue_viu, eroare_pueue = pueue or self.citeste_pueue()
+        # „De decis” vede coada blocată doar din starea de acum a lui Pueue, nu dintr-una salvată.
+        randuri = ["# Stare Cognito", "", *self.de_decis(pueue=date_pueue if pueue_viu else None), "",
+                   f"Actualizată la {acum:%d.%m.%Y %H:%M}.", ""]
+        self.tablou("pauza", (self.echipa / "PAUZA").is_file())
+        if (self.echipa / "PAUZA").is_file():
+            randuri += ["**Producția Cognito este în pauză.** Vezi `Echipa/PAUZA`.", ""]
+        try:
+            r = comanda(sys.executable, str(self.radacina / "Sistem/registru.py"),
+                        "--dosar", str(self.radacina), "rezumat", check=True)
+            ora_sqlite = ora_sursa()
+            reg = json.loads(r.stdout)
+            g, c = reg["grile"], reg["cerinte"]
+            randuri += [f"- Grile (SQLite, {ora_sqlite}) — {g['verificat']} verificate, {g['nesigur']} nesigure.",
+                        f"- Cerințe — {c['acoperite']}/{c['total']} cu itemi verificați, "
+                        f"{c['testate']} testate, {c['confirmate']} confirmate."]
+        except (subprocess.SubprocessError, ValueError, OSError, KeyError):
+            randuri.append(f"- Registru (SQLite, {ora_sursa()}) — rezumat indisponibil.")
+        # Sarcina 132: dacă Andrei a învățat ceva (doar afișare, fără ținte).
+        incercari = self.incercari_andrei(acum)
+        self.tablou("incercari", incercari)
+        if incercari:
+            randuri.append(f"- Încercări: {incercari['azi']} azi · {incercari['sapte_zile']} în 7 zile.")
+        try:
+            r = comanda(sys.executable, str(self.radacina / "Sistem/apis.py"),
+                        "--dosar", str(self.radacina), "loturi", check=True)
+            ora_tyto = ora_sursa()
+            materie = ""
+            loturi = {}
+            for linie in r.stdout.splitlines():
+                if not linie.startswith(" "):
+                    materie = linie
+                    continue
+                campuri = linie.strip().split(" — ")
+                if len(campuri) >= 2:
+                    loturi.setdefault(campuri[1], []).append(f"{materie} #{campuri[0].split()[1]}")
+            descriere = [f"{st} ({len(ls)}) " + ", ".join(ls[:4]) + (" și altele" if len(ls) > 4 else "")
+                         for st, ls in loturi.items()]
+            titlu = f"- Loturi Apis (Tyto, {ora_tyto})"
+            randuri.append(titlu if descriere else titlu + " — niciun lot.")
+            randuri.extend(f"  - {r}." for r in descriere)
+        except (subprocess.SubprocessError, OSError, IndexError):
+            randuri.append(f"- Loturi Apis (Tyto, {ora_sursa()}) — indisponibile.")
+        randuri += self.rezumat_predari()
+        randuri += ["", *self.tablou_agenti(date_pueue if pueue_viu else None,
+                                            verificabil=not acces_pueue_refuzat(eroare_pueue))]
+        try:
+            if date_pueue is None:
+                raise eroare_pueue
+            date = date_pueue
+            benzi = {g: v.get("status", "?") for g, v in date["groups"].items()
+                     if g == BANDA_DATE or g in GRUPURI_BANDA_LUCRU}
+            if not benzi:
+                stare_coada = date["groups"].get("default", {}).get("status", "indisponibilă")
+            elif len(set(benzi.values())) == 1:
+                stare_coada = next(iter(benzi.values())) + ", ambele benzi"
+            else:
+                stare_coada = ", ".join(f"{g} {st}" for g, st in benzi.items())
+            joburi = sorted(date["tasks"].values(), key=lambda j: j["id"])
+            coada = {}
+            veghe = False
+            for j in joburi:
+                nume = j.get("label")
+                status = j["status"]
+                faza = next(iter(status)) if isinstance(status, dict) else status
+                if nume == "veghe":
+                    veghe = veghe or faza == "Running"
+                    continue
+                if not nume:
+                    continue
+                if faza in JOBURI_NEINCEPUTE and pueue_viu:
+                    self.noteaza_la_rand(nume, j.get("group"), date["tasks"])
+                if faza == "Done":
+                    rezultat = status["Done"]["result"]
+                    faza = next(iter(rezultat)) if isinstance(rezultat, dict) else str(rezultat)
+                s = self.citeste_stare(nume.split("-", 1)[0])
+                if s.get("faza") == "limita" and faza in ("Running", "Paused"):
+                    faza = "limită, reia la " + datetime.fromtimestamp(s["reluare"]).strftime("%d.%m %H:%M")
+                elif s.get("faza") == "neconfirmat" and "Done" in status:
+                    faza = "oprită, vezi „De decis”"
+                elif s.get("faza") in ("tyto_deschis", "tyto_neverificat", "cli_lipsa") and "Done" in status:
+                    faza = s["motiv"]
+                elif self.asteapta_construirea(s) and "Done" in status:
+                    faza = "gata; instalarea aplicației așteaptă Tyto închis"
+                elif s.get("amanare") and s.get("faza") != "publicat" and "Done" in status:
+                    faza = "amânată: " + s["amanare"]
+                coada[nume] = (j["id"], faza)
+            ordine = sorted(coada.items(), key=lambda x: (x[1][1] == "Success", -x[1][0]))
+            parti = [f"#{id_} {nume} — {faza}" for nume, (id_, faza) in ordine[:4]]
+            if len(ordine) > 4:
+                parti.append(f"alte sarcini — {len(ordine) - 4}")
+            # Sarcina 68: pornită, dar pe loc (benzi pe pauză, veghe oprită); doar din starea de acum a lui Pueue.
+            pornita = (self.stari / "automat").exists() and not (self.echipa / "PAUZA").is_file()
+            blocata = self.coada_blocata(date) if pornita and pueue_viu else []
+            self.tablou("coada", {"stare": stare_coada, "automat": (self.stari / "automat").exists(),
+                                  "veghe": veghe, "blocata": blocata, "verificata": pueue_viu,
+                                  "sursa": ora_pueue, "joburi": [
+                                      {"id": id_, "eticheta": nume, "sarcina": nume.split("-", 1)[0],
+                                       "titlu": self.titlu(nume.split("-", 1)[0]), "stare": faza}
+                                      for nume, (id_, faza) in ordine if faza != "Success"]})
+            automat = "pornire automată" if (self.stari / "automat").exists() else "pornire manuală"
+            antet = f"**Coada Pueue** ({stare_coada}, {automat}" + \
+                (", veghe activă" if veghe else "") + f", {ora_pueue}): "
+            randuri += ["", "- " + antet + ("; ".join(parti) if parti else "coada este goală") + "."]
+        except (RuntimeError, subprocess.SubprocessError, OSError, ValueError, KeyError) as e:
+            motiv = "daemon indisponibil"
+            if acces_pueue_refuzat(e):
+                motiv = "acces refuzat la socketul Pueue"
+            randuri += ["", f"- **Coada Pueue** ({ora_sursa()}): {motiv}."]
+            self.tablou("coada", {"stare": motiv, "automat": (self.stari / "automat").exists(),
+                                  "verificata": False, "joburi": None})
+            if nota := getattr(self, "nota_stare", None):
+                randuri.append(f"- {nota}")
+                coada = obiect((self.stari / "tablou.json").read_text(encoding="utf-8")).get("coada") or {}
+                joburi = coada.get("joburi") or []
+                if joburi:
+                    randuri.append("  - Ultimele sarcini din tablou: " + ", ".join(
+                        str(j.get("titlu") or j.get("eticheta") or "?") for j in joburi[:4]
+                    ) + ".")
+        randuri += self.rezumat_asteptari(acum.timestamp())
+        tsv = self.echipa / "Consum.tsv"
+        tokeni = Counter()
+        necunoscut = total = 0
+        if tsv.exists():
+            prag = acum.date() - timedelta(days=6)
+            with tsv.open(encoding="utf-8") as f:
+                for r in csv.DictReader(f, delimiter="\t"):
+                    try:
+                        zi = datetime.fromisoformat(r["data"]).date()
+                    except (ValueError, TypeError, KeyError):
+                        continue
+                    if prag <= zi <= acum.date():
+                        total += 1
+                        if (r.get("tokeni") or "").isdigit():
+                            tokeni[r["lucrator"]] += int(r["tokeni"])
+                        else:
+                            necunoscut += 1
+        pe_lucrator = ", ".join(f"{n} {v}" for n, v in sorted(tokeni.items()))
+        suma = f"{sum(tokeni.values())} tokeni în {total} {'rulare' if total == 1 else 'rulări'}"
+        if pe_lucrator:
+            suma += f" ({pe_lucrator})"
+        if necunoscut:
+            suma += f", {necunoscut} fără număr de tokeni"
+        try:
+            grupuri = self.consum_pe_modele(acum=acum)
+            rand_modele = self.rand_consum_modele(grupuri)
+        except (OSError, ValueError) as e:
+            rand_modele = f"- **Consum pe model, 7 zile** — indisponibil ({e})."
+        return "\n".join([*randuri, f"- **Consum coadă, ultimele 7 zile** — {suma}.", rand_modele, ""])
+
+
+# --- Panoul de control (sarcina 47) ------------------------------------------------------------
+# Fiecare acțiune a paginii e o comandă fixă a dirijorului; pagina nu poate rula nimic altceva.
+# `fel` = felurile de la „De făcut de tine” pe care se poate face acțiunea (None: oricând).
+ACTIUNI_PANOU = {
+    "porneste": {"fel": None},
+    "opreste": {"fel": None},
+    "ciorna": {"fel": None},
+    "aproba": {"fel": ("aproba",)},
+    "reia": {"fel": ("reia", "construire", "commit", "pornire")},
+    "reia_forteaza": {"fel": ("oprita", "commit", "eroare", "pornire")},
+    "fara_commit": {"fel": ("commit",)},
+    "inchide": {"fel": ("reia", "construire", "oprita", "eroare", "antet", "pornire")},
+    # Sarcina 160: oprirea unei singure lucrări care rulează și rotirea jurnalului la cerere (implicit proba).
+    "opreste_lucrarea": {"fel": None},
+    "roteste_jurnalul": {"fel": None},
+}
+LIMITA_MOTIV = 300
+FONTURI_PANOU = re.compile(r"(?:manrope|cormorant-garamond)-latin(?:-ext)?-[0-9]{3}-normal\.woff2")
+
+
+class Panou:
+    """Datele și acțiunile panoului, fără HTTP (ca să se poată proba direct)."""
+
+    def __init__(self, dirijor, cod, port):
+        self.d = dirijor
+        self.cod = cod
+        self.port = port
+        self.actiune = threading.Lock()
+        self.reimprospatare = threading.Lock()
+        self.ultima = None                       # {ora, actiune, ok, text}
+        self.nota_stare = None
+        self.tyto_neverificat = None
+
+    def origini(self):
+        return {f"http://{g}:{self.port}" for g in (GAZDA_PANOU, "localhost")}
+
+    def tablou(self):
+        cale = self.d.stari / "tablou.json"
+        try:
+            return obiect(cale.read_text(encoding="utf-8"))
+        except OSError:
+            return {}
+
+    def date(self):
+        """tablou.json, plus ciornele și ultima acțiune a paginii."""
+        date = self.tablou()
+        date["ciorne"] = self.d.ciorne()
+        date["panou"] = {"ultima_actiune": self.ultima, "acum": time.time(), "nota_stare": self.nota_stare}
+        if self.nota_stare:
+            date["de_decis"] = [d for d in date.get("de_decis", [])
+                                if d["fel"] not in ("tyto_scrie", "inchide_tyto", "tyto_neverificat")]
+            if self.tyto_neverificat:
+                date["de_decis"].append(self.tyto_neverificat)
+            date["vechime_secunde"] = max(0, round(time.time() - (self.d.stari / "tablou.json").stat().st_mtime))
+        self.reimprospateaza()
+        return date
+
+    def reimprospateaza(self, forteaza=False):
+        """Rescrie tablou.json (prin `stare`) dacă e mai vechi de 30 s, într-un fir separat, câte unul odată."""
+        cale = self.d.stari / "tablou.json"
+        try:
+            vechime = time.time() - cale.stat().st_mtime
+        except OSError:
+            vechime = float("inf")
+        if not forteaza and vechime < 30:
+            return
+        if not self.reimprospatare.acquire(blocking=False):
+            return
+
+        def ruleaza():
+            try:
+                d = Dirijor(self.d.radacina)
+                d.stare()
+                self.tyto_neverificat = next((x for x in d._tablou.get("de_decis", [])
+                                               if x["fel"] == "tyto_neverificat"), None)
+                self.nota_stare = d.nota_stare
+            except Exception as e:                          # panoul rămâne pornit
+                print(f"Panou: stare indisponibilă: {e}", flush=True)
+            finally:
+                self.reimprospatare.release()
+        threading.Thread(target=ruleaza, daemon=True).start()
+
+    def argumente(self, cerere):
+        """Comanda dirijorului pentru o cerere {actiune, sarcina?, motiv?}; ValueError dacă nu e permisă."""
+        if not isinstance(cerere, dict):
+            raise ValueError("Cerere nevalidă.")
+        actiune = cerere.get("actiune")
+        if not isinstance(actiune, str) or actiune not in ACTIUNI_PANOU:      # sarcina 69: [] nu e o cheie
+            raise ValueError("Acțiune necunoscută.")
+        if actiune in ("porneste", "opreste"):
+            return [actiune]
+        if actiune == "roteste_jurnalul":
+            proba = cerere.get("proba", True)
+            if not isinstance(proba, bool):
+                raise ValueError("proba e adevărat sau fals.")
+            return ["roteste-jurnalul", "--proba"] if proba else ["roteste-jurnalul"]
+        nr = cerere.get("sarcina")
+        if not isinstance(nr, str) or not NUMAR.fullmatch(nr):
+            raise ValueError("Număr de sarcină nevalid.")
+        if actiune == "ciorna":
+            if nr not in {c["sarcina"] for c in self.d.ciorne()}:
+                raise ValueError(f"Nu există ciorna {nr}.")
+            return ["ciorna", nr]
+        if actiune == "opreste_lucrarea":
+            # Pe starea de acum: lucrarea trebuie să ruleze chiar acum (jobul ei ține lucru.lock).
+            if self.d.pid_lucrare(nr) is None:
+                raise ValueError(f"Lucrarea {nr} nu rulează acum (veghea și paza datelor nu se opresc de aici).")
+            return ["opreste-lucrarea", nr]
+        # Sarcina 69: pe starea de acum a sarcinii, nu pe tablou.json (vechi de până la 30 s: sarcina poate fi
+        # reluată din Terminal între timp).
+        if not self.d.feluri_de_decis(nr) & set(ACTIUNI_PANOU[actiune]["fel"]):
+            raise ValueError(f"Sarcina {nr} nu așteaptă această decizie.")
+        if actiune == "reia":
+            return ["reia", nr]
+        if actiune == "reia_forteaza":
+            return ["reia", nr, "--forteaza"]
+        if actiune == "fara_commit":
+            return ["reia", nr, "--fara-commit"]
+        motiv = " ".join(str(cerere.get("motiv") or "").split())
+        if not motiv:
+            raise ValueError("Aprobarea cere motivul." if actiune == "aproba" else "Închiderea cere motivul.")
+        if len(motiv) > LIMITA_MOTIV:
+            raise ValueError(f"Motivul are peste {LIMITA_MOTIV} de caractere.")
+        return [actiune, nr, f"--motiv={motiv}"]        # un motiv cu „-” în față nu e luat drept opțiune
+
+    def executa(self, argumente):
+        """Rulează comanda dirijorului; întoarce (reușit, textul afișat)."""
+        try:
+            r = comanda(*self.d.cli, *argumente, timeout=900, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError) as e:
+            return False, f"Comanda nu a rulat: {e}"
+        text = "\n".join(x for x in (r.stdout.strip(), r.stderr.strip()) if x)
+        return r.returncode == 0, text[-2000:] or ("Gata." if r.returncode == 0 else "Eșuată, fără mesaj.")
+
+    def actioneaza(self, cerere):
+        argumente = self.argumente(cerere)
+        if not self.actiune.acquire(blocking=False):
+            raise BlockingIOError("Altă acțiune rulează încă; încearcă după ea.")
+        try:
+            ok, text = self.executa(argumente)
+        finally:
+            self.actiune.release()
+        self.ultima = {"ora": time.time(), "actiune": cerere["actiune"], "sarcina": cerere.get("sarcina"),
+                       "ok": ok, "text": text}
+        self.reimprospateaza(forteaza=True)
+        return ok, text
+
+
+class ServerPanou(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, adresa, panou, leaga=True):
+        self.panou = panou
+        super().__init__(adresa, CererePanou, bind_and_activate=leaga)
+        if not panou.port:                       # portul 0, în probe: cel ales de sistem
+            panou.port = self.server_address[1]
+
+
+class CererePanou(BaseHTTPRequestHandler):
+    server_version = "Cognito"
+    sys_version = ""
+
+    def log_message(self, format, *args):
+        if self.command == "POST":
+            print(f"Panou {datetime.now():%d.%m %H:%M:%S}: {format % args}", flush=True)
+
+    def raspunde(self, cod, corp, tip="application/json; charset=utf-8", nonce=None):
+        if not isinstance(corp, bytes):
+            corp = json.dumps(corp, ensure_ascii=False).encode("utf-8")
+        self.send_response(cod)
+        self.send_header("Content-Type", tip)
+        self.send_header("Content-Length", str(len(corp)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", "default-src 'none'; connect-src 'self'; font-src 'self'; "
+                         f"style-src 'unsafe-inline'; script-src 'nonce-{nonce or 'x'}'; img-src 'self' data:; "
+                         "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        self.end_headers()
+        self.wfile.write(corp)
+
+    def gazda_buna(self):
+        """Doar Host 127.0.0.1/localhost cu portul panoului (pază contra DNS rebinding)."""
+        panou = self.server.panou
+        return f"http://{self.headers.get('Host', '')}" in panou.origini()
+
+    def do_GET(self):
+        if not self.gazda_buna():
+            return self.raspunde(403, {"eroare": "Gazdă nepermisă."})
+        panou = self.server.panou
+        cale = self.path.split("?", 1)[0]
+        if cale == "/":
+            nonce = secrets.token_urlsafe(16)
+            try:
+                pagina = PAGINA_PANOU.read_text(encoding="utf-8")
+            except OSError:
+                return self.raspunde(500, {"eroare": "Lipsește panou.html."})
+            pagina = pagina.replace("__COD_PANOU__", panou.cod).replace("__NONCE__", nonce)
+            return self.raspunde(200, pagina.encode("utf-8"), "text/html; charset=utf-8", nonce)
+        if cale == "/date":
+            return self.raspunde(200, panou.date())
+        if cale.startswith("/fonturi/") and FONTURI_PANOU.fullmatch(cale[9:]):
+            f = panou.d.radacina.parent / "Tyto-nou" / "fonturi" / cale[9:]
+            if f.is_file():
+                return self.raspunde(200, f.read_bytes(), "font/woff2")
+        return self.raspunde(404, {"eroare": "Nu există."})
+
+    def do_POST(self):
+        panou = self.server.panou
+        if not self.gazda_buna():
+            return self.raspunde(403, {"eroare": "Gazdă nepermisă."})
+        # Sarcina 69: Origin e obligatoriu (browserul îl trimite la orice POST; pagina panoului, din origini()).
+        if self.headers.get("Origin") not in panou.origini():
+            return self.raspunde(403, {"eroare": "Cerere din altă pagină."})
+        if self.headers.get("Sec-Fetch-Site") not in (None, "same-origin"):
+            return self.raspunde(403, {"eroare": "Cerere din altă pagină."})
+        if not hmac.compare_digest(self.headers.get("X-Cod-Panou", "").encode(), panou.cod.encode()):
+            return self.raspunde(403, {"eroare": "Cod lipsă sau greșit; reîncarcă pagina."})
+        if self.path != "/actiune":
+            return self.raspunde(404, {"eroare": "Nu există."})
+        if not self.headers.get("Content-Type", "").startswith("application/json"):
+            return self.raspunde(415, {"eroare": "Se așteaptă JSON."})
+        try:
+            lungime = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            lungime = -1
+        if not 0 < lungime <= 4096:
+            return self.raspunde(413, {"eroare": "Cerere prea mare sau goală."})
+        cerere = obiect(self.rfile.read(lungime).decode("utf-8", errors="replace"))
+        try:
+            ok, text = panou.actioneaza(cerere)
+        except ValueError as e:
+            return self.raspunde(400, {"eroare": str(e)})
+        except BlockingIOError as e:
+            return self.raspunde(409, {"eroare": str(e)})
+        return self.raspunde(200, {"ok": ok, "text": text})
+
+
+def parser_cli():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dosar", type=Path, default=COGNITO)
+    parser.add_argument("comanda", choices=("adauga", "porneste", "reia", "inchide", "stare", "opreste",
+                                            "ciorna", "panou", "aproba", "consum-modele", "roteste-jurnalul",
+                                            "opreste-lucrarea", "_ruleaza", "_pazeste", "_stare", "_veghe",
+                                            "_panou"),
+                        metavar="{porneste,adauga,reia,aproba,inchide,stare,opreste,opreste-lucrarea,ciorna,panou,"
+                                "consum-modele,roteste-jurnalul}")
+    parser.add_argument("numere", nargs="*")
+    parser.add_argument("--forteaza", action="store_true",
+                        help="reia: după controlul tău, și o sarcină care poate avea scrieri")
+    parser.add_argument("--fara-commit", action="store_true",
+                        help="reia: sarcina al cărei commit în aplicație n-a mers merge mai departe fără el")
+    parser.add_argument("--motiv", default="", help="inchide: de ce se închide fără rezultat din coadă")
+    parser.add_argument("--banda", choices=tuple(NUME_BANDA), help=argparse.SUPPRESS)   # pus de adauga
+    parser.add_argument("--proba", action="store_true",
+                        help="roteste-jurnalul: doar spune ce intrări ar muta, fără să scrie nimic")
+    parser.add_argument("--acum", help="roteste-jurnalul: ora de referință („AAAA-LL-ZZ HH:MM”), pentru probe pe copii")
+    return parser
+
+
+def main():
+    parser = parser_cli()
+    a = parser.parse_args()
+    try:
+        d = Dirijor(a.dosar.expanduser().resolve())
+    except AtelierGresit as e:
+        print(f"Dirijor: {e}", file=sys.stderr)
+        return 2
+    d.banda_curenta = a.banda if a.comanda == "_ruleaza" else None
+    try:
+        if a.comanda == "adauga" and a.numere:
+            d.adauga(a.numere)
+        elif a.comanda == "porneste" and not a.numere:
+            d.porneste()
+        elif a.comanda == "reia" and len(a.numere) == 1:
+            d.reia(a.numere[0], a.forteaza, a.fara_commit)
+        elif a.comanda == "aproba" and len(a.numere) == 1:
+            d.aproba(a.numere[0], a.motiv)
+        elif a.comanda == "inchide" and len(a.numere) == 1:
+            d.inchide(a.numere[0], a.motiv)
+        elif a.comanda == "_ruleaza" and len(a.numere) == 1 and NUMAR.fullmatch(a.numere[0]):
+            # Sarcina 160: SIGTERM (`opreste-lucrarea`) oprește doar lucrarea asta, cu paza datelor.
+            signal.signal(signal.SIGTERM, d.la_semnal)
+            return d.ruleaza(a.numere[0], amana=True)
+        elif a.comanda == "opreste-lucrarea" and len(a.numere) == 1:
+            d.opreste_lucrarea(a.numere[0])
+        elif a.comanda == "_pazeste" and len(a.numere) == 1 and NUMAR.fullmatch(a.numere[0]):
+            return d.pazeste_amanat(a.numere[0])
+        elif a.comanda == "_veghe" and not a.numere:
+            d.veghe()
+        elif a.comanda == "ciorna" and len(a.numere) == 1:
+            d.ciorna(a.numere[0])
+        elif a.comanda == "panou" and not a.numere:
+            d.porneste_daemon()
+            (d.stari / "panou-oprit").unlink(missing_ok=True)
+            d.asigura_panou()
+            print(f"Panoul de control: {ADRESA_PANOU}")
+        elif a.comanda == "_panou" and not a.numere:
+            return d.panou()
+        elif a.comanda == "roteste-jurnalul" and not a.numere:
+            acum = datetime.fromisoformat(a.acum) if a.acum else None
+            d.stari.mkdir(mode=0o700, parents=True, exist_ok=True)
+            # De mână: pe rând cu veghea (care rotește sub același lacăt, înaintea planificării).
+            with (nullcontext() if a.proba else lacat(d.stari / "veghe.lock")):
+                r = d.roteste_jurnalul(acum, proba=a.proba)
+            print("Jurnal: " + d.text_rotire(r))
+            return 1 if r["rezultat"] in ("esuat", "renuntat") else 0
+        elif a.comanda == "consum-modele" and not a.numere:
+            print(d.text_consum_modele(d.consum_pe_modele()))
+        elif a.comanda in ("stare", "_stare", "opreste") and not a.numere:
+            if a.comanda == "_stare":
+                # Callbackul aparține unui daemon deja pornit. La mutare nu mai scrie și nu recreează coada.
+                if not d.stari.is_dir() or (d.stari / "servicii-oprite").exists():
+                    return 0
+            else:
+                d.stari.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if a.comanda == "opreste":
+                with lacat(d.stari / "coada.lock"):
+                    print(d.pueue("pause", "--all").strip())
+                    (d.stari / "automat").unlink(missing_ok=True)
+                    (d.stari / "panou-oprit").touch()
+            elif a.comanda == "_stare":
+                # Apelul de la sfârșitul fiecărei sarcini (rulează cu codul de pe disc): ia sarcinile noi, dacă
+                # pornirea e automată, ține veghea pe codul de pe disc și curăță copiile de lucru publicate.
+                for pas in (d.planifica, d.asigura_veghe, d.asigura_panou, d.curata_copii):
+                    try:
+                        pas()
+                    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, KeyError) as e:
+                        print(f"Dirijor ({pas.__name__}): {e}", file=sys.stderr)
+            cale = d.stare()
+            if a.comanda == "opreste":
+                d.asteapta_oprirea_panoului()
+            if a.comanda == "stare":
+                if d.nota_stare:
+                    print(d.nota_stare, file=sys.stderr)
+                    for punct in d._tablou.get("de_decis", []):
+                        if punct["fel"] == "tyto_neverificat":
+                            print(punct["motiv"], file=sys.stderr)
+                print(cale.read_text(encoding="utf-8"), end="")
+        else:
+            parser.error("adauga cere numere de sarcini. reia, aproba, inchide, opreste-lucrarea și ciorna cer un "
+                         "singur număr.")
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, OpritaDeAndrei) as e:
+        print(f"Dirijor: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

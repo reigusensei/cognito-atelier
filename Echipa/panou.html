@@ -1,0 +1,788 @@
+<!doctype html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cognito · agenții</title>
+<style>
+@font-face { font-family: "Manrope"; font-weight: 400; src: url(/fonturi/manrope-latin-400-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+2000-206F, U+20AC, U+2122; }
+@font-face { font-family: "Manrope"; font-weight: 400; src: url(/fonturi/manrope-latin-ext-400-normal.woff2) format("woff2"); unicode-range: U+0100-02AF, U+0218-021B, U+1E00-1EFF; }
+@font-face { font-family: "Manrope"; font-weight: 600; src: url(/fonturi/manrope-latin-600-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+2000-206F, U+20AC, U+2122; }
+@font-face { font-family: "Manrope"; font-weight: 600; src: url(/fonturi/manrope-latin-ext-600-normal.woff2) format("woff2"); unicode-range: U+0100-02AF, U+0218-021B, U+1E00-1EFF; }
+
+:root {
+  color-scheme: dark;
+  --fundal: #080C14;
+  --panou: #0F1624;
+  --panou2: #151F32;
+  --text: #E6EEF8;
+  --secundar: #94A8C4;
+  --linie: rgba(126, 176, 224, 0.16);
+  --linie2: rgba(126, 176, 224, 0.3);
+  --cyan: #22E5FF;
+  --cyan-inchis: #0E9BB8;
+  --cyan-glow: rgba(34, 229, 255, 0.42);
+  --chihlimbar: #FFB638;
+  --chihlimbar-glow: rgba(255, 182, 56, 0.36);
+  --rosu: #FF5470;
+  --rosu-glow: rgba(255, 84, 112, 0.42);
+  --sans: "Manrope", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+  --raza: 8px;
+  --miscare: 160ms;
+}
+
+* { box-sizing: border-box; }
+html { font-size: 18px; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background-color: var(--fundal);
+  background-image:
+    radial-gradient(900px 420px at 12% -8%, rgba(34, 229, 255, 0.08), transparent 60%),
+    radial-gradient(700px 360px at 88% 0%, rgba(255, 182, 56, 0.045), transparent 60%),
+    linear-gradient(rgba(126, 176, 224, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(126, 176, 224, 0.03) 1px, transparent 1px);
+  background-size: auto, auto, 48px 48px, 48px 48px;
+  color: var(--text);
+  font: 400 1rem/1.55 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+main { max-width: 1120px; margin: 0 auto; padding: 32px 28px 72px; }
+
+h1, h2, h3 { font-family: var(--mono); font-weight: 600; margin: 0; }
+h1 { font-size: 1.65rem; line-height: 1.2; letter-spacing: 0.02em; color: var(--text); }
+h1::before { content: "// "; color: var(--cyan); font-weight: 600; }
+h2 {
+  font-size: 1.05rem;
+  line-height: 1.3;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--text);
+  margin: 44px 0 16px;
+  padding: 2px 0 10px 14px;
+  border-left: 3px solid var(--cyan);
+  border-bottom: 1px solid var(--linie);
+}
+h2.sectiune-decizii { border-left-color: var(--chihlimbar); }
+p { margin: 0; }
+.sec { color: var(--secundar); }
+.mic { font-family: var(--mono); font-size: 0.9rem; line-height: 1.45; }
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 24px;
+  justify-content: space-between;
+  padding: 20px 24px;
+  background: var(--panou);
+  border: 1px solid var(--linie2);
+  border-radius: var(--raza);
+  box-shadow: inset 0 1px 0 rgba(34, 229, 255, 0.14);
+}
+#actualizat { margin-top: 6px; font-variant-numeric: tabular-nums; }
+.coada-stare { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+#stare-coada {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--mono);
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text);
+  padding: 8px 14px;
+  border-radius: 6px;
+  background: var(--panou2);
+  border: 1px solid var(--linie);
+}
+.punct {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #556882;
+  flex: 0 0 auto;
+}
+.punct.viu { background: var(--cyan); box-shadow: 0 0 10px var(--cyan-glow), 0 0 2px var(--cyan); }
+.punct.pauza { background: var(--chihlimbar); box-shadow: 0 0 10px var(--chihlimbar-glow), 0 0 2px var(--chihlimbar); }
+
+button {
+  font: 600 0.92rem/1 var(--mono);
+  letter-spacing: 0.02em;
+  min-height: 44px;
+  padding: 11px 18px;
+  border-radius: 6px;
+  cursor: pointer;
+  border: 1px solid var(--linie2);
+  background: var(--panou2);
+  color: var(--text);
+  transition: background var(--miscare), border-color var(--miscare), box-shadow var(--miscare), color var(--miscare);
+}
+button:hover:not(:disabled) {
+  border-color: var(--cyan);
+  background: #1A2840;
+}
+button.principal {
+  background: var(--cyan);
+  border-color: var(--cyan);
+  color: #041019;
+}
+button.principal:hover:not(:disabled) {
+  background: #58EEFF;
+  border-color: #58EEFF;
+  box-shadow: 0 0 16px rgba(34, 229, 255, 0.34);
+}
+button:disabled { opacity: 0.45; cursor: default; }
+button:focus-visible, textarea:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+.banda {
+  margin-top: 20px;
+  padding: 16px 20px;
+  border-radius: var(--raza);
+  background: var(--panou2);
+  border: 1px solid rgba(34, 229, 255, 0.35);
+  border-left: 4px solid var(--cyan);
+}
+.banda.eroare {
+  background: rgba(255, 84, 112, 0.08);
+  border-color: rgba(255, 84, 112, 0.42);
+  border-left-color: var(--rosu);
+}
+.banda pre {
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border-radius: 6px;
+  background: var(--fundal);
+  border: 1px solid var(--linie);
+  white-space: pre-wrap;
+  font: 0.9rem/1.5 var(--mono);
+  color: var(--secundar);
+  max-height: 11em;
+  overflow: auto;
+}
+
+.lista { display: grid; gap: 14px; }
+.fisa {
+  background: var(--panou);
+  border: 1px solid var(--linie);
+  border-radius: var(--raza);
+  padding: 20px 22px;
+}
+.fisa.de-facut {
+  background: linear-gradient(90deg, rgba(255, 182, 56, 0.07), var(--panou) 240px);
+  border-color: rgba(255, 182, 56, 0.28);
+  border-left: 4px solid var(--chihlimbar);
+}
+.fisa.de-facut button.principal {
+  background: var(--chihlimbar);
+  border-color: var(--chihlimbar);
+  color: #140C02;
+}
+.fisa.de-facut button.principal:hover:not(:disabled) {
+  background: #FFC764;
+  border-color: #FFC764;
+  box-shadow: 0 0 16px rgba(255, 182, 56, 0.32);
+}
+.fisa .rand { display: flex; gap: 18px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+.fisa .rand > p { flex: 1 1 320px; }
+.fisa .butoane { display: flex; gap: 10px; flex-wrap: wrap; }
+.fisa details { margin-top: 12px; }
+.fisa summary {
+  cursor: pointer;
+  color: var(--secundar);
+  font-family: var(--mono);
+  font-size: 0.9rem;
+  display: inline-block;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+.fisa summary:hover { color: var(--text); }
+.fisa details p {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: 6px;
+  background: var(--panou2);
+  border: 1px solid var(--linie);
+  font-size: 0.94rem;
+  color: var(--secundar);
+}
+.gol { color: var(--secundar); padding: 6px 2px; }
+
+.agenti { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 18px; }
+.agent {
+  display: flex;
+  flex-direction: column;
+  transition: border-color var(--miscare);
+}
+.agent.stare-lucreaza {
+  border-color: rgba(34, 229, 255, 0.48);
+  box-shadow: 0 0 0 1px rgba(34, 229, 255, 0.12), inset 0 1px 0 rgba(34, 229, 255, 0.22);
+}
+.agent.stare-limita {
+  border-color: rgba(255, 182, 56, 0.42);
+}
+.agent h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 10px;
+  font-size: 1.12rem;
+  letter-spacing: 0.03em;
+  color: var(--text);
+}
+.led {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: #4B5E78;
+}
+.agent.stare-lucreaza .led {
+  background: var(--cyan);
+  box-shadow: 0 0 10px var(--cyan-glow), 0 0 2px var(--cyan);
+  animation: puls 2.8s ease-in-out infinite;
+}
+.agent.stare-limita .led {
+  background: var(--chihlimbar);
+  box-shadow: 0 0 10px var(--chihlimbar-glow), 0 0 2px var(--chihlimbar);
+}
+@keyframes puls {
+  0%, 100% { opacity: 1; box-shadow: 0 0 11px var(--cyan-glow), 0 0 2px var(--cyan); }
+  50% { opacity: 0.45; box-shadow: 0 0 4px rgba(34, 229, 255, 0.2); }
+}
+
+.agent .acum { font-size: 1.02rem; font-weight: 600; margin-bottom: 4px; color: var(--text); }
+.agent.stare-lucreaza .acum { color: var(--cyan); }
+.agent.stare-limita .acum { color: var(--chihlimbar); }
+
+.cote {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--linie);
+  display: grid;
+  gap: 16px;
+}
+.cota .eticheta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-family: var(--mono);
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+.cota .eticheta .nume { color: var(--text); }
+.cota-rand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 8px;
+}
+.bara {
+  position: relative;
+  flex: 1;
+  height: 14px;
+  border-radius: 3px;
+  background: rgba(148, 168, 196, 0.16);
+  overflow: hidden;
+}
+.bara i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--cyan-inchis), var(--cyan));
+  box-shadow: 0 0 12px var(--cyan-glow);
+  transition: width var(--miscare);
+}
+.bara i.jos {
+  background: linear-gradient(90deg, #C82548, var(--rosu));
+  box-shadow: 0 0 12px var(--rosu-glow);
+}
+.bara i[style="width:0%"] { box-shadow: none; }
+.bara::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: calc(100% + 3px);
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    90deg,
+    transparent 0 calc(5% - 3px),
+    var(--panou) calc(5% - 3px) 5%
+  );
+}
+.cota .procent {
+  font-family: var(--mono);
+  font-size: 1.4rem;
+  line-height: 1;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--cyan);
+  min-width: 3.6ch;
+  text-align: right;
+}
+.cota .procent.jos { color: var(--rosu); }
+.cota-sursa { margin-top: 12px; }
+.lipsa {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--linie);
+  font-size: 0.94rem;
+  color: var(--secundar);
+}
+
+.coloane { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; }
+.coloane h3 {
+  margin: 0 0 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--linie);
+  font-size: 0.92rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--secundar);
+}
+.coloane ul, .lucrari { list-style: none; margin: 0; padding: 0; }
+.coloane li {
+  padding: 12px 0;
+  border-top: 1px solid var(--linie);
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+}
+.coloane li:first-child { border-top: 0; padding-top: 4px; }
+.coloane li:last-child { padding-bottom: 2px; }
+.lucrari.fisa { padding: 8px 22px; }
+.lucrari li { padding: 16px 0; border-top: 1px solid var(--linie); }
+.lucrari li:first-child { border-top: 0; }
+.lucrari .cine {
+  font-family: var(--mono);
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--secundar);
+  margin-bottom: 6px;
+}
+
+dialog {
+  border: 1px solid rgba(34, 229, 255, 0.36);
+  border-radius: 10px;
+  background: #111A2B;
+  color: var(--text);
+  padding: 26px 28px;
+  max-width: 540px;
+  width: calc(100% - 36px);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+}
+dialog::backdrop {
+  background: rgba(4, 7, 13, 0.76);
+  backdrop-filter: blur(4px);
+}
+dialog h3 { margin: 0 0 12px; font-size: 1.25rem; color: var(--text); }
+dialog textarea {
+  width: 100%;
+  min-height: 96px;
+  margin-top: 14px;
+  font: 1rem/1.5 var(--sans);
+  padding: 12px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--linie2);
+  background: var(--fundal);
+  color: var(--text);
+}
+dialog textarea::placeholder { color: #7186A3; }
+dialog pre {
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border-radius: 6px;
+  background: var(--fundal);
+  border: 1px solid var(--linie);
+  white-space: pre-wrap;
+  font: 0.85rem/1.5 var(--mono);
+  color: var(--secundar);
+  max-height: 16em;
+  overflow: auto;
+}
+.jurnal-rand { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-top: 14px; }
+dialog .butoane { display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px; }
+
+@media (max-width: 640px) {
+  main { padding: 20px 16px 56px; }
+  header { padding: 16px 18px; }
+  .fisa { padding: 16px 18px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Cognito · agenții</h1>
+      <p class="sec mic" id="actualizat">Se încarcă…</p>
+      <p class="sec mic" id="incercari" hidden></p>
+    </div>
+    <div class="coada-stare">
+      <span id="stare-coada"></span>
+      <button id="buton-coada" class="principal" type="button" disabled>…</button>
+    </div>
+  </header>
+  <div id="mesaj" hidden></div>
+
+  <h2 class="sectiune-decizii">De făcut de tine</h2>
+  <div id="de-facut" class="lista"></div>
+
+  <h2>Agenții</h2>
+  <div id="agenti" class="agenti"></div>
+  <p id="rtk" class="sec mic" hidden></p>
+
+  <h2>Coada</h2>
+  <div id="coada" class="coloane"></div>
+
+  <h2>Ultimele lucrări, pe scurt</h2>
+  <ul id="lucrari" class="lucrari fisa"></ul>
+  <div class="jurnal-rand">
+    <p class="sec mic">Jurnalul echipei: intrările mai vechi de 7 zile se mută în arhivă doar când ceri tu.</p>
+    <button id="buton-jurnal" type="button">Arhivează jurnalul acum</button>
+  </div>
+</main>
+
+<dialog id="confirma">
+  <form method="dialog">
+    <h3 id="confirma-titlu"></h3>
+    <p id="confirma-text" class="sec"></p>
+    <pre id="confirma-detaliu" hidden></pre>
+    <textarea id="confirma-motiv" maxlength="300" placeholder="De ce o închizi (de exemplu: am făcut-o în chat)" hidden></textarea>
+    <div class="butoane">
+      <button value="nu" type="submit">Renunță</button>
+      <button value="da" type="submit" class="principal" id="confirma-da">Da</button>
+    </div>
+  </form>
+</dialog>
+
+<script nonce="__NONCE__">
+"use strict";
+const COD = "__COD_PANOU__";
+let date = null, ocupat = false;
+
+function el(tag, atribute, ...copii) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(atribute || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of copii.flat()) if (c !== null && c !== undefined && c !== false) e.append(c instanceof Node ? c : String(c));
+  return e;
+}
+function ora(ts) {
+  if (!ts) return "?";
+  const d = new Date(ts * 1000), azi = new Date();
+  const hm = d.toLocaleTimeString("ro-RO", { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === azi.toDateString()) return hm;
+  const maine = new Date(azi); maine.setDate(azi.getDate() + 1);
+  if (d.toDateString() === maine.toDateString()) return "mâine " + hm;
+  return d.toLocaleDateString("ro-RO", { weekday: "short", day: "numeric", month: "numeric" }) + " " + hm;
+}
+function simplu(text) { return String(text || "").replace(/\*\*/g, "").replace(/`/g, ""); }
+function titlu(x) { return x.titlu || x.eticheta || x.sarcina || "?"; }
+
+// --- De făcut de tine ---------------------------------------------------------------------------
+const DECIZII = {
+  aproba: d => ({ text: d.motiv, butoane: [["Aprobă pragul…", "aproba", true]] }),
+  repaus: d => ({ text: d.motiv + ". " + d.actiune,
+    butoane: d.buton ? [["Repornește coada", d.buton, true]] : [] }),
+  tyto_neverificat: d => ({ text: simplu(d.text) }),
+  inchide_tyto: d => ({ text: "Închide Tyto și Tyto nou, ca să se instaleze versiunea nouă după „" + titlu(d) + "”. Restul cozii merge mai departe." }),
+  reia: d => ({ text: d.de_andrei ? "Ai oprit „" + titlu(d) + "” înainte să apuce să lucreze. O poți relua."
+                               : "„" + titlu(d) + "” s-a oprit fără să schimbe nimic. O poți relua.",
+    butoane: [["Reia", "reia", true], ["Închide…", "inchide"]] }),
+  construire: d => ({ text: "„" + titlu(d) + "” e gata, dar instalarea aplicației n-a mers. Se poate relua doar instalarea.",
+    butoane: [["Reia instalarea", "reia", true], ["Închide…", "inchide"]] }),
+  pornire: d => ({ text: "„" + titlu(d) + "” e gata și instalată, dar proba care pornește aplicația a picat. Vezi la Detalii ce a văzut; poți repeta proba sau publica totuși.",
+    butoane: [["Reia proba", "reia", true], ["Publică totuși", "reia_forteaza"], ["Închide…", "inchide"]] }),
+  commit: d => ({ text: "„" + titlu(d) + "” e gata și construită, dar salvarea schimbărilor aplicației (commitul) n-a mers singură. Vezi la Detalii ce fișiere sunt în joc.",
+    butoane: [["Reia commitul", "reia", true], ["Commit cu tot", "reia_forteaza"], ["Fără commit", "fara_commit"]] }),
+  oprita: d => ({ text: d.de_andrei ? "Ai oprit „" + titlu(d) + "” cât lucra; poate fi schimbat deja ceva. Uită-te întâi în jurnal, apoi decide."
+                                 : "„" + titlu(d) + "” s-a oprit la jumătate și poate fi schimbat deja ceva. Uită-te întâi în jurnal, apoi decide.",
+    butoane: [["Reia după control", "reia_forteaza", true], ["Închide…", "inchide"]] }),
+  copie_de_lucru: d => ({ text: "Copia de lucru a lui „" + titlu(d) + "” n-a fost ștearsă singură. Spune în chat dacă o păstrăm sau o aruncăm." }),
+  date: d => ({ text: "Datele au picat verificarea și coada s-a oprit singură. Restaurarea o decizi tu, în chat." }),
+  // Sarcina 68: coada blocată fără semn, erorile de configurare, fișierele care nu pornesc, scrierile ținute de Tyto.
+  coada_blocata: d => ({ text: "Coada pare pornită, dar stă pe loc: nu mai ia sarcini noi. De obicei o repornire ajunge.",
+    butoane: [["Repornește coada", "porneste", true]] }),
+  eroare: d => ({ text: "„" + titlu(d) + "” s-a oprit dintr-o problemă de configurare (de pildă lipsește programul unui agent), nu din lucrul agentului. Vezi la Detalii ce anume; după ce e rezolvată, o reiei.",
+    butoane: [["Reia", "reia_forteaza", true], ["Închide…", "inchide"]] }),
+  antet: d => ({ text: "„" + titlu(d) + "” nu poate porni: fișierul ei are o greșeală (vezi la Detalii). Nu pornesc nici sarcinile care depind de ea. Spune în chat să fie corectată, sau închide-o.",
+    butoane: [["Închide…", "inchide"]] }),
+  // Sarcina 153: un agent stă liber de cel puțin 5 minute și are cotă multă în ambele ferestre.
+  agent_liber: d => ({ text: (d.nume || d.agent) + " e liber de la " + ora(d.de_la) + " și are cotă multă (" + d.cota
+    + "). Îi dai ceva de lucru din «De făcut» sau rămâne liber? Spune în chat." }),
+  // Sarcina 160: rotirea jurnalului e doar la cerere.
+  jurnal: d => ({ text: "Arhivarea jurnalului s-a oprit fără să termine. Uită-te la Detalii; după control o pornești din nou.",
+    butoane: [["Arhivează jurnalul acum", "roteste_jurnalul", true]] }),
+  jurnal_vechi: d => ({ text: "Cineva a scris într-un jurnal vechi, scos la arhivare; scrierea nu e încă înapoi în jurnal.",
+    butoane: [["Arhivează jurnalul acum", "roteste_jurnalul", true]] }),
+  tyto_scrie: d => ({ text: "Închide Tyto și Tyto nou: „" + titlu(d) + "” scrie în date și așteaptă să le închizi. Restul cozii merge mai departe." }),
+};
+function deFacut() {
+  const lista = date.de_decis || [];
+  if (!lista.length) return [el("p", { class: "gol" }, "Nimic. Coada merge singură.")];
+  return lista.map(d => {
+    const fel = (DECIZII[d.fel] || (() => ({ text: simplu(d.text) })))(d);
+    const butoane = (fel.butoane || []).map(([eticheta, actiune, principal]) =>
+      el("button", { type: "button", class: principal ? "principal" : null,
+                     onclick: () => actiune === "roteste_jurnalul" ? arhiveaza() : cere(actiune, d) }, eticheta));
+    return el("div", { class: "fisa de-facut" },
+      el("div", { class: "rand" }, el("p", {}, fel.text), butoane.length ? el("div", { class: "butoane" }, butoane) : null),
+      el("details", {}, el("summary", {}, "Detalii"), el("p", {}, simplu(d.text))));
+  });
+}
+
+// --- Agenții ------------------------------------------------------------------------------------
+const FAZE = { publicat: "terminată", neconfirmat: "oprită", limita: "la limită", in_lucru: "în lucru", produs: "gata, se scrie" };
+// Sarcina 153: modelul ales și de unde vine (din antetul sarcinii sau din tabelul pe feluri de lucrare).
+function alegere(x) {
+  const din = x.model_din === "tabel" ? " (din tabel" + (x.fel ? ", " + x.fel : "") + ")"
+            : x.model_din === "antet" ? " (din sarcină)" : "";
+  return (x.model || "implicit") === "implicit" && !din ? "" : ", model " + (x.model || "implicit") + din;
+}
+function acumAgent(a) {
+  const x = a.acum || {};
+  if (x.stare === "neverificata" || date.panou?.nota_stare)
+    return [el("p", { class: "acum" }, "Activitate neverificată")];
+  if (x.stare === "lucreaza") {
+    const model = alegere(x);
+    return [el("p", { class: "acum" }, "Lucrează la „" + titlu(x) + "”"),
+            el("p", { class: "sec mic" }, "de la " + ora(x.de_la) + (x.banda === "date" ? ", scrie în date" : "") + model)];
+  }
+  if (x.stare === "oprit") {
+    return [el("p", { class: "acum" }, "Oprit la „" + titlu(x) + "”"),
+            el("p", { class: "sec mic" }, x.motiv === "pauza" ? "coada e pe pauză" : "procesul nu mai rulează")];
+  }
+  if (x.stare === "limita") return [el("p", { class: "acum" }, "A atins limita; reia la " + ora(x.pana_la))];
+  const u = a.ultima;
+  return [el("p", { class: "acum" }, "Liber"),
+          u ? el("p", { class: "sec mic" }, "Ultima: " + String(u.eticheta || u.sarcina).replace(/^[0-9]+[a-z]?-/, "").replace(/-/g, " ")
+                 + " · " + (FAZE[u.faza] || u.faza) + " la " + ora(u.la) + alegere(u)) : null];
+}
+function cota(eticheta, f) {
+  if (!f) return null;
+  const trecut = f.reset && f.reset * 1000 <= Date.now();
+  const ramas = trecut ? 100 : Math.round(f.ramas);
+  const reset = trecut ? "plină din nou" : (f.reset ? "reset " + ora(f.reset) : "");
+  return el("div", { class: "cota" },
+    el("div", { class: "eticheta" }, el("span", { class: "nume" }, eticheta + " · rămas"), el("span", { class: "sec" }, reset)),
+    el("div", { class: "cota-rand" },
+      el("div", { class: "bara", role: "img", "aria-label": eticheta + ": " + ramas + "% rămas" },
+         el("i", { class: ramas < 20 ? "jos" : null, style: "width:" + ramas + "%" })),
+      el("b", { class: "procent" + (ramas < 20 ? " jos" : "") }, ramas + "%")));
+}
+function agenti() {
+  return (date.agenti || []).map(a => {
+    const c = a.cote || {};
+    const st = (a.acum && a.acum.stare) || "liber";
+    const clasaStare = st === "lucreaza" ? " stare-lucreaza" : st === "limita" ? " stare-limita" : " stare-liber";
+    const ferestre = [cota("Sesiune", c.sesiune), cota("Săptămână", c.saptamana)].filter(Boolean);
+    let jos;
+    if (a.agent === "ollama") jos = el("p", { class: "lipsa" }, "Model local, fără cotă.");
+    else if (ferestre.length) jos = [el("div", { class: "cote" }, ferestre),
+      el("p", { class: "sec mic cota-sursa" }, "din " + (c.sursa || "?") + (c.citita ? ", citită " + ora(c.citita) : ""))];
+    else jos = el("p", { class: "lipsa" }, "Cota nu se vede. " + (c.lipsa ? simplu(c.lipsa) + "." : "Sursa nu a răspuns."));
+    return el("div", { class: "fisa agent" + clasaStare },
+      el("h3", {}, el("span", { class: "led", "aria-hidden": "true" }), a.nume),
+      acumAgent(a), jos);
+  });
+}
+
+function rtk() {
+  // Sarcina 62: totalul RTK din sesiunile cozii; fără evidență, rândul nu apare.
+  const r = date.rtk, p = document.getElementById("rtk");
+  p.hidden = !(r && r.comenzi);
+  if (p.hidden) return;
+  const k = n => n >= 1e6 ? (n / 1e6).toFixed(1) + " M" : n >= 1000 ? Math.round(n / 1000) + " k" : String(n);
+  const procent = r.intrare ? Math.round(100 * r.scutiti / r.intrare) : 0;
+  p.textContent = "RTK în coadă: " + r.comenzi + " comenzi, " + k(r.intrare) + " tokeni la intrare, "
+    + k(r.scutiti) + " scutiți (" + procent + "%).";
+}
+
+// --- Coada --------------------------------------------------------------------------------------
+const STARI_JOB = { Queued: "la rând", Paused: "așteaptă (coada e oprită)", Stashed: "pusă deoparte", Locked: "așteaptă" };
+function coada() {
+  const joburi = (date.coada && date.coada.joburi) || [];
+  const ruleaza = joburi.filter(j => j.stare === "Running");
+  const urmeaza = joburi.filter(j => j.stare !== "Running" && !["Failed", "Killed", "Success", "DependencyFailed"].includes(j.stare)
+                                     && !String(j.stare).startsWith("oprită") && !String(j.stare).startsWith("Failed"));
+  const rand = (j, dreapta) => el("li", {}, el("span", {}, titlu(j)), dreapta);
+  // Sarcina 160: doar lucrarea asta se oprește; paza datelor și veghea nu au buton.
+  const oprire = j => /^[0-9]+[a-z]?$/.test(String(j.sarcina || "")) && !String(j.eticheta || "").endsWith(" · paza datelor")
+    ? el("button", { type: "button", onclick: () => cere("opreste_lucrarea", j) }, "Oprește") : null;
+  const coloana = (nume, elemente, gol) => el("div", { class: "fisa" }, el("h3", {}, nume),
+    elemente.length ? el("ul", {}, elemente) : el("p", { class: "gol" }, gol));
+  return [
+    coloana("Rulează acum", ruleaza.map(j => rand(j, oprire(j))), "Nimic."),
+    coloana("Urmează", urmeaza.map(j => rand(j, el("span", { class: "sec mic" }, STARI_JOB[j.stare] || j.stare))), "Nimic la rând."),
+    coloana("Ciorne", (date.ciorne || []).map(c => rand(c, el("button", { type: "button", onclick: () => cere("ciorna", c) }, "Pornește"))),
+            "Nicio ciornă."),
+  ];
+}
+
+function lucrari() {
+  const l = date.ultimele_lucrari || [];
+  if (!l.length) return [el("li", { class: "gol" }, "Nimic publicat încă.")];
+  return l.map(x => el("li", {},
+    el("p", { class: "cine" }, ora(x.la) + " · " + (x.nume_agent || x.agent) + " · " + titlu(x)),
+    el("p", {}, simplu(x.pentru_andrei))));
+}
+
+function antet() {
+  const c = date.coada || {};
+  const pornita = !!c.automat;
+  // Sarcina 68: „pornită” doar dacă benzile și veghea chiar merg (altfel „De făcut de tine” spune de ce).
+  const blocata = pornita && !date.pauza && (c.blocata || []).length > 0;
+  const nota = date.panou?.nota_stare;
+  const necunoscuta = !!nota || c.verificata === false || !date.coada;
+  const stare = date.pauza ? "În pauză (marcajul PAUZA)" : necunoscuta ? "Starea cozii nu poate fi verificată"
+    : blocata ? "Coada e pornită, dar stă pe loc"
+    : pornita ? "Coada e pornită" : "Coada e oprită";
+  document.getElementById("stare-coada").replaceChildren(el("span", { class: "punct" + (date.pauza || blocata || necunoscuta ? " pauza" : pornita ? " viu" : "") }), stare);
+  const b = document.getElementById("buton-coada");
+  b.textContent = pornita ? "Oprește coada" : "Pornește coada";
+  b.className = pornita ? "" : "principal";
+  b.disabled = ocupat || !!nota || !date.coada;
+  b.onclick = () => cere(pornita ? "opreste" : "porneste", {});
+  const act = date.actualizat ? new Date(date.actualizat) : null;
+  const vechi = act && Date.now() - act.getTime() > 180000;
+  document.getElementById("actualizat").textContent = nota || (act
+    ? "Actualizat la " + act.toLocaleTimeString("ro-RO") + (vechi ? " — datele sunt mai vechi de 3 minute" : "")
+    : "Starea nu a fost scrisă încă.");
+  // Sarcina 132: încercările lui Andrei, doar ca număr (fără ținte și fără culori).
+  const inc = date.incercari, p = document.getElementById("incercari");
+  p.hidden = !inc;
+  p.textContent = inc ? "Încercările tale: " + inc.azi + " azi · " + inc.sapte_zile + " în 7 zile" : "";
+}
+
+function deseneaza() {
+  antet();
+  document.getElementById("de-facut").replaceChildren(...deFacut());
+  document.getElementById("agenti").replaceChildren(...agenti());
+  rtk();
+  document.getElementById("coada").replaceChildren(...coada());
+  document.getElementById("lucrari").replaceChildren(...lucrari());
+  document.querySelectorAll("main button").forEach(b => { b.disabled = ocupat; });
+}
+
+function mesaj(text, detaliu, eroare) {
+  const m = document.getElementById("mesaj");
+  m.hidden = false;
+  m.className = "banda" + (eroare ? " eroare" : "");
+  m.replaceChildren(el("p", {}, text), detaliu ? el("pre", {}, detaliu) : null);
+}
+
+async function incarca() {
+  try {
+    const r = await fetch("/date", { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status);
+    date = await r.json();
+    deseneaza();
+  } catch (e) {
+    document.getElementById("actualizat").textContent = "Panoul nu răspunde: dirijorul e oprit sau se repornește.";
+  }
+}
+
+// --- Acțiunile: fiecare cere o confirmare ---------------------------------------------------------
+const INTREBARI = {
+  porneste: () => ["Pornești coada?", "Agenții iau sarcinile pregătite, una câte una pentru fiecare."],
+  opreste: () => ["Oprești coada?", "Nu mai pornește nimic nou; ce rulează acum se oprește în loc."],
+  ciorna: c => ["Pornești „" + titlu(c) + "”?", "Ciorna trece în coadă și pornește când îi vine rândul."],
+  reia: d => ["Reiei „" + titlu(d) + "”?", "Sarcina intră din nou la rând."],
+  reia_forteaza: d => d.fel === "commit"
+    ? ["Faci commitul „" + titlu(d) + "” cu tot?", "Intră în commit și fișierele de la Detalii, cu ce aveau modificat dinainte."]
+    : d.fel === "pornire"
+    ? ["Publici „" + titlu(d) + "” fără o probă de pornire reușită?", "Aplicația rămâne instalată așa cum e; deschide-o și uită-te tu."]
+    : d.fel === "eroare" && d.fara_scrieri
+    ? ["Reiei „" + titlu(d) + "”?", "Nu a apucat să schimbe nimic; intră din nou la rând."]
+    : ["Reiei „" + titlu(d) + "” după control?", "Fă asta doar după ce ai văzut în jurnal că ce a apucat să schimbe nu strică nimic."],
+  fara_commit: d => ["Mergi mai departe fără commit la „" + titlu(d) + "”?", "Schimbările aplicației rămân necomise; le salvezi tu când vrei."],
+  aproba: d => ["Aprobi pragul pentru „" + titlu(d) + "”?", d.motiv + " Scrie pe scurt de ce:"],
+  inchide: d => ["Închizi „" + titlu(d) + "”?", "Nu se mai lucrează la ea. Scrie pe scurt de ce:"],
+  opreste_lucrarea: j => ["Oprești „" + titlu(j) + "”?", "Se oprește doar lucrarea asta, iar agentul ei se eliberează; restul cozii merge mai departe. "
+    + "Ajunge la «De făcut de tine»: dacă apucase să lucreze, te uiți întâi în jurnal, apoi o reiei sau o închizi."],
+};
+function cere(actiune, obiect) {
+  if (ocupat) return;
+  const [intrebare, detaliu] = INTREBARI[actiune](obiect);
+  const dlg = document.getElementById("confirma");
+  const motiv = document.getElementById("confirma-motiv");
+  document.getElementById("confirma-titlu").textContent = intrebare;
+  document.getElementById("confirma-text").textContent = detaliu;
+  const pre = document.getElementById("confirma-detaliu");
+  pre.hidden = !(obiect && obiect.detaliu);
+  pre.textContent = (obiect && obiect.detaliu) || "";
+  const cereMotiv = actiune === "inchide" || actiune === "aproba";
+  motiv.hidden = !cereMotiv;
+  motiv.value = "";
+  dlg.returnValue = "";
+  dlg.onclose = () => {
+    if (dlg.returnValue !== "da") return;
+    if (cereMotiv && !motiv.value.trim()) { mesaj("Scrie motivul pentru a continua.", null, true); return; }
+    trimite({ actiune, sarcina: obiect.sarcina || null, motiv: cereMotiv ? motiv.value : null,
+              ...(actiune === "roteste_jurnalul" ? { proba: false } : {}) }, intrebare);
+  };
+  dlg.showModal();
+  (cereMotiv ? motiv : document.getElementById("confirma-da")).focus();
+}
+// Sarcina 160: „Arhivează jurnalul acum” cere întâi proba (nu schimbă nimic), arată ce s-ar muta, apoi confirmarea.
+INTREBARI.roteste_jurnalul = () => ["Arhivezi jurnalul acum?",
+  "Intrările mai vechi de 7 zile trec în arhivă (nu se pierde nimic). Refuză singură dacă lucrează cineva sau dacă jurnalul s-a schimbat în ultimele 2 minute."];
+async function arhiveaza() {
+  if (ocupat) return;
+  ocupat = true;
+  if (date) deseneaza();
+  mesaj("Se verifică ce s-ar muta…", null, false);
+  let x = {}, r = null;
+  try {
+    r = await fetch("/actiune", { method: "POST", cache: "no-store",
+      headers: { "Content-Type": "application/json", "X-Cod-Panou": COD }, body: JSON.stringify({ actiune: "roteste_jurnalul", proba: true }) });
+    x = await r.json().catch(() => ({}));
+  } catch (e) {
+    x = { eroare: "panoul nu răspunde" };
+  }
+  ocupat = false;
+  if (date) deseneaza();
+  if (!r || !r.ok || !x.ok) { mesaj("Proba arhivării n-a mers:", x.text || x.eroare || (r && r.status), true); return; }
+  document.getElementById("mesaj").hidden = true;
+  if (/s-ar muta 0 intrări|nimic de mutat/.test(x.text || "")) { mesaj("Nimic de arhivat acum.", x.text, false); return; }
+  cere("roteste_jurnalul", { detaliu: x.text });
+}
+document.getElementById("buton-jurnal").onclick = () => arhiveaza();
+async function trimite(cerere, descriere) {
+  ocupat = true;
+  if (date) deseneaza();
+  mesaj("Se rulează… " + descriere.replace(/\?$/, ""), null, false);
+  try {
+    const r = await fetch("/actiune", { method: "POST", cache: "no-store",
+      headers: { "Content-Type": "application/json", "X-Cod-Panou": COD }, body: JSON.stringify(cerere) });
+    const x = await r.json().catch(() => ({}));
+    if (r.ok) mesaj(x.ok ? "Gata." : "Dirijorul a refuzat sau a eșuat:", x.text, !x.ok);
+    else mesaj("Nu s-a făcut: " + (x.eroare || r.status), null, true);
+  } catch (e) {
+    mesaj("Panoul nu răspunde; acțiunea poate să nu fi plecat.", null, true);
+  }
+  ocupat = false;
+  await incarca();
+}
+
+incarca();
+setInterval(() => { if (!ocupat) incarca(); }, 10000);
+</script>
+</body>
+</html>
