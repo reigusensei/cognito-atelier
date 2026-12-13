@@ -1,15 +1,15 @@
 Lucrător: claude
-Fel: import
+Fel: explicatii
 Efort: high
-Scrie în Sistem: da
 Dosar: ~/Desktop/Medicina/Cognito
+Schimbă: Lucru/explicatii/banescu2015-c6.json, Lucru/explicatii/banescu2015-c6-indreptate.json
 Depinde de: 316
 
-# Sarcina 317: explicațiile capitolului 6 din Bănescu 2015, îndreptate după verificare și importate
+# Sarcina 317: explicațiile capitolului 6 din Bănescu 2015, îndreptate după verificare (importul vine după reverificare)
 
 Citești: `Echipa/Import/EXPLICATII.md` („Drumul unui capitol”, pasul 3); `Lucru/explicatii/banescu2015-c6.json` și `Lucru/explicatii-verificare/banescu2015-c6.json`; grilele explicațiilor picate (pe o copie în `/tmp`); paginile lor, din `Texte/Banescu 2015/`, iar unde textul nu ajunge, scanul.
 
 1. **Îndreptarea.** Pentru fiecare explicație cu `"trece": false`: dacă pică la 2, 3, 4 sau 6, o rescrii după motiv, cu pagina în față. Dacă pică la 1 sau 5, o corectezi doar dacă pagina lămurește fără dubiu; altfel o scoți din fișier și o numești în raport. Dacă nu ești de acord cu verificatorul, lași explicația și spui de ce.
-2. **Importul**, cu Tyto și Tyto nou închise: `python3 Sistem/registru.py explicatii importa Lucru/explicatii/banescu2015-c6.json`, apoi `python3 Sistem/registru.py verifica`. Grilele nu le atingi.
+2. **Fără import.** Scrii fișierul `Lucru/explicatii/banescu2015-c6.json` cu explicațiile îndreptate și, alături, `Lucru/explicatii/banescu2015-c6-indreptate.json` cu lista id-urilor pe care le-ai schimbat (reverificarea de la alt furnizor le citește doar pe acestea). Nu scrii în date.
 
-Raportul: câte au trecut din prima, câte ai îndreptat, câte au rămas fără explicație (cu id-urile), unde nu ești de acord cu verificatorul, ce au întors comenzile. Lucrezi după `_comun.md`.
+Raportul: câte au trecut din prima, câte ai îndreptat, câte au rămas fără explicație (cu id-urile), unde nu ești de acord cu verificatorul. Lucrezi după `_comun.md`.
