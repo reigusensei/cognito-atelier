@@ -96,8 +96,11 @@ def moment(valoare):
     return n / 1000 if n is not None and n >= 1e11 else n
 
 
-def reset_din_text(text, citita):
-    """Ora de reset pentru formele CodexBar în engleză, relativă la ora citirii."""
+def reset_din_text(text, citita, orizont=None):
+    """Ora de reset pentru formele CodexBar în engleză, relativă la ora citirii.
+
+    Fără dată, ora cade în următoarele `orizont` secunde (implicit 5 ore, fereastra
+    de sesiune); fereastra săptămânală dă o zi întreagă."""
     potrivire = RESET.fullmatch(text.strip()) if isinstance(text, str) else None
     if not potrivire:
         return None
@@ -125,19 +128,22 @@ def reset_din_text(text, citita):
             for ts in valide:
                 # Fără dată, textul descrie fereastra de 5 ore. Trecerea peste
                 # miezul nopții încape în fereastră, reciclarea de ieri nu.
-                if 0 < ts - citita <= (8 * 86400 if luna else 5 * 3600):
+                if 0 < ts - citita <= (8 * 86400 if luna else orizont or 5 * 3600):
                     return ts
     except (ValueError, TypeError, ZoneInfoNotFoundError, OverflowError, OSError):
         pass
     return None
 
 
-def reset_citire(info, la):
+ORIZONT_TEXT = {"sesiune": 5 * 3600, "saptamana": 86400}
+
+
+def reset_citire(info, la, orizont=None):
     for cheie in ("reset", "resetsAt"):
         reset = moment(info.get(cheie))
         if reset is not None:
             return reset
-    return reset_din_text(info.get("resetDescription"), la)
+    return reset_din_text(info.get("resetDescription"), la, orizont)
 
 
 def tokeni_fara_cache(total, cache):
@@ -260,7 +266,7 @@ def citire_cota(rand):
         info = rand.get(nume)
         ramas = numar(info.get("ramas")) if isinstance(info, dict) else None
         if ramas is not None and ramas <= 100:
-            ferestre[nume] = Fereastra(ramas, reset_citire(info, la))
+            ferestre[nume] = Fereastra(ramas, reset_citire(info, la, ORIZONT_TEXT[nume]))
     return Citire(la, camp(rand.get("sursa")), ferestre)
 
 
@@ -367,7 +373,11 @@ def estimeaza(rulari, profil, la, minute_trecute=0):
 
 
 def proiecteaza_agent(citiri, acum):
-    """Ritmul include pauzele observate. Se oprește la o discontinuitate a cotei."""
+    """Ritmul include pauzele observate. Se oprește la o discontinuitate a cotei.
+
+    Cu ritm estimat, `ritm_zero` prelungește ritmul de acum până la 0%: ora, intervalul
+    din rotunjirea citirilor și dacă ține până la reset (None când intervalul îl cuprinde).
+    `zero_la` rămâne ora observată a epuizării."""
     citiri = [c for c in citiri if c.la <= acum]
     proiectii = {}
     for f in FERESTRE:
@@ -413,7 +423,15 @@ def proiecteaza_agent(citiri, acum):
         rezultat["ritm_interval"] = [mic, mare]
         # Rotunjirea dă un interval pentru ritmul observat. Ritmul viitor poate fi diferit.
         if len(probe) >= 3 and secunde >= 20 * 60 and mic > 0:
-            rezultat.update(stare="estimat", ritm_pp_ora=delta * 3600 / secunde)
+            ritm = delta * 3600 / secunde
+            rezultat.update(stare="estimat", ritm_pp_ora=ritm)
+            # Ritmul de acum, prelungit: o proiecție, nu ora sigură a epuizării.
+            interval = [ultima.la + cot.ramas * 3600 / mare, ultima.la + cot.ramas * 3600 / mic]
+            ajunge = None
+            if reset is not None:
+                ajunge = True if interval[0] >= reset else False if interval[1] < reset else None
+            rezultat["ritm_zero"] = {"la": ultima.la + cot.ramas * 3600 / ritm, "interval": interval,
+                                     "tine_pana_la_reset": ajunge}
     return proiectii
 
 
@@ -507,6 +525,66 @@ def abateri_jurnal(cale, acum):
         return None
     return abateri((esti, rezultate.get(ident, {}))
                   for ident, (_, esti) in sorted(estimari.items(), key=lambda p: p[1][0]))
+
+
+def perechi_jurnal(cale, acum):
+    """[(la, profil, estimări, valori)] în ordinea estimărilor; valorile sunt None până la rezultat."""
+    estimari_, rezultate = {}, {}
+    for e in obiecte_jsonl(cale):
+        ident, la = camp(e.get("id")), numar(e.get("la"))
+        if e.get("v") != 1 or ident is None or la is None or la > acum:
+            continue
+        if e.get("tip") == "estimare" and isinstance(e.get("estimari"), dict):
+            profil = e.get("profil") if isinstance(e.get("profil"), dict) else {}
+            estimari_.setdefault(ident, (la, profil, e["estimari"]))
+        elif e.get("tip") == "rezultat" and isinstance(e.get("valori"), dict):
+            if ident in estimari_ and la >= estimari_[ident][0]:
+                rezultate[ident] = e["valori"] if e.get("rezultat") in REUSITE else {}
+    return [(la, profil, esti, rezultate.get(ident))
+            for ident, (la, profil, esti) in sorted(estimari_.items(), key=lambda p: p[1][0])]
+
+
+def abatere_masurata(perechi, marime, ultimele=20):
+    """Abaterea semnată (real − estimat) pe ultimele estimări comparate ale unei mărimi.
+
+    Estimatul este mediana sau, fără ea, mijlocul intervalului. De la PRAG_MEDIANA
+    exemple publicăm mediana abaterilor; sub prag, doar intervalul lor."""
+    diferente = []
+    for _, _, esti, valori in perechi:
+        e = esti.get(marime) if isinstance(esti, dict) else None
+        limite = e.get("interval") if isinstance(e, dict) else None
+        real = numar((valori or {}).get(marime))
+        if real is None or not isinstance(limite, list) or len(limite) != 2:
+            continue
+        mic, mare = (numar(v) for v in limite)
+        if mic is None or mare is None or mic > mare:
+            continue
+        punct = numar(e.get("mediana"))
+        diferente.append((real - (punct if punct is not None else (mic + mare) / 2), mic <= real <= mare))
+    diferente = diferente[-ultimele:]
+    valori = [d for d, _ in diferente]
+    return {
+        "n": len(valori), "in_interval": sum(i for _, i in diferente),
+        "abatere": median(valori) if len(valori) >= PRAG_MEDIANA else None,
+        "interval": [min(valori), max(valori)] if valori and len(valori) < PRAG_MEDIANA else None,
+    }
+
+
+def abateri_pe_grupe(cale, acum):
+    """Abaterile măsurate pe felul lucrării, pe agent și pe toată coada, pe fiecare mărime."""
+    perechi = perechi_jurnal(cale, acum)
+    feluri, agenti = defaultdict(list), defaultdict(list)
+    for p in perechi:
+        feluri[camp(p[1].get("fel")) or ""].append(p)
+        if camp(p[1].get("lucrator")):
+            agenti[p[1]["lucrator"]].append(p)
+
+    def pe_marimi(lista):
+        return {k: abatere_masurata(lista, k) for k in MARIMI}
+
+    return {"fel": {f: pe_marimi(l) for f, l in feluri.items()},
+            "agent": {a: pe_marimi(l) for a, l in agenti.items()},
+            "toate": pe_marimi(perechi)}
 
 
 def raport(rulari, cote, lucrari, acum, jurnal=None):

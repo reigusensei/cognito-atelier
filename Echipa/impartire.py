@@ -1,4 +1,7 @@
-"""Repartizare consultativă, fără porniri și fără scrieri.
+"""Repartizarea lucrărilor între agenți, fără porniri și fără scrieri în modul.
+
+Dirijorul (sarcina 253) pornește singur lucrarea cu `Eligibili:` la alegerea
+cu starea „atribuita”; „de_confirmat” și „asteapta” rămân la „De decis”.
 
 imparte primește lucrările în ordinea propusă, cotele ca liste de ferestre
 pe agent și estimările estimeaza(...) pe opțiune. Timpurile sunt secunde Unix,
@@ -267,7 +270,7 @@ def citeste_cote(cale):
             cheie = estimari.camp(f.get("cheie")) if isinstance(f, dict) else None
             if not cheie:
                 continue
-            reset = estimari.reset_citire(f, la)
+            reset = estimari.reset_citire(f, la, estimari.ORIZONT_TEXT.get(cheie))
             lista[cheie] = Fereastra(cheie, estimari.numar(f.get("ramas")), reset, estimari.camp(f.get("grup")))
         citiri[agent][la] = list(lista.values())
     return {agent: sorted(pe_momente.items()) for agent, pe_momente in citiri.items()}

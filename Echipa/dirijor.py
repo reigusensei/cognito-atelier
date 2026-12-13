@@ -2036,7 +2036,9 @@ def cale_codexbar():
     return shutil.which("codexbar") or (str(CODEXBAR_APP) if os.access(CODEXBAR_APP, os.X_OK) else None)
 
 
-def cota_fereastra_codexbar(cadru):
+def cota_fereastra_codexbar(cadru, citita=None, orizont=None):
+    """Fereastra {ramas, reset}. Fără `resetsAt`, resetul se citește din `resetDescription`, în fusul scris
+    acolo, față de ora citirii (sarcina 253); un text de necitit lasă resetul necunoscut."""
     if not isinstance(cadru, dict) or cadru.get("usageKnown") is False:
         return None
     w = cadru["window"] if isinstance(cadru.get("window"), dict) else cadru
@@ -2051,19 +2053,23 @@ def cota_fereastra_codexbar(cadru):
     reset = estimari.moment(w.get("resetsAt"))
     if reset is None:
         reset = estimari.moment(cadru.get("resetsAt"))
-    f = {"ramas": max(0.0, min(100.0, ramas)), "reset": reset}
     text = estimari.camp(w.get("resetDescription")) or estimari.camp(cadru.get("resetDescription"))
     if reset is None and text:
+        minute = estimari.numar(w.get("windowMinutes"))
+        reset = estimari.reset_din_text(text, citita or time.time(), minute * 60 if minute else orizont)
+    f = {"ramas": max(0.0, min(100.0, ramas)), "reset": reset}
+    if estimari.moment(w.get("resetsAt")) is None and estimari.moment(cadru.get("resetsAt")) is None and text:
         f["resetDescription"] = text
     return f
 
 
-def ferestre_codexbar(usage):
+def ferestre_codexbar(usage, citita=None):
     """Fereastra de sesiune (≤ o zi) și cea săptămânală din `usage` (primary, secondary, tertiary)."""
     gasite = {}
     for pozitie, cheie in enumerate(("primary", "secondary", "tertiary")):
         cadru = usage.get(cheie)
-        f = cota_fereastra_codexbar(cadru)
+        orizont = estimari.ORIZONT_TEXT.get(("sesiune", "saptamana", None)[pozitie])
+        f = cota_fereastra_codexbar(cadru, citita, orizont)
         if f is None:
             continue
         w = cadru["window"] if isinstance(cadru.get("window"), dict) else cadru
@@ -2077,7 +2083,7 @@ def ferestre_codexbar(usage):
     return gasite
 
 
-def modele_codexbar(agent, usage):
+def modele_codexbar(agent, usage, citita=None):
     extra = usage.get("extraRateWindows")
     if not isinstance(extra, list):
         return {}
@@ -2096,7 +2102,7 @@ def modele_codexbar(agent, usage):
                                                   titlu, re.I)
             nume = scoped[1] if scoped else only[1] if only else "gpt-5.3-codex-spark" if spark else None
         cheie = cheie_model_limita(agent, nume)
-        f = cota_fereastra_codexbar(cadru)
+        f = cota_fereastra_codexbar(cadru, citita)
         if cheie and f:
             modele.setdefault(cheie, []).append(f)
     return modele
@@ -2125,11 +2131,11 @@ def cote_codexbar():
             if not x:
                 continue
             usage = x.get("usage") if isinstance(x.get("usage"), dict) else {}
-            ferestre = ferestre_codexbar(usage)
-            modele = modele_codexbar(agent, usage)
+            citita = estimari.moment(usage.get("updatedAt")) or time.time()
+            ferestre = ferestre_codexbar(usage, citita)
+            modele = modele_codexbar(agent, usage, citita)
             if ferestre or modele:
-                rezultat[agent] = cota("CodexBar", citita=estimari.moment(usage.get("updatedAt")),
-                                       modele=modele, **ferestre)
+                rezultat[agent] = cota("CodexBar", citita=citita, modele=modele, **ferestre)
                 break
             eroare = x.get("error", {}).get("message") if isinstance(x.get("error"), dict) else None
             erori.append(" ".join(str(eroare or x.get("diagnostic") or "fără date de cotă").split())[:160].rstrip("."))
@@ -3678,6 +3684,10 @@ class Dirijor:
         """Pune în coadă sarcinile fără rezultat publicat care pot porni acum. Întoarce numerele puse."""
         if (self.echipa / "PAUZA").is_file() or (automat and not (self.stari / "automat").exists()):
             return []
+        try:
+            self.atribuie_automat()
+        except (OSError, ValueError, KeyError, Pauza) as e:     # fără alegere, lucrarea așteaptă confirmarea
+            print(f"Dirijor: alegerea automată a agentului nu s-a făcut: {e}", file=sys.stderr, flush=True)
         # Sarcina 131: întâi joburile rămase în Pueue care ar porni doar ca să se amâne (după o amânare veche,
         # o reordonare); scoase, sarcinile lor se pun din nou mai jos, după joburile de acum ale dependențelor.
         self.scoate_joburi_moarte()
@@ -5225,6 +5235,61 @@ class Dirijor:
             if not autori or None in autori or not furnizor or furnizor in autori:
                 raise ValueError(f"Agentul ales pentru sarcina {s.nr} nu este confirmat ca independent de "
                                  f"furnizorii sarcinii {s.verifica}.")
+
+    def atribuie_automat(self, acum=None):
+        """Sarcina 253: lucrarea din coadă cu `Eligibili:` pornește la agentul ales de `impartire` (cota care
+        expiră prima, apoi bugetul orar al ferestrei celei mai strânse), fără confirmarea lui Octopus, când
+        estimarea există și încape în cotă. Altfel rămâne la „De decis”, ca propunere. Cere tabloul verificat
+        de cel mult 30 de minute (cotele și lucrările care rulează). Întoarce numerele atribuite."""
+        if not any(s.fisier.parent == self.coada for s in self.sarcini_de_atribuit()):
+            return []
+        acum = time.time() if acum is None else acum
+        alese = []
+        with lacat(self.stari / "coada.lock"):
+            self.verifica_pauza()
+            candidati = self.sarcini_de_atribuit()
+            try:
+                date = obiect_sigur((self.stari / "tablou.json").read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                return []
+            actualizat = estimari.moment(date.get("actualizat"))
+            if (actualizat is None or not 0 <= acum - actualizat <= impartire.VECHIME_MAXIMA
+                    or not (date.get("coada") or {}).get("verificata")):
+                return []
+            fise = self.sfat_panou(date, acum, candidati)["atribuiri"]
+            rulari = None
+            for s in candidati:
+                fisa = fise.get(s.fisier.stem)
+                if (s.fisier.parent != self.coada or not fisa or fisa.get("stare") != "atribuita"
+                        or fisa.get("propus") not in fisa.get("eligibili", ())):
+                    continue
+                st = self.citeste_stare(s.nr)
+                if st.get("faza") or st.get("incercari") or st.get("atribuire") or st.get("stare_stricata"):
+                    continue
+                agent = fisa["propus"]
+                tinte = s.verifica or (estimari.tinte_verificare(s.fisier.stem) if s.fel == "cod" else "")
+                if tinte:
+                    # Verificarea merge doar la alt furnizor decât autorii cunoscuți ai lucrării verificate.
+                    if rulari is None:
+                        rulari, _ = self.date_estimari(acum)
+                    autori = set()
+                    for tinta in filter(None, tinte.split(",")):
+                        autori.update(self.autorii_verificati(tinta, impartire.furnizori_lucrari(rulari, acum))
+                                      or (None,))
+                    optiune = next(o for o in s.optiuni_agent if o.lucrator == agent)
+                    furnizor, _ = impartire.furnizor_si_grup(agent, self.profil_atribuire(optiune).model)
+                    if not autori or None in autori or not furnizor or furnizor in autori:
+                        continue
+                motiv = fisa["motiv"].replace("Propun ", "Am ales ", 1)
+                st["atribuire"] = {
+                    "agent": agent, "motiv": motiv, "la": acum, "fisier": s.fisier.name, "verifica": s.verifica,
+                    "propus": agent, "motiv_propunere": fisa["motiv"], "intervale": fisa["intervale"],
+                    "automat": True,
+                }
+                self.salveaza(s.nr, st)
+                alese.append(s.nr)
+                print(f"Sarcina {s.nr}: {motiv}", flush=True)
+        return alese
 
     def confirma_agent(self, nr, agent, motiv=""):
         self.verifica_pauza()
@@ -8487,7 +8552,7 @@ class Dirijor:
             fa, fb = a.get(cheie), b.get(cheie)
             if not (isinstance(fa, dict) and isinstance(fb, dict)):
                 continue
-            reset = estimari.reset_citire(fa, a["citita"])
+            reset = estimari.reset_citire(fa, a["citita"], estimari.ORIZONT_TEXT.get(cheie))
             if reset is not None and reset <= b["citita"]:
                 continue                                  # fereastra s-a golit între citiri: nu se poate compara
             scadere = fa["ramas"] - fb["ramas"]
@@ -8551,6 +8616,10 @@ class Dirijor:
                 Path(stare["log"]).stem, la, profil, estimari.estimeaza(rulari, profil, la))
             cale = self.stari / ESTIMARI_ISTORIC
             with lacat(self.stari / "estimari.lock"):
+                # O singură estimare pe încercare, și după o reluare a pornirii (sarcina 253).
+                if any(e.get("v") == 1 and e.get("tip") == "estimare" and e.get("id") == eveniment["id"]
+                       for e in estimari.obiecte_jsonl(cale)):
+                    return
                 self.adauga_evenimente_estimari(cale, [eveniment])
         except (OSError, ValueError) as e:
             print(f"Dirijor: estimarea de pornire nu s-a scris: {e}", file=sys.stderr)
@@ -8610,9 +8679,37 @@ class Dirijor:
     def sfaturi_atribuire(self, date, candidati):
         return self.sfat_panou(date, time.time(), candidati)["atribuiri"]
 
+    @staticmethod
+    def progres_lucrare(inceput, estimare, acum, abatere=None):
+        """Sarcina 253: timpul scurs față de durata estimată la pornire, pentru bara din panou. Cu mediană,
+        procentul e față de ea; fără mediană (sub cinci exemple), față de capetele intervalului."""
+        scurs = max(0.0, (acum - inceput) / 60)
+        limite = impartire.interval(estimare)
+        rezultat = {"eticheta": "estimat", "scurs_min": scurs, "interval": list(limite) if limite else None,
+                    "mediana": None, "procent": None, "procent_interval": None, "peste_min": None,
+                    "abatere": abatere}
+        if not limite:
+            return rezultat
+        mic, mare = limite
+        mediana = estimari.numar((estimare or {}).get("mediana"))
+        tinta = mediana if mediana is not None else mare
+        def cat(din):
+            return 100.0 if din <= 0 else min(100.0, 100 * scurs / din)
+        rezultat.update(mediana=mediana, procent=cat(tinta))
+        if mediana is None:
+            rezultat["procent_interval"] = [cat(mare), cat(mic)]
+        if scurs > tinta:
+            rezultat["peste_min"] = scurs - tinta
+        return rezultat
+
     def sfat_panou(self, date, acum, candidati=()):
         rulari, cote = self.date_estimari(acum)
         abateri = estimari.abateri_jurnal(self.stari / ESTIMARI_ISTORIC, acum)
+        grupe = estimari.abateri_pe_grupe(self.stari / ESTIMARI_ISTORIC, acum)
+        la_pornire = {}
+        for e in estimari.obiecte_jsonl(self.stari / ESTIMARI_ISTORIC):
+            if e.get("v") == 1 and e.get("tip") == "estimare" and isinstance(e.get("estimari"), dict):
+                la_pornire.setdefault(e.get("id"), e["estimari"])
         proiectii, lucrari, repartitie = {}, {}, []
         coada = date.get("coada") or {}
         joburi = coada.get("joburi") or []
@@ -8630,6 +8727,8 @@ class Dirijor:
                 istoric[curenta.la] = curenta
             if istoric:
                 proiectii[agent] = estimari.proiecteaza_agent([istoric[la] for la in sorted(istoric)], acum)
+                for f, p in proiectii[agent].items():
+                    p["abatere"] = grupe["agent"].get(agent, {}).get(f)
         autori = impartire.furnizori_lucrari(rulari, acum)
         for job in sorted(joburi, key=lambda j: (j["stare"] != "Running", j["id"])):
             stare = job["stare"]
@@ -8650,7 +8749,19 @@ class Dirijor:
             inceput = estimari.numar(st.get("inceput")) if activ else None
             trecute = max(0, (acum - inceput) / 60) if inceput is not None else 0
             profil = self.profil_estimare(s, st if activ else None) if s else estimari.Profil(None, None, None, None)
-            lucrari[eticheta] = {"estimari": estimari.estimeaza(rulari, profil, acum, trecute), "in_lucru": activ}
+            lucrari[eticheta] = {"estimari": estimari.estimeaza(rulari, profil, acum, trecute), "in_lucru": activ,
+                                 "agent": profil.lucrator,
+                                 "abateri": grupe["fel"].get(profil.fel or "", {})}
+            if activ and s:
+                pornire = la_pornire.get(Path(estimari.camp(st.get("log")) or "-").stem)
+                if pornire is None:
+                    pornire = estimari.estimeaza(rulari, profil, inceput)
+                lucrari[eticheta]["progres"] = self.progres_lucrare(
+                    inceput, pornire.get("minute"), acum, lucrari[eticheta]["abateri"].get("minute"))
+            atribuire = st.get("atribuire")
+            if isinstance(atribuire, dict) and atribuire.get("agent") and st.get("faza") != "publicat":
+                lucrari[eticheta]["alegere"] = {"agent": atribuire["agent"], "motiv": atribuire.get("motiv"),
+                                                "automat": bool(atribuire.get("automat"))}
             if not activ and s and s.tip == "comparatie":
                 lucrari[eticheta]["optiuni"] = {
                     f"{impartire.nume(agent)} · {model or MODEL_IMPLICIT} · {efort}":
@@ -8697,6 +8808,7 @@ class Dirijor:
             if lucrare.cere_confirmare:
                 atribuiri[lucrare.sarcina] = {
                     "propus": alegere.agent, "motiv": alegere.motiv, "eligibili": [o.agent for o in optiuni],
+                    "stare": alegere.stare,
                     "intervale": {o.agent: {cheie: o.estimari[cheie]["interval"]
                                            for cheie in ("minute", "sesiune", "saptamana")} for o in optiuni},
                 }
@@ -8707,7 +8819,32 @@ class Dirijor:
                     fisa["optiuni"] = {impartire.nume(o.agent): o.estimari for o in optiuni
                                         if alegere.agent in (None, o.agent)}
         return {"agenti": proiectii, "lucrari": lucrari, "abateri": abateri, "atribuiri": atribuiri,
+                "coada": self.sfarsitul_cozii(lucrari, acum, grupe["toate"]["minute"]),
                 "marimi": estimari.MARIMI, "stari_cota": estimari.STARI_COTA}
+
+    @staticmethod
+    def sfarsitul_cozii(lucrari, acum, abatere):
+        """Sarcina 253: când se termină ce rulează și ce e la rând, cu agenții în paralel și lucrările fiecăruia
+        una după alta, fără pauze, limite sau așteptarea dependențelor. Fără estimare, sfârșitul e „cel puțin”."""
+        benzi, fara_estimare, fara_agent = {}, [], []
+        for eticheta, fisa in lucrari.items():
+            agent = fisa.get("agent")
+            if not agent:
+                fara_agent.append(eticheta)
+                continue
+            limite = impartire.interval((fisa.get("estimari") or {}).get("minute"))
+            if limite is None:
+                fara_estimare.append(eticheta)
+                continue
+            banda = benzi.setdefault(agent, [0.0, 0.0])
+            banda[0] += limite[0]
+            banda[1] += limite[1]
+        sfarsit = None
+        if benzi:
+            sfarsit = [acum + 60 * max(b[0] for b in benzi.values()), acum + 60 * max(b[1] for b in benzi.values())]
+        return {"sfarsit": sfarsit, "lucrari": len(lucrari), "fara_estimare": fara_estimare,
+                "fara_agent": fara_agent, "abatere": abatere,
+                "pe_agent": {a: [acum + 60 * b[0], acum + 60 * b[1]] for a, b in benzi.items()}}
 
     def consum_pe_modele(self, zile=7, acum=None):
         """Din Consum.tsv, pe lucrător și model, pe ultimele `zile` zile: rulări, tokeni, tokeni în afara cache-ului,
@@ -9059,6 +9196,19 @@ class Dirijor:
             return
         self.noteaza_asteptarea(nr, self.motiv_la_rand(s, grup, tasks))
 
+    def rezumat_alegeri(self):
+        """Sarcina 253: agentul ales pentru lucrările cu `Eligibili:` încă nepublicate, cu motivul, în cuvinte."""
+        randuri = []
+        for nr in self.numere_coada():
+            st = self.citeste_stare(nr)
+            alegere = st.get("atribuire")
+            if not isinstance(alegere, dict) or not alegere.get("agent") or st.get("faza") == "publicat":
+                continue
+            cine = "dirijorul" if alegere.get("automat") else "Octopus"
+            randuri.append(f"- `{self.eticheta(nr)}` merge la {impartire.nume(alegere['agent'])} "
+                           f"(ales de {cine}): {alegere.get('motiv') or 'fără motiv scris'}")
+        return ["", "**Agentul ales pentru lucrările cu mai mulți eligibili**", "", *randuri, ""] if randuri else []
+
     def rezumat_asteptari(self, acum):
         """Rândurile din Stare.md cu lucrările care așteaptă acum să pornească: de cât timp și de ce."""
         try:
@@ -9207,6 +9357,7 @@ class Dirijor:
                     ) + ".")
         randuri[:0] = ["# Stare Cognito", "", *self.de_decis(pueue=date_pueue if pueue_viu else None), ""]
         randuri += self.rezumat_asteptari(acum.timestamp())
+        randuri += self.rezumat_alegeri()
         tsv = self.echipa / "Consum.tsv"
         tokeni = Counter()
         necunoscut = total = 0

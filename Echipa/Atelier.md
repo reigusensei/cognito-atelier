@@ -125,10 +125,27 @@ de mai sus și Andrei aprobă, setează `COGNITO_JURNAL_AUTOMAT=1` în mediul di
 și repornește-o. Va încerca rotirea pe zile, când coada și jurnalul sunt libere. Pentru oprire,
 scoate variabila din mediul de pornire și repornește veghea. Rotirea la cerere rămâne în panou.
 
+### Împărțirea și estimările
+
+O lucrare din coadă cu `Eligibili:` pornește singură la agentul ales de `impartire.py`, când estimarea
+există și încape în cotă. Fără estimare sau fără loc în cotă, propunerea rămâne la „De decis”, pentru
+`confirma-agent`. O verificare (`Verifică:`) merge numai la alt furnizor decât autorul cunoscut.
+Alegerea și motivul apar în `Stare.md` și în panou. Dirijorul alege doar cu tabloul cozii verificat
+și mai nou de 30 de minute.
+
+La fiecare pornire, dirijorul scrie o estimare în `Coada/stare/estimari.jsonl`; la final scrie
+rezultatul. Panoul arată durata rămasă, cota, ora de 0% în ritmul de acum, sfârșitul cozii și bara de
+progres. Abaterea vine din ultimele 20 de estimări măsurate. Sub cinci exemple, apare ca interval.
+
 ### Probe
 
+Dirijorul din atelier refuză dosarele de probă. Rulează suita dintr-o copie a lui `Echipa/`, fără
+`Coada/`, cu `COGNITO_ROOT` spre un dosar de probă:
+
 ```sh
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s Echipa -v
+P=$(mktemp -d) && mkdir "$P/cognito" && rsync -a --exclude Coada --exclude Imagini --exclude __pycache__ Echipa "$P/"
+(cd "$P" && COGNITO_ROOT="$P/cognito" PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s Echipa -v)
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest Echipa.test_estimari Echipa.test_impartire
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s Sistem -v
 ```
 
