@@ -12,7 +12,7 @@ Nicio unealtă nu rulează comenzi libere și nu atinge Sistem/.
 Legătura stdio oferă doar `stare`, `sarcina` și `jurnal`. Puntea pentru Octopus (Claude Desktop) și panoul
 pentru Andrei au și acțiunile. Configurările și pașii de schimbare sunt în Echipa/Atelier.md.
 
-    COGNITO_ROOT=$HOME/Desktop/Medicina/Cognito python3 $HOME/Desktop/Medicina/Atelier/Echipa/mcp_cognito.py [--dosar CALE_COGNITO] [--doar-citire]
+    COGNITO_ROOT=$HOME/Desktop/Medicina/Cognito python3 -B $HOME/Desktop/Medicina/Atelier/Echipa/mcp_cognito.py [--dosar CALE_COGNITO] [--doar-citire]
 
 Versiunea de protocol: se întoarce cea cerută de client dacă e una din VERSIUNI, altfel 2025-11-25. Claude Code
 2.1.345 sondează întâi cu `server/discover` (revizia 2026-07-28); la „metodă necunoscută” trece pe `initialize`.

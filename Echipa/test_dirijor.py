@@ -8,6 +8,7 @@ from datetime import datetime
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import shutil
@@ -50,7 +51,7 @@ calls = Path("apeluri") if verificare else observatii / "apeluri"
 intrare = sys.stdin.read() if verificare and args[-1] != "Răspunsul" else ""
 with calls.open("a") as f:
     f.write(json.dumps(args) + "\n")
-limited = mode in ("ora", "fara_ora") and len(calls.read_text().splitlines()) == 1
+limited = mode in ("ora", "fara_ora", "429") and len(calls.read_text().splitlines()) == 1
 if not verificare and os.environ.get("COGNITO_PROBA_LUCRU"):
     # Ce „lucrează” agentul în probă (sarcina 58: schimbă fișiere în depozitul aplicației).
     exec(Path(os.environ["COGNITO_PROBA_LUCRU"]).read_text())
@@ -178,6 +179,12 @@ if verificare:
         emit(type="turn.completed", usage={"input_tokens": 30, "output_tokens": 10})
 elif worker == "codex":
     emit(type="thread.started", thread_id="sesiune-codex")
+    if limited and mode == "429":
+        # Codex, 12.12, 18:27: supraîncărcare la OpenAI, cu cota contului departe de limită.
+        emit(type="error", message="exceeded retry limit, last status: 429 Too Many Requests")
+        emit(type="turn.failed", error={"message": "exceeded retry limit, last status: 429 Too Many Requests"},
+             usage={"input_tokens": 2, "output_tokens": 0})
+        sys.exit(1)
     if limited:
         reason = "Usage limit; try again at 23:59" if mode == "ora" else "Usage limit"
         emit(type="turn.failed", error={"message": reason}, usage={"input_tokens": 2, "output_tokens": 0})
@@ -1545,6 +1552,65 @@ else:
         with patch.object(dirijor.time, "time", return_value=acum + 3601):
             self.assertEqual(self.d.gata_de_pornire()[0], ["1", "2"])
 
+    def test_255_429_e_supraincarcare_trecatoare_nu_limita_contului(self):
+        from dirijor import citeste_log
+        log = self.dosar / "429.jsonl"
+        for text in ("exceeded retry limit, last status: 429 Too Many Requests", "429 Too Many Requests",
+                     "stream error: exceeded retry limit", "unexpected status: 429"):
+            with self.subTest(text=text):
+                log.write_text(json.dumps({"type": "error", "message": text}) + "\n")
+                citit = citeste_log(log, "codex")
+                self.assertEqual((citit["limita"], citit["supraincarcare"]), (text, True))
+        # Limita contului rămâne limită, și când vine cu 429; un răspuns reușit după reîncercări le șterge pe amândouă.
+        for text in ("Usage limit reached; try again at 23:59 (HTTP 429 Too Many Requests)", "HTTP 429", "Usage limit"):
+            with self.subTest(text=text):
+                log.write_text(json.dumps({"type": "error", "message": text}) + "\n")
+                self.assertEqual(citeste_log(log, "codex")["supraincarcare"], False)
+                self.assertTrue(citeste_log(log, "codex")["limita"])
+        log.write_text("\n".join(json.dumps(e) for e in (
+            {"type": "error", "message": "exceeded retry limit, last status: 429 Too Many Requests"},
+            {"type": "turn.failed", "error": {"message": "You've hit your usage limit. Try again at 23:59."}})) + "\n")
+        self.assertEqual(citeste_log(log, "codex")["supraincarcare"], False)
+        log.write_text("\n".join(json.dumps(e) for e in (
+            {"type": "error", "message": "429 Too Many Requests"},
+            {"type": "item.completed", "item": {"type": "agent_message", "text": "REZULTAT: făcut"}},
+            {"type": "turn.completed"})) + "\n")
+        self.assertEqual((citeste_log(log, "codex")["limita"], citeste_log(log, "codex")["supraincarcare"]),
+                         ("", False))
+        self.assertEqual([dirijor.pauza_supraincarcare([{"supraincarcare": True}] * n) for n in (1, 2, 9)],
+                         [300, 600, 1800])
+        self.assertEqual(dirijor.pauza_supraincarcare([{"supraincarcare": True}, {"rezultat": "produs"}]), 300)
+
+    def test_255_supraincarcarea_se_reia_dupa_minute_fara_de_decis_si_fara_limita(self):
+        os.environ["COGNITO_PROBA"] = "429"
+        self.sarcina("1", "codex")
+        self.sarcina("2", "codex")
+        with patch.object(self.d, "stare"):
+            inainte = time.time()
+            self.assertEqual(self.d.ruleaza("1", amana=True), 0)
+            stare = self.d.citeste_stare("1")
+            self.assertEqual(stare["faza"], "limita")
+            self.assertTrue(stare["supraincarcare"])
+            self.assertTrue(stare["incercari"][-1]["supraincarcare"])
+            self.assertGreaterEqual(stare["reluare"], inainte + dirijor.SUPRAINCARCARE_PAUZA)
+            self.assertLess(stare["reluare"], time.time() + dirijor.SUPRAINCARCARE_PAUZA + 1)
+            self.assertEqual(stare["sesiune"], "sesiune-codex")
+            self.assertNotIn("codex", self.d.limite())                     # nu e limita contului
+            self.assertFalse(any("1-proba" in x for x in self.d.de_decis()))
+            self.assertEqual(self.d.ruleaza("1", amana=True), 0)            # tot amânată, fără apel nou
+            self.assertEqual(len(self.apeluri()), 1)
+            self.assertIn("supraîncărcat", self.d.citeste_stare("1")["amanare"])
+            self.assertEqual(self.d.ruleaza("2", amana=True), 0)            # același agent: lucrează
+            self.assertEqual(self.d.citeste_stare("2")["faza"], "publicat")
+            with patch.object(dirijor.time, "time", return_value=stare["reluare"] + 1):
+                self.assertIn("1", self.d.gata_de_pornire()[0])
+            stare.update(reluare=time.time() - 1)
+            self.d.salveaza("1", stare)
+            self.assertEqual(self.d.ruleaza("1", amana=True), 0)            # reluată în aceeași sesiune
+            self.assertIn("sesiune-codex", self.apeluri()[2])
+            self.assertEqual(self.d.citeste_stare("1")["faza"], "publicat")
+            self.assertNotIn("supraincarcare", self.d.citeste_stare("1"))
+
     def test_limita_unui_agent_nu_opreste_ceilalti(self):
         os.environ["COGNITO_PROBA"] = "ora"
         self.sarcina("1", "codex")
@@ -2173,7 +2239,7 @@ else:
             self.assertFalse((self.d.marcaj("1").parent / "rezultat.md").exists())
             decis = "\n".join(self.d.de_decis())
             self.assertIn("Construirea lui Tyto nou a picat (cod 3)", decis)
-            self.assertIn("Se reia doar construirea cu `python3 Echipa/dirijor.py reia 1`", decis)
+            self.assertIn("Se reia doar construirea cu `COGNITO_ROOT=$HOME/Desktop/Medicina/Cognito python3 $HOME/Desktop/Medicina/Atelier/Echipa/dirijor.py reia 1`", decis)
             (self.d.stari / "automat").touch()
             with patch.object(self.d, "adauga") as adauga:
                 self.assertEqual(self.d.planifica(), [])           # nici 2, care depinde de ea
@@ -5294,7 +5360,7 @@ dirijor.Dirijor(Path(sys.argv[1])).roteste_jurnalul(dirijor.datetime(2026, 12, 9
 """
             a_doua = self.NOUA.replace("raportul scris la rotire", "scris pe descriptor după SIGKILL")
             r = subprocess.run([sys.executable, "-B", "-c", program, str(self.dosar), self.NOUA],
-                               cwd=Path(dirijor.__file__).parent, capture_output=True, timeout=30)
+                               cwd=Path(dirijor.SCRIPT).parent, capture_output=True, timeout=30)
             self.assertEqual(-signal.SIGKILL, r.returncode, r.stderr)
             vechi.write(("\n" + a_doua).encode())
             os.fsync(vechi.fileno())
@@ -5316,7 +5382,7 @@ dirijor.Dirijor(Path(sys.argv[1])).adauga_raport(sys.argv[2])
 
         def scrie_in_timpul_rotirii():
             r = subprocess.Popen([sys.executable, "-B", "-c", program, str(self.dosar), self.NOUA],
-                                 cwd=Path(dirijor.__file__).parent, stdout=subprocess.PIPE,
+                                 cwd=Path(dirijor.SCRIPT).parent, stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE, text=True)
             procese.append(r)
             self.addCleanup(r.__exit__, None, None, None)
@@ -5356,7 +5422,7 @@ DirijorIntrerupt(Path(sys.argv[1])).adauga_raport(sys.argv[2])
             with self.subTest(octeti=octeti):
                 raport = self.NOUA.replace("raportul scris la rotire", f"oprire după {octeti} octeți")
                 r = subprocess.run([sys.executable, "-B", "-c", program, str(self.dosar), raport, str(octeti)],
-                                   cwd=Path(dirijor.__file__).parent, capture_output=True, timeout=30)
+                                   cwd=Path(dirijor.SCRIPT).parent, capture_output=True, timeout=30)
                 self.assertEqual(-signal.SIGKILL, r.returncode, r.stderr)
                 self.d.roteste_la_veghe(self.ACUM)
                 self.d.roteste_la_veghe(self.ACUM)
@@ -5595,6 +5661,38 @@ DirijorIntrerupt(Path(sys.argv[1])).adauga_raport(sys.argv[2])
             self.assertTrue(t.is_alive())
         t.join(5)
         self.assertFalse(t.is_alive())
+
+
+class ProbeNotaAgentului(unittest.TestCase):
+    def test_255_comanda_raportului_din_nota_merge_si_rulata_de_mana(self):
+        """Comanda `adauga-raport` din nota agentului își poartă COGNITO_ROOT: merge și dintr-un shell fără mediul
+        dirijorului, iar raportul ajunge în jurnalul atelierului, nu în Echipa veche."""
+        tmp = tempfile.TemporaryDirectory(prefix="cognito-255-", dir="/tmp")
+        self.addCleanup(tmp.cleanup)
+        radacina = Path(tmp.name).resolve()
+        atelier, cognito = radacina / "Atelier Probă", radacina / "Cognito Probă"   # cu spațiu: citarea contează
+        echipa, veche = atelier / "Echipa", cognito / "Echipa"
+        (echipa / "Coada").mkdir(parents=True)
+        (veche / "Coada").mkdir(parents=True)
+        (atelier / dirijor.MARCAJ_ATELIER).write_text("Atelierul Cognito (probă).\n")
+        for nume in ("dirijor.py", "estimari.py", "impartire.py", "modele.json"):
+            shutil.copyfile(ECHIPA_SURSA / nume, echipa / nume)
+        (echipa / "Jurnal.md").write_text("# Jurnalul atelierului\n")
+        (veche / "Jurnal.md").write_text("# Jurnalul vechi\n")
+        jurnal_vechi = (veche / "Jurnal.md").read_bytes()
+        with patch.object(dirijor, "SCRIPT", echipa / "dirijor.py"), \
+             patch.object(dirijor, "COGNITO_CONFIGURAT", str(cognito)), patch.object(dirijor, "COGNITO", cognito):
+            nota = dirijor.Dirijor(cognito).nota_atelier()
+        comanda = re.search(r"`([^`]*adauga-raport)`", nota)[1]
+        self.assertTrue(comanda.startswith(f"COGNITO_ROOT={shlex.quote(str(cognito))} "), comanda)
+        mediu = {k: v for k, v in os.environ.items() if k not in (dirijor.VAR_COGNITO, dirijor.VAR_ECHIPA)}
+        mediu["PYTHONDONTWRITEBYTECODE"] = "1"
+        raport = "## 2026-12-13 14:00 — Claude → Claude (Octopus): sarcina 255\n\nProbă 255, de mână.\n"
+        r = subprocess.run(["/bin/sh", "-c", comanda], input=raport, text=True, capture_output=True,
+                           cwd=radacina, env=mediu, timeout=60)
+        self.assertEqual(0, r.returncode, r.stderr)
+        self.assertIn("Probă 255, de mână.", (echipa / "Jurnal.md").read_text())
+        self.assertEqual(jurnal_vechi, (veche / "Jurnal.md").read_bytes())
 
 
 class ProbeOra(unittest.TestCase):

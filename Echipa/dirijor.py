@@ -54,10 +54,17 @@ if not os.path.lexists(SCRIPT.with_name(MARCAJ_MUTARE)):
         import impartire
 
 NUMAR = re.compile(r"[0-9]+[a-z]?")
-LIMITA = re.compile(
-    r"usage limit|rate.limit(?:ed| exceeded)?|quota (?:has been )?exceeded|"
-    r"try again at|hit your (?:[\w-]+ )?limit|(?:HTTP |status(?: code)? )429\b", re.I
-)
+LIMITA_CONT = re.compile(
+    r"usage limit|rate.limit(?:ed| exceeded)?|quota (?:has been )?exceeded|try again at|hit your (?:[\w-]+ )?limit",
+    re.I)
+LIMITA = re.compile(LIMITA_CONT.pattern + r"|(?:HTTP |status(?: code)? )429\b", re.I)
+# Sarcina 255: supraîncărcarea trecătoare a furnizorului (Codex, 12.12: „exceeded retry limit, last status: 429 Too
+# Many Requests”, cu cota la 63%), nu limita contului. Se reia singură după câteva minute (pauza crește la fiecare
+# încercare la rând, până la SUPRAINCARCARE_MAX), fără „De decis” și fără așteptarea resetului; agentul nu e
+# trecut la limită. Când textul spune și limita contului (LIMITA_CONT), rămâne limită.
+SUPRAINCARCARE = re.compile(r"too many requests|retry limit|status: ?429\b", re.I)
+SUPRAINCARCARE_PAUZA = 5 * 60
+SUPRAINCARCARE_MAX = 30 * 60
 # Rezultatul lui `claude` la limita contului (11.12, 20:42): aceste câmpuri spun limita, oricare ar fi textul.
 LIMITA_API = {"api_error_status": 429, "api_error_type": "rate_limit_error", "api_error": "usage_limit_reached"}
 ORA = re.compile(r"(?:try again at|resets? (?:at )?)[ \t]*(\d{1,2}):(\d{2})\s*(am|pm)?\s*(utc|gmt)?\b", re.I)
@@ -1527,7 +1534,8 @@ def ocoliri_rtk(mesaj):
 
 def citeste_log(cale, lucrator):
     """Evenimentul terminal al CLI certifică rezultatul, inclusiv după întrerupere."""
-    date = {"sesiune": None, "rezultat": None, "limita": "", "sfarsit": False, "structurat": None,
+    date = {"sesiune": None, "rezultat": None, "limita": "", "supraincarcare": False, "sfarsit": False,
+            "structurat": None,
             "citire_esuata": False, "apeluri": None, "model": None, **consum_tokeni({}, lucrator),
             "ocoliri_rtk": 0 if lucrator == "claude" else None}
     ture = 0
@@ -1582,8 +1590,9 @@ def citeste_log(cale, lucrator):
                     resetare = info.get("resetsAt") if isinstance(info, dict) else None
                     text = next((x for x in (e.get("result"), parametri.get("plan_limit_line"))
                                  if isinstance(x, str) and x.strip()), "")
-                    if not date["limita"] or ORA.search(text):
+                    if not date["limita"] or date["supraincarcare"] or ORA.search(text):
                         date["limita"] = text or "usage limit (" + str(e.get("api_error") or 429) + ")"
+                        date["supraincarcare"] = False
                     if type(resetare) in (int, float) and resetare > 0:
                         date["reluare"] = float(resetare)
                 if e.get("error"):
@@ -1639,8 +1648,13 @@ def citeste_log(cale, lucrator):
             if isinstance(uz, dict):
                 usage_final.update({k: v for k, v in uz.items() if type(v) is int and v >= 0})
             diagnostic = str(eroare)
-            if LIMITA.search(diagnostic) and (not date["limita"] or ORA.search(diagnostic)):
-                date["limita"] = diagnostic
+            trecator = SUPRAINCARCARE.search(diagnostic) and not LIMITA_CONT.search(diagnostic)
+            if trecator:
+                if not date["limita"]:
+                    date.update(limita=diagnostic, supraincarcare=True)
+            elif LIMITA.search(diagnostic) and (not date["limita"] or date["supraincarcare"]
+                                                or ORA.search(diagnostic)):
+                date.update(limita=diagnostic, supraincarcare=False)
     partial = Counter()
     for uz in usage_partial.values():
         partial.update({k: v for k, v in uz.items() if type(v) is int and v >= 0})
@@ -1651,7 +1665,7 @@ def citeste_log(cale, lucrator):
     # Apelurile la model: pașii cu consum propriu (agy, claude), turele (codex), altfel unul pe rezultat.
     date["apeluri"] = len(usage_partial) or ture or (1 if date["sfarsit"] or usage_final else None)
     if date.get("succes"):
-        date["limita"] = ""
+        date.update(limita="", supraincarcare=False)
         date.pop("reluare", None)
     return date
 
@@ -1995,6 +2009,21 @@ def model_limita_cli(agent, citit, model):
 def termen_limita(citit, acum):
     reset = citit.get("reluare", 0)
     return reset if acum < reset <= acum + 7 * 86400 else reluare_la(citit["limita"], acum)
+
+
+def pauza_supraincarcare(incercari):
+    """Sarcina 255: câte secunde se așteaptă după o supraîncărcare: SUPRAINCARCARE_PAUZA pentru fiecare încercare
+    supraîncărcată la rând de la sfârșitul listei (cu cea de acum), cel mult SUPRAINCARCARE_MAX."""
+    la_rand = 0
+    for x in reversed(incercari):
+        if not x.get("supraincarcare"):
+            break
+        la_rand += 1
+    return min(SUPRAINCARCARE_MAX, SUPRAINCARCARE_PAUZA * max(1, la_rand))
+
+
+def text_supraincarcare(agent, pana, acum=None):
+    return f"{agent}: furnizorul e supraîncărcat (429), reiau la {ora_scurta(pana, acum)}"
 
 
 def text_limita(agent, model, pana, acum=None):
@@ -2389,7 +2418,8 @@ class Dirijor:
                 f"`Echipa/…` din regulile comune și din sarcină (raportul din `Echipa/Jurnal.md`, coada, imaginile) "
                 f"înseamnă `{self.echipa}/…`. În `{self.radacina / 'Echipa'}` nu scrii nimic: e Echipa veche, "
                 "blocată. Adaugă raportul complet pe intrarea standard a comenzii "
-                f"`{shlex.join(self.cli)} adauga-raport`. Folosește comanda pentru jurnalul comun.\n")
+                f"`COGNITO_ROOT={shlex.quote(str(self.radacina))} {shlex.join(self.cli)} adauga-raport`. "
+                "Folosește comanda pentru jurnalul comun.\n")
 
     # --- Benzile -------------------------------------------------------------------------------
     @contextmanager
@@ -3094,7 +3124,11 @@ class Dirijor:
                 citit = citeste_log(log, agent)
                 sfarsit = log.stat().st_mtime if log.exists() else time.time()
                 chei, erori, rezultat, motiv = None, [], "neconfirmat", ""
-                if citit["limita"]:
+                if citit["limita"] and citit["supraincarcare"]:
+                    # Sarcina 255: agentul nu e trecut la limită; configurația e sărită, cu motivul ei.
+                    rezultat = "limita"
+                    motiv = f"{agent}: furnizorul e supraîncărcat (429): {citit['limita'][:200]}"
+                elif citit["limita"]:
                     rezultat = "limita"
                     reluare = termen_limita(citit, sfarsit)
                     model_limita = model_limita_cli(agent, citit, model)
@@ -7598,7 +7632,10 @@ class Dirijor:
                     if amana:
                         if stare.get("faza") in (None, "limita"):
                             stare.update(faza="limita", reluare=limita[1], model_limita=limita[0])
-                        return self.amana(nr, stare, text_limita(s.lucrator, *limita))
+                        motiv = (text_supraincarcare(s.lucrator, limita[1])
+                                 if stare.get("supraincarcare") and limita[1] == stare.get("reluare")
+                                 else text_limita(s.lucrator, *limita))
+                        return self.amana(nr, stare, motiv)
                     time.sleep(max(0, min(60, limita[1] - time.time())))
                 self.verifica_pauza()
                 if self.scrie_in_date(s) and (tyto := tyto_deschis()) is not False:
@@ -7752,10 +7789,19 @@ class Dirijor:
                 incercare["parte"] = stare.get("parte")
             if inlocuit:
                 incercare["jurnal_inlocuit"] = True
+            supraincarcat = rezultat == "limita" and citit["supraincarcare"]
+            if supraincarcat:
+                incercare["supraincarcare"] = True
             stare["incercari"].append(incercare)
             stare.update(faza=rezultat)
+            stare.pop("supraincarcare", None)
             if rezultat == "produs":
                 stare.update(rezultat=citit["rezultat"], terminat=sfarsit)
+            elif supraincarcat:
+                # Sarcina 255: reluare după câteva minute, în aceeași sesiune; agentul nu trece la limită.
+                reluare, model_limita = sfarsit + pauza_supraincarcare(stare["incercari"]), None
+                stare.update(reluare=reluare, sesiune=sesiune, model_limita=None,
+                             supraincarcare=citit["limita"][:300])
             elif rezultat == "limita":
                 reluare = termen_limita(citit, sfarsit)
                 model_limita = model_limita_cli(s.lucrator, citit, s.model)
@@ -7797,7 +7843,7 @@ class Dirijor:
                         print(stare["motiv"], flush=True)
                         return 1
                 self.sterge_limita(s.lucrator, incercare["model"])
-            elif rezultat == "limita":
+            elif rezultat == "limita" and not supraincarcat:
                 self.noteaza_limita(s.lucrator, reluare, nr, model_limita)
             self.salveaza(nr, stare)
             self.inregistreaza_consum(s, [incercare])
@@ -7810,7 +7856,9 @@ class Dirijor:
             if rezultat == "produs":
                 return self.pas_de_scriere(s, stare)
             if rezultat == "limita":
-                print(f"Limită la {s.fisier.stem}. {text_limita(s.lucrator, model_limita, reluare)}.", flush=True)
+                print(f"Supraîncărcare la {s.fisier.stem}. {text_supraincarcare(s.lucrator, reluare)}."
+                      if supraincarcat else
+                      f"Limită la {s.fisier.stem}. {text_limita(s.lucrator, model_limita, reluare)}.", flush=True)
                 self.stare()
                 if amana:
                     return 0
@@ -9344,7 +9392,9 @@ class Dirijor:
                 s = self.citeste_stare(nume.split("-", 1)[0])
                 if s.get("faza") == "limita" and faza in ("Running", "Paused"):
                     # `acum` de aici e ora fără fus; ora_scurta vrea un moment, deci compară cu acum-ul ei.
-                    faza = (text_limita(s.get("lucrator"), s["model_limita"], s["reluare"])
+                    faza = ("furnizorul e supraîncărcat (429), reia la " + ora_scurta(s["reluare"])
+                            if s.get("supraincarcare") else
+                            text_limita(s.get("lucrator"), s["model_limita"], s["reluare"])
                             if s.get("model_limita") else "limită, reia la " + ora_scurta(s["reluare"]))
                 elif s.get("faza") == "neconfirmat" and "Done" in status:
                     faza = "oprită, vezi „De decis”"
