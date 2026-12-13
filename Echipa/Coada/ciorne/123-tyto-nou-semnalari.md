@@ -1,3 +1,4 @@
+Depinde de: 122
 Lucrător: claude
 Efort: medium
 Dosar: ~/Desktop/Medicina/Cognito
