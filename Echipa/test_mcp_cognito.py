@@ -121,8 +121,9 @@ class ProbeMcp(unittest.TestCase):
         unelte = {u["name"]: u for u in self.cere("tools/list")["result"]["tools"]}
         citiri = {"stare", "sarcina", "jurnal"}
         actiuni = {"porneste_coada", "opreste_coada", "porneste_ciorna", "reia", "reia_dupa_control", "inchide",
-                   "sarcina_noua", "confirma_agent", "aproba", "opreste_sarcina", "roteste_jurnalul"}
-        self.assertEqual(citiri | actiuni, set(unelte))
+                   "sarcina_noua", "confirma_agent", "aproba", "opreste_sarcina", "roteste_jurnalul", "preia_octopus"}
+        # Sarcina 318: jurnal_scrie scrie (nu e citire), dar nu schimbă coada (nu e ACȚIUNE).
+        self.assertEqual(citiri | actiuni | {"jurnal_scrie"}, set(unelte))
         for nume, u in unelte.items():
             self.assertEqual(nume in citiri, u["annotations"]["readOnlyHint"], nume)
             self.assertEqual(nume in actiuni, u["description"].startswith("ACȚIUNE"), nume)
@@ -141,7 +142,7 @@ class ProbeMcp(unittest.TestCase):
                 self.inlocuieste(**mediu)
                 self.initializeaza()
                 unelte = self.cere("tools/list")["result"]["tools"]
-                self.assertEqual({"stare", "sarcina", "jurnal"}, {u["name"] for u in unelte})
+                self.assertEqual({"stare", "sarcina", "jurnal", "jurnal_scrie"}, {u["name"] for u in unelte})
                 self.assertTrue(self.unealta("opreste_coada")[0])
 
     def test_208_stare_nu_scrie_nici_cu_reimprospatare(self):
@@ -303,8 +304,8 @@ class ProbeMcp(unittest.TestCase):
                 r = self.initializeaza()
                 self.assertIn("doar citire", r["instructions"])
                 unelte = self.cere("tools/list")["result"]["tools"]
-                self.assertEqual({"stare", "sarcina", "jurnal"}, {u["name"] for u in unelte})
-                self.assertTrue(all(u["annotations"]["readOnlyHint"] for u in unelte))
+                self.assertEqual({"stare", "sarcina", "jurnal", "jurnal_scrie"}, {u["name"] for u in unelte})
+                self.assertTrue(all(u["annotations"]["readOnlyHint"] for u in unelte if u["name"] != "jurnal_scrie"))
                 self.assertFalse(self.unealta("sarcina", numar="8")[0])
                 self.assertFalse(self.unealta("jurnal", n=1)[0])
                 for nume, arg in cereri.items():
@@ -517,6 +518,114 @@ class ProbeCiorna(unittest.TestCase):
         self.assertTrue(self.scrie()["ok"])
         self.assertTrue((self.coada / "ciorne/70-proba.md").is_file())
 
+
+
+class ProbeComunicare(unittest.TestCase):
+    """Sarcina 318: jurnal_scrie, „readit”, câmpul raport și un singur Octopus."""
+
+    def setUp(self):
+        ProbeCiorna.setUp(self)
+        self.jurnal = self.dosar / "Echipa/Jurnal.md"
+        self.jurnal.write_text("# Jurnal\n\n## 2026-12-13 10:00 — octopus → codex: prima\n\nx\n", encoding="utf-8")
+        self.server = self.m.Server(self.c, None, None)
+
+    def apel(self, nume, context=None, **argumente):
+        r = self.server.apel_unealta({"name": nume, "arguments": argumente}, context)
+        text = r["content"][0]["text"]
+        return r["isError"], (text if r["isError"] else json.loads(text))
+
+    def test_jurnal_scrie_identitate_titlu_si_refuzuri(self):
+        self.server.client = "codex-mcp-client"
+        eroare, r = self.apel("jurnal_scrie", catre="Octopus", subiect="o întrebare", text="Rândul unu.")
+        self.assertFalse(eroare, r)
+        self.assertRegex(r["titlu"], r"^\d{4}-\d\d-\d\d \d\d:\d\d — codex → octopus: o întrebare$")
+        self.assertEqual(r["intrare"], 2)
+        self.assertTrue(self.jurnal.read_text().endswith(f"\n\n## {r['titlu']}\n\nRândul unu.\n"))
+        inainte = self.jurnal.read_bytes()
+        for argumente, motiv in (({"text": "\n".join(map(str, range(9)))}, "9 rânduri"),
+                                 ({"text": "## 2026-12-13 — x → y\nz"}, "titluri"),
+                                 ({"de": "agy"}, "Clientul e codex")):
+            with self.subTest(motiv=motiv):
+                eroare, text = self.apel("jurnal_scrie", **{"catre": "toți", "subiect": "s", "text": "x", **argumente})
+                self.assertTrue(eroare)
+                self.assertIn(motiv, text)
+        self.server.client = "proba"
+        self.assertIn("Nu știu cine scrie", self.apel("jurnal_scrie", catre="toți", subiect="s", text="x")[1])
+        self.assertIn("doar din legătura lui Octopus",
+                      self.apel("jurnal_scrie", catre="toți", subiect="s", text="x", de="octopus")[1])
+        self.assertEqual(self.jurnal.read_bytes(), inainte)
+        self.assertFalse(self.apel("jurnal_scrie", catre="toți", subiect="s", text="x", de="claude-code")[0])
+        self.assertIn("— claude-code → toți: s\n", self.jurnal.read_text())
+        # Legătura doar pentru citire o oferă și o permite; acțiunile, nu.
+        citire = self.m.Cognito(self.dosar, doar_citire=True)
+        self.assertIn("jurnal_scrie", {u["name"] for u in citire.unelte()})
+        self.assertNotIn("preia_octopus", {u["name"] for u in citire.unelte()})
+        # Puntea lui Octopus scrie ca octopus.
+        eroare, r = self.apel("jurnal_scrie", {"sesiune": "a", "octopus": True, "client": "claude-ai"},
+                              catre="codex", subiect="din punte", text="y")
+        self.assertIn("— octopus → codex: din punte", r["titlu"])
+
+    def test_readit_si_campul_raport(self):
+        self.server.client = "agy"
+        self.apel("jurnal_scrie", catre="codex", subiect="pentru codex", text="a")
+        self.apel("jurnal_scrie", catre="octopus", subiect="nu pentru codex", text="b")
+        eroare, r = self.apel("jurnal", pentru="codex", de_la=1)
+        self.assertFalse(eroare, r)
+        self.assertEqual([x["intrare"] for x in r["intrari"]], [2])
+        self.assertIn("pentru codex\n\na", r["intrari"][0]["text"])
+        self.assertEqual(r["urmatorul_de_la"], 3)
+        self.assertEqual(self.apel("jurnal", pentru="codex", de_la=3)[1]["intrari"], [])
+        self.assertTrue(self.apel("jurnal", pentru="codex", de_la="ieri")[0])
+        self.assertTrue(self.apel("jurnal", de_la=2)[0])
+        self.assertEqual(self.apel("jurnal", n=2)[1]["din"], 3)                  # forma veche rămâne
+        # Câmpul `raport` al uneltei sarcina, din Rapoarte.jsonl și raport.md.
+        (self.coada / "40-proba.md").write_text("Lucrător: claude\n\n# Sarcina 40: Probă\n", encoding="utf-8")
+        (self.coada / "stare/40").mkdir()
+        (self.coada / "stare/40/raport.md").write_text("Raportul lui 40.\n", encoding="utf-8")
+        (self.dosar / "Echipa/Rapoarte.jsonl").write_text(json.dumps({
+            "sarcina": "40", "agent": "claude", "model": "claude-opus-5-5", "ora": "2026-12-13 23:00",
+            "titlu": "Probă", "pentru_andrei": "nimic nou", "cale": "Echipa/Coada/stare/40/raport.md",
+            "id": "x"}) + "\n", encoding="utf-8")
+        raport = self.c.sarcina("40")["raport"]
+        self.assertEqual((raport["text"], raport["pentru_andrei"], raport["cale"]),
+                         ("Raportul lui 40.\n", "nimic nou", "Echipa/Coada/stare/40/raport.md"))
+
+    def test_un_singur_octopus_prin_punte(self):
+        cod = "c" * 40
+        punte = self.m.ServerPunte(self.dosar / "nu.sock", self.c, cod, leaga=False)
+        self.addCleanup(punte.server_close)
+
+        def cere(sesiune, unealta, **argumente):
+            r = punte.raspunde(json.dumps({"cod": cod, "unealta": unealta, "argumente": argumente,
+                                           "sesiune": sesiune, "octopus": True, "client": "claude-ai"}).encode())
+            return r["rezultat"]["isError"], r["rezultat"]["content"][0]["text"]
+
+        ciorna = {"nume": "proba", "antet": {"Lucrător": "claude"}, "titlu": "Probă", "text": "Text."}
+        self.assertFalse(cere("a", "sarcina_noua", numar="70", **ciorna)[0])           # prima sesiune ia lacătul
+        lacat = json.loads((self.coada / "stare/octopus.lock").read_text())
+        self.assertEqual((lacat["sesiune"], lacat["client"]), ("a", "claude-ai"))
+        eroare, text = cere("b", "porneste_ciorna", sarcina="70")                    # a doua: doar citire
+        self.assertTrue(eroare)
+        self.assertRegex(text, r"Altă sesiune Octopus \(claude-ai\) e activă din \d\d:\d\d; preia cu `preia_octopus`")
+        self.assertTrue((self.coada / "ciorne/70-proba.md").is_file())
+        self.assertTrue(cere("b", "sarcina_noua", numar="71", **ciorna)[0])
+        self.assertFalse(cere("b", "stare")[0] and "Altă sesiune" in cere("b", "stare")[1])
+        self.assertFalse(cere("b", "jurnal", n=1)[0])
+        eroare, text = cere("b", "preia_octopus")
+        self.assertFalse(eroare, text)
+        self.assertIn("e acum al acestei sesiuni", text)
+        eroare, text = cere("b", "porneste_ciorna", sarcina="70")
+        self.assertNotIn("Altă sesiune", text)
+        self.assertTrue(cere("a", "sarcina_noua", numar="72", **ciorna)[0])
+        # Lacătul expiră după 30 de minute fără nicio acțiune.
+        lacat = json.loads((self.coada / "stare/octopus.lock").read_text())
+        lacat["ultima"] -= 30 * 60
+        (self.coada / "stare/octopus.lock").write_text(json.dumps(lacat))
+        self.assertFalse(cere("a", "sarcina_noua", numar="73", **ciorna)[0])
+        # O legătură care nu e a lui Octopus nu ia lacătul; o punte veche (fără sesiune) e Octopus.
+        r = punte.raspunde(json.dumps({"cod": cod, "unealta": "sarcina_noua",
+                                       "argumente": {"numar": "74", **ciorna}}).encode())
+        self.assertIn("Altă sesiune Octopus", r["rezultat"]["content"][0]["text"])
 
 if __name__ == "__main__":
     unittest.main()

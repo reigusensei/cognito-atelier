@@ -145,28 +145,46 @@ drepturi de sistem distincte.
 
 ### Jurnalul comun
 
-Pentru un raport în jurnalul comun, trimite intrarea completă la comanda care ia lacătul jurnalului.
-Un lucrător cu o copie privată scrie raportul în copia lui, iar dirijorul îl adaugă sub același lacăt
-la publicare. Folosește `###` pentru subtitluri în corpul raportului.
+Raportul unei lucrări din coadă nu mai intră în jurnal: agentul îl scrie la calea din `COGNITO_RAPORT`
+(în copia lui, dacă are una), iar dirijorul îl publică în `Coada/stare/N/raport.md`, adaugă un rând în
+`Echipa/Rapoarte.jsonl` (`sarcina`, `agent`, `model`, `ora`, `titlu`, `pentru_andrei`, `cale`) și le comite.
+`Stare.md`, panoul și unealta MCP `sarcina` (câmpul `raport`) citesc de acolo. Rândurile
+`PENTRU ANDREI: nimic nou` nu apar la „Ultimele lucrări”; la importul unui capitol, dirijorul le adună
+într-un singur rând al capitolului.
+
+Jurnalul rămâne pentru mesajele între asistenți (cel mult 8 rânduri), scrise doar sub lacătul
+`Coada/stare/jurnal.lock`: cu unealta MCP `jurnal_scrie` (`catre`, `subiect`, `text`; titlul, ora și
+identitatea le pune ea) sau pe intrarea standard a comenzii de mai jos (`adauga-raport` rămâne nume vechi).
+„readit” = unealta `jurnal` cu `pentru` și `de_la` (numărul ultimei intrări citite sau `mea`), sau
+`dirijor.py jurnal --pentru codex --de-la N`. O lucrare care scrie direct în jurnal se oprește la „De decis”;
+după control, `reia N --forteaza` o publică.
 
 ```sh
 export COGNITO_ROOT=/Users/andrei/Desktop/Medicina/Cognito
-/usr/bin/python3 -B /Users/andrei/Desktop/Medicina/Atelier/Echipa/dirijor.py adauga-raport <<'RAPORT'
-## 2026-12-13 12:00 — Expeditor → Destinatar
-Textul complet al raportului.
-RAPORT
+/usr/bin/python3 -B /Users/andrei/Desktop/Medicina/Atelier/Echipa/dirijor.py adauga-mesaj <<'MESAJ'
+## 2026-12-13 12:00 — codex → octopus: subiect
+Textul mesajului.
+MESAJ
 ```
 
 O adăugare întreruptă se termină la următoarea trecere a veghei sau la următoarea adăugare. La
 rotire, arhivele lunare sunt verificate înainte de schimbarea jurnalului. După o oprire înaintea
 schimbului, comanda `roteste-jurnalul` poate fi repetată. Fișierele din `Coada/stare/jurnal-vechi/`
 păstrează legăturile către jurnalele care pot fi încă deschise în procese vechi. Veghea recuperează
-rapoartele scrise acolo și după rotiri ulterioare.
+rapoartele scrise acolo și după rotiri ulterioare. Rotirea ia același lacăt ca scriitorii; dacă ultima
+schimbare a jurnalului a venit sub lacăt (`Coada/stare/jurnal-scrieri.json`), nu mai așteaptă cele 2 minute
+de liniște.
 
-Arhivarea automată e oprită implicit. După ce toți scriitorii jurnalului comun folosesc comanda
-de mai sus și Andrei aprobă, setează `COGNITO_JURNAL_AUTOMAT=1` în mediul din care pornește veghea
-și repornește-o. Va încerca rotirea pe zile, când coada și jurnalul sunt libere. Pentru oprire,
-scoate variabila din mediul de pornire și repornește veghea. Rotirea la cerere rămâne în panou.
+Arhivarea automată e oprită implicit și rămâne la cerere (butonul din panou sau `roteste-jurnalul`).
+După ce toți scriitorii folosesc lacătul și Andrei aprobă, setează `COGNITO_JURNAL_AUTOMAT=1` în mediul
+din care pornește veghea și repornește-o.
+
+### Un singur Octopus
+
+La prima acțiune a unei sesiuni Octopus (puntea cu `--octopus`), panoul ia `Coada/stare/octopus.lock`
+(sesiunea, clientul, ora). O altă sesiune primește doar citirea și mesajul „altă sesiune Octopus e activă
+din HH:MM”; unealta `preia_octopus`, cu acordul lui Andrei, mută lacătul. Lacătul expiră după 30 de minute
+fără nicio acțiune. Panoul și `Stare.md` arată sesiunea activă.
 
 ### Împărțirea și estimările
 

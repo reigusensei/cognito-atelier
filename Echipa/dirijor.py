@@ -327,7 +327,7 @@ FISIERE_DATE = ("Sistem/cognito.db", "Sistem/cognito.db-wal", "Sistem/registru_a
                 "Sistem/date.json", "Sistem/lexic.json")
 # Arhiva jurnalului (sarcina 154) o scrie numai dirijorul, la rotire: nu e o scriere a vreunei sarcini.
 FARA_AMPRENTA = ("Echipa/Stare.md", "Echipa/Consum.tsv", "Echipa/Coada/stare/", "Echipa/PAUZA",
-                 "Echipa/Jurnal_arhiva/")
+                 "Echipa/Jurnal_arhiva/", "Echipa/Rapoarte.jsonl")
 # Sarcina 66: sandboxul lui Codex nu scrie în .git, deci commitul unei sarcini codex cu text liber îl face dirijorul,
 # doar dacă sarcina a schimbat numai fișierele permise: jurnalul (raportul) și cele din „Schimbă: a, b/”
 # (căi față de dosarul sarcinii; cu „/” la final, tot dosarul). Ce scrie dirijorul însuși, datele (păzite separat)
@@ -517,40 +517,52 @@ def git_cu_intrare(top, intrare, *args, env=None):
 
 
 def comite_continut(top, rel, continut_pentru, mesaj, incercari=8):
-    """Sarcina 184: un commit care schimbă doar fișierul `rel`, la `continut_pentru(textul din HEAD)`, fără să
+    return comite_continuturi(top, {rel: continut_pentru}, mesaj, incercari)
+
+
+def comite_continuturi(top, continuturi, mesaj, incercari=8):
+    """Ca `comite_continut`, pentru mai multe fișiere într-un singur commit (sarcina 318): {rel: continut_pentru}.
+    Fișierele neschimbate față de HEAD nu intră; fără niciunul schimbat, None.
+
+    Sarcina 184: un commit care schimbă doar fișierul `rel`, la `continut_pentru(textul din HEAD)`, fără să
     atingă copia de lucru: arborele e al lui HEAD plus noul conținut, făcut cu un index temporar. HEAD avansează
     numai dacă nu l-a mișcat altcineva între timp (update-ref cu valoarea veche); altfel se reface pe noul HEAD.
     Apoi indexul depozitului primește același conținut, ca un commit al altcuiva să nu-l readucă la forma veche.
     Întoarce commitul, sau None dacă HEAD are deja acest conținut."""
     for _ in range(incercari):
         head = git_depozit(top, "rev-parse", "--verify", "HEAD").strip()
-        arbore = git_depozit(top, "ls-tree", "-z", head, "--", rel)
-        mod, _, rest = arbore.partition(" ")
-        vechi_blob = rest.split("\t", 1)[0].split(" ")[-1] if arbore else None
-        vechi = git_depozit(top, "cat-file", "blob", vechi_blob) if vechi_blob else ""
-        blob = git_cu_intrare(top, continut_pentru(vechi), "hash-object", "-w", "--stdin").strip()
-        if blob == vechi_blob:
+        schimbate = []
+        for rel, continut_pentru in continuturi.items():
+            arbore = git_depozit(top, "ls-tree", "-z", head, "--", rel)
+            mod, _, rest = arbore.partition(" ")
+            vechi_blob = rest.split("\t", 1)[0].split(" ")[-1] if arbore else None
+            vechi = git_depozit(top, "cat-file", "blob", vechi_blob) if vechi_blob else ""
+            blob = git_cu_intrare(top, continut_pentru(vechi), "hash-object", "-w", "--stdin").strip()
+            if blob != vechi_blob:
+                schimbate.append((mod if arbore else "100644", blob, rel))
+        if not schimbate:
             return None
-        mod = mod if arbore else "100644"
         with tempfile.TemporaryDirectory(prefix="cognito-index-") as tmp:
             index = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
             git_cu_intrare(top, "", "read-tree", head, env=index)
-            git_cu_intrare(top, "", "update-index", "--add", "--cacheinfo", f"{mod},{blob},{rel}", env=index)
+            for mod, blob, rel in schimbate:
+                git_cu_intrare(top, "", "update-index", "--add", "--cacheinfo", f"{mod},{blob},{rel}", env=index)
             arbore_nou = git_cu_intrare(top, "", "write-tree", env=index).strip()
         commit = git_cu_intrare(top, mesaj, "commit-tree", arbore_nou, "-p", head, "-F", "-").strip()
         r = comanda("git", "-C", str(top), "update-ref", "-m", mesaj, "HEAD", commit, head, timeout=60)
         if r.returncode != 0:
             time.sleep(0.2)                       # HEAD s-a mișcat (commitul altcuiva): refac pe noul HEAD
             continue
-        for _ in range(50):
-            r = comanda("git", "-C", str(top), "update-index", "--add", "--cacheinfo", f"{mod},{blob},{rel}",
-                        timeout=60)
-            if r.returncode == 0:
-                break
-            time.sleep(0.2)                       # index.lock al altui proces git
-        else:
-            raise RuntimeError(f"commitul {commit[:9]} e făcut, dar indexul nu s-a putut pune la zi pentru {rel}: "
-                               + (r.stderr.strip() or r.stdout.strip())[-200:])
+        for mod, blob, rel in schimbate:
+            for _ in range(50):
+                r = comanda("git", "-C", str(top), "update-index", "--add", "--cacheinfo", f"{mod},{blob},{rel}",
+                            timeout=60)
+                if r.returncode == 0:
+                    break
+                time.sleep(0.2)                       # index.lock al altui proces git
+            else:
+                raise RuntimeError(f"commitul {commit[:9]} e făcut, dar indexul nu s-a putut pune la zi pentru {rel}: "
+                                   + (r.stderr.strip() or r.stdout.strip())[-200:])
         return commit
     raise RuntimeError(f"HEAD din {top} s-a mișcat la fiecare din cele {incercari} încercări")
 
@@ -861,6 +873,164 @@ def cheie_arhivare(intrare):
 
 def amprenta_text(text):
     return hashlib.sha256(text if isinstance(text, bytes) else text.encode("utf-8")).hexdigest()
+
+
+# --- Comunicarea (sarcina 318): rapoartele în afara jurnalului, mesajele prin lacăt, un singur Octopus -------
+RAPOARTE = "Rapoarte.jsonl"                 # în Echipa/: un rând JSON pe lucrare publicată
+RAPORT = "raport.md"                        # în Coada/stare/N/: raportul lucrării
+VAR_RAPORT = "COGNITO_RAPORT"               # unde scrie agentul raportul (dat de dirijor)
+RAPOARTE_SEPARATE = True                    # lucrările pornite de acum; cele pornite înainte rămân cu raportul în jurnal
+JURNAL_SCRIERI = "jurnal-scrieri.json"      # ce s-a scris sub lacăt: amprentele intrărilor și ultima stare a fișierului
+OCTOPUS_LOCK = "octopus.lock"
+OCTOPUS_EXPIRA = 30 * 60                    # secunde fără nicio acțiune după care lacătul lui Octopus se eliberează
+RANDURI_MESAJ = 8
+IDENTITATI = ("octopus", "codex", "agy", "claude-code")
+DESTINATARI = IDENTITATI + ("toti", "andrei")
+NUME_DESTINATAR = {"toti": "toți"}
+NIMIC_NOU = re.compile(r"nimic nou\W*", re.I)
+CAP_JURNAL_RAPOARTE = ("- **Rapoartele lucrărilor** sunt în `Coada/stare/N/raport.md` și în `Rapoarte.jsonl`; "
+                       "aici doar mesaje.")
+CAP_JURNAL_READIT = ("- **„readit”** = unealta MCP `jurnal` cu `pentru` (tu) și `de_la` (ultima intrare citită sau "
+                     "`mea`); scrierea doar prin `jurnal_scrie` sau `dirijor.py adauga-mesaj`, niciodată cu `cat >>`.")
+TITLU_MESAJ = re.compile(r"##[ \t]+\[?(\d{4}-\d{1,2}-\d{1,2})[ T](\d{1,2}):(\d{2})\]?[ \t]*[—–-]+[ \t]*(.+?)"
+                         r"[ \t]*(?:→|->)[ \t]*(.*)$")
+CAPITOL_STEM = re.compile(r"[0-9]+[a-z]?-([a-z]+)-c([0-9]+)-")
+
+
+def fara_diacritice(text):
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+
+
+def identitate(nume):
+    """Numele canonic al unui expeditor sau destinatar din jurnal (cele 14 nume vechi ajung la câteva)."""
+    t = " ".join(fara_diacritice(nume or "").replace("-", " ").replace("_", " ").strip("*` ").split())
+    if not t:
+        return None
+    if "octopus" in t:
+        return "octopus"
+    if "claude code" in t:
+        return "claude-code"
+    if "codex" in t or t.startswith("gpt"):
+        return "codex"
+    if t == "agy" or t.startswith("agy ") or "antigravity" in t or "gemini" in t:
+        return "agy"
+    if t in ("toti", "toata echipa", "echipa", "all", "toata lumea"):
+        return "toti"
+    if "andrei" in t:
+        return "andrei"
+    if t.startswith("claude"):
+        return "octopus"                        # „Claude” din jurnalul vechi e Claude Desktop, adică Octopus
+    return t
+
+
+def parti_titlu(titlu):
+    """{ora, de, catre, subiect} din titlul unei intrări („## AAAA-LL-ZZ HH:MM — De → Către: subiect”), sau None."""
+    m = TITLU_MESAJ.match(titlu.strip())
+    if not m:
+        return None
+    catre, _, subiect = m[5].partition(":")
+    destinatari = {identitate(x) for x in re.split(r",|/|&|\+|\bși\b|\bsi\b|\band\b", catre)}
+    return {"ora": f"{m[1]} {int(m[2]):02d}:{m[3]}", "de": identitate(m[4]),
+            "catre": sorted(x for x in destinatari if x), "subiect": subiect.strip()}
+
+
+def intrari_simple(text):
+    """Intrările jurnalului numerotate ca în unealta MCP `jurnal`: de la un rând „## ” până la următorul."""
+    intrari, curenta = [], None
+    for linie in text.splitlines():
+        if linie.startswith("## "):
+            curenta = [linie]
+            intrari.append(curenta)
+        elif curenta is not None:
+            curenta.append(linie)
+    return ["\n".join(x).strip() for x in intrari]
+
+
+def intrari_pentru(intrari, pentru, de_la=None, limita=20):
+    """„readit”: intrările de după `de_la` (numărul ultimei intrări citite; None sau „mea”: ultima intrare scrisă
+    de `pentru`) adresate lui `pentru` sau tuturor, fără cele scrise de el. (de_la, [(numar, text)], mai_sunt)."""
+    if de_la is None or de_la == "mea":
+        de_la = max((i + 1 for i, x in enumerate(intrari)
+                     if (p := parti_titlu(x.split("\n", 1)[0])) and p["de"] == pentru), default=0)
+    gasite = []
+    for i in range(max(0, de_la), len(intrari)):
+        p = parti_titlu(intrari[i].split("\n", 1)[0])
+        if p and p["de"] != pentru and (pentru in p["catre"] or "toti" in p["catre"]):
+            gasite.append((i + 1, intrari[i]))
+    return de_la, gasite[:limita], max(0, len(gasite) - limita)
+
+
+def destinatari_mesaj(catre):
+    """Destinatarii canonici ai unui mesaj nou, scriși cum apar în titlu; ValueError pentru un nume necunoscut."""
+    parti = [x.strip() for x in re.split(r",|\bși\b", " ".join(str(catre).split())) if x.strip()]
+    nume = []
+    for x in parti:
+        canonic = identitate(x)
+        if canonic not in DESTINATARI:
+            raise ValueError(f"Destinatar necunoscut: „{x}”. Folosește: {', '.join(NUME_DESTINATAR.get(d, d) for d in DESTINATARI)}.")
+        if NUME_DESTINATAR.get(canonic, canonic) not in nume:
+            nume.append(NUME_DESTINATAR.get(canonic, canonic))
+    if not nume:
+        raise ValueError("Lipsește destinatarul (catre).")
+    return ", ".join(nume)
+
+
+def text_mesaj(de, catre, subiect, text, acum=None):
+    """Intrarea de jurnal a unui mesaj, cu titlul pus aici: ora Bucureștiului și identitatea canonică. Refuză
+    (ValueError) un text de peste RANDURI_MESAJ rânduri și un titlu scris de mână în corp."""
+    if de not in IDENTITATI:
+        raise ValueError(f"Expeditor necunoscut: „{de}”. Identitățile sunt: {', '.join(IDENTITATI)}.")
+    catre = destinatari_mesaj(catre)
+    subiect = " ".join(str(subiect).split())
+    if not subiect or len(subiect) > 160:
+        raise ValueError("Subiectul e un singur rând, nevid, de cel mult 160 de caractere.")
+    corp = str(text).replace("\r\n", "\n").strip("\n")
+    linii = [x for x in corp.split("\n") if x.strip()]
+    if not linii:
+        raise ValueError("Textul mesajului e gol.")
+    if len(linii) > RANDURI_MESAJ:
+        raise ValueError(f"Mesajul are {len(linii)} rânduri; cel mult {RANDURI_MESAJ}. Detaliile intră într-un "
+                         "fișier legat din mesaj. Nu am scris nimic.")
+    if any(re.match(r"[ \t]*#{1,2}([ \t]|$)", x) or TITLU_DATA.match(x.strip()) for x in linii):
+        raise ValueError("Corpul nu are titluri: titlul (ora, expeditorul, destinatarul) îl pune unealta; pentru "
+                         "subtitluri folosește „###”. Nu am scris nimic.")
+    if any(ord(c) < 32 and c not in "\n\t" for c in corp):
+        raise ValueError("Textul are caractere de control.")
+    acum = acum or ora_locala()
+    return f"## {acum:%Y-%m-%d %H:%M} — {de} → {catre}: {subiect}\n\n{corp}\n"
+
+
+def cap_jurnal_nou(text):
+    """Capul jurnalului cu rândurile din sarcina 318 (rapoartele în altă parte; „readit” prin unealtă)."""
+    cap, intrari = bucati_jurnal(text)
+    linii = cap.split("\n")
+    if CAP_JURNAL_RAPOARTE in linii and CAP_JURNAL_READIT in linii:
+        return text
+    linii = [x for x in linii if x not in (CAP_JURNAL_RAPOARTE, CAP_JURNAL_READIT)]
+    i = next((k for k, x in enumerate(linii) if x.startswith("- **„readit”**")), None)
+    if i is not None:
+        linii[i:i + 1] = [CAP_JURNAL_RAPOARTE, CAP_JURNAL_READIT]
+    else:
+        i = next((k for k, x in enumerate(linii) if x.startswith("- ")), len(linii))
+        linii[i:i] = [CAP_JURNAL_RAPOARTE, CAP_JURNAL_READIT]
+    return "\n".join(linii) + "".join(intrari)
+
+
+def cu_de(n, unu, multe):
+    """„o grilă”, „5 grile”, „39 de grile”."""
+    if n == 1:
+        return unu
+    return f"{n} de {multe}" if n % 100 >= 20 or (n and n % 100 == 0) else f"{n} {multe}"
+
+
+def capitol_din(stem, titlu=""):
+    """Capitolul unei lucrări din numele fișierului („306-banescu-c5-apis”): {cheie, carte, numar} sau None."""
+    m = CAPITOL_STEM.match(stem)
+    if not m:
+        return None
+    carte = next((w.strip(",.:;—()") for w in (titlu or "").split()
+                  if fara_diacritice(w.strip(",.:;—()")) == m[1]), m[1].capitalize())
+    return {"cheie": f"{m[1]}-c{int(m[2])}", "carte": carte, "numar": int(m[2])}
 
 
 def cate_intrari(n):
@@ -2498,16 +2668,27 @@ class Dirijor:
             mediu[VAR_ECHIPA] = str(self.echipa)
         return mediu
 
-    def nota_atelier(self):
-        """Ce află agentul despre atelier: căile `Echipa/…` din _comun.md și din sarcină sunt în atelier."""
+    def nota_atelier(self, raport=None):
+        """Ce află agentul despre atelier: căile `Echipa/…` din _comun.md și din sarcină sunt în atelier.
+        Sarcina 318: cu `raport`, unde își scrie raportul (raport.md), iar jurnalul rămâne pentru mesaje."""
+        comanda_ = f"`COGNITO_ROOT={shlex.quote(str(self.radacina))} {shlex.join(self.cli)} adauga-mesaj`"
+        if raport is not None:
+            text = (f"Raportul îl scrii în `{raport}` (variabila `{VAR_RAPORT}`), nu în jurnal. În `Echipa/Jurnal.md` "
+                    f"nu scrii direct: un mesaj pentru alt asistent (cel mult {RANDURI_MESAJ} rânduri) trece prin "
+                    f"unealta MCP `jurnal_scrie` sau pe intrarea standard a comenzii {comanda_}; o scriere directă "
+                    "oprește lucrarea la „De decis”.")
+            if not self.atelier:
+                return f"\n\n---\n\nDirijorul: {text}\n"
         if not self.atelier:
             return ""
+        if raport is None:
+            text = ("Adaugă raportul complet pe intrarea standard a comenzii "
+                    f"`COGNITO_ROOT={shlex.quote(str(self.radacina))} {shlex.join(self.cli)} adauga-raport`. "
+                    "Folosește comanda pentru jurnalul comun.")
         return (f"\n\n---\n\nDirijorul: Echipa/ nu mai e în Cognito, ci în atelier, la `{self.echipa}`. Orice cale "
-                f"`Echipa/…` din regulile comune și din sarcină (raportul din `Echipa/Jurnal.md`, coada, imaginile) "
+                f"`Echipa/…` din regulile comune și din sarcină (jurnalul, coada, imaginile) "
                 f"înseamnă `{self.echipa}/…`. În `{self.radacina / 'Echipa'}` nu scrii nimic: e Echipa veche, "
-                "blocată. Adaugă raportul complet pe intrarea standard a comenzii "
-                f"`COGNITO_ROOT={shlex.quote(str(self.radacina))} {shlex.join(self.cli)} adauga-raport`. "
-                "Folosește comanda pentru jurnalul comun.\n")
+                f"blocată. {text}\n")
 
     # --- Benzile -------------------------------------------------------------------------------
     @contextmanager
@@ -4366,6 +4547,8 @@ class Dirijor:
             problema = self._recupereaza_jurnalele_vechi(recuperate)
             r = self._roteste_jurnalul(acum, False, recuperate)
             r["recuperate"] = recuperate
+            if r["rezultat"] == "rotit":
+                self._noteaza_jurnalul()
             if problema and r["rezultat"] != "esuat":
                 r["problema"] = problema
         st = self.stare_jurnal()
@@ -4461,15 +4644,79 @@ class Dirijor:
         scrie(self.stari / JURNAL_ADAUGARE, json.dumps(intentie) + "\n")
         fsync_dosar(self.stari)
         self._reia_adaugarea_in_jurnal()
+        self._noteaza_jurnalul(intrari)
 
-    def adauga_raport(self, text):
-        """Primește un raport complet, cu titlu datat și cu expeditor și destinatar."""
+    # Sarcina 318: ce s-a scris sub lacăt. Amprentele intrărilor arată la publicare ce a scris o lucrare direct în
+    # jurnal (fără lacăt); starea fișierului după ultima scriere sub lacăt face rotirea sigură fără liniștea de 2 minute.
+    def scrieri_sub_lacat(self):
+        try:
+            return obiect((self.stari / JURNAL_SCRIERI).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def _noteaza_jurnalul(self, intrari=()):
+        """Se cheamă cu lacătul jurnalului ținut, după o scriere în Jurnal.md."""
+        date = self.scrieri_sub_lacat()
+        amprente = (date.get("amprente") or []) + [amprenta_text(cheie_intrare(x).encode(
+            "utf-8", errors="surrogateescape")) for x in intrari]
+        try:
+            st = (self.echipa / "Jurnal.md").stat()
+            date["stat"] = [st.st_mtime_ns, st.st_size, st.st_ino]
+        except OSError:
+            date.pop("stat", None)
+        date["amprente"] = amprente[-5000:]
+        scrie(self.stari / JURNAL_SCRIERI, json.dumps(date) + "\n")
+
+    def adauga_mesaj(self, text):
+        """`adauga-mesaj` (vechiul `adauga-raport`): o intrare completă, cu titlu datat și cu expeditor și
+        destinatar, adăugată sub lacătul jurnalului."""
         cap, intrari = bucati_jurnal(text)
         if len(intrari) != 1 or cap.strip() or moment_titlu(intrari[0].split("\n", 1)[0]) is None:
             raise ValueError("Trimite un singur raport complet, cu titlul «## AAAA-LL-ZZ HH:MM — De → Către» pe primul rând.")
         self.stari.mkdir(mode=0o700, parents=True, exist_ok=True)
         with lacat(self.stari / "jurnal.lock"):
             self._adauga_in_jurnal(intrari)
+
+    adauga_raport = adauga_mesaj                  # numele vechi, pentru sesiunile deja pornite
+
+    def scrie_mesaj(self, de, catre, subiect, text, acum=None):
+        """Unealta `jurnal_scrie`: titlul îl pune ea (ora Bucureștiului, identitatea canonică); sub lacăt.
+        Întoarce titlul și numărul intrării (ca în unealta `jurnal`)."""
+        intrare = text_mesaj(de, catre, subiect, text, acum)
+        self.stari.mkdir(mode=0o700, parents=True, exist_ok=True)
+        jurnal = self.echipa / "Jurnal.md"
+        with lacat(self.stari / "jurnal.lock"):
+            self._adauga_in_jurnal([intrare])
+            numar = len(intrari_simple(jurnal.read_text(encoding="utf-8", errors="replace")))
+        return {"titlu": intrare.split("\n", 1)[0][3:], "intrare": numar}
+
+    def jurnal_pentru(self, pentru, de_la=None, limita=20):
+        """„readit”: intrările noi pentru `pentru` (și pentru toți), întregi."""
+        if pentru not in DESTINATARI:
+            raise ValueError(f"pentru: unul dintre {', '.join(DESTINATARI)}.")
+        if not (de_la is None or de_la == "mea" or (isinstance(de_la, int) and not isinstance(de_la, bool)
+                                                       and de_la >= 0)):
+            raise ValueError("de_la: numărul ultimei intrări citite (0 sau mai mare) sau „mea”.")
+        intrari = intrari_simple((self.echipa / "Jurnal.md").read_text(encoding="utf-8", errors="replace"))
+        inceput, gasite, mai_sunt = intrari_pentru(intrari, pentru, de_la, limita)
+        return {"pentru": pentru, "de_la": inceput, "din": len(intrari),
+                "intrari": [{"intrare": n, "text": t} for n, t in gasite], "mai_sunt": mai_sunt,
+                "urmatorul_de_la": gasite[-1][0] if mai_sunt else len(intrari)}
+
+    def pune_capul_jurnalului(self):
+        """O singură dată: rândurile despre rapoarte și „readit” din capul jurnalului (sarcina 318), sub lacăt.
+        Întoarce True dacă a schimbat ceva."""
+        jurnal = self.echipa / "Jurnal.md"
+        self.stari.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with lacat(self.stari / "jurnal.lock"):
+            self._reia_adaugarea_in_jurnal()
+            text = jurnal.read_text(encoding="utf-8")
+            nou = cap_jurnal_nou(text)
+            if nou == text:
+                return False
+            scrie(jurnal, nou)
+            self._noteaza_jurnalul()
+        return True
 
     def _curata_rezerva_jurnal(self, rezerva, jurnal):
         """Scoate legătura suplimentară numai dacă același fișier are încă un nume gestionat."""
@@ -4559,11 +4806,14 @@ class Dirijor:
         """Sarcina 160: motivul refuzului dacă Jurnal.md s-a schimbat în ultimele JURNAL_LINISTE secunde (un agent
         poate fi chiar în mijlocul raportului), altfel None."""
         try:
-            vechime = time.time() - (self.echipa / "Jurnal.md").stat().st_mtime
+            st = (self.echipa / "Jurnal.md").stat()
         except OSError:
             return None
+        vechime = time.time() - st.st_mtime
         if vechime >= JURNAL_LINISTE:
             return None
+        if self.scrieri_sub_lacat().get("stat") == [st.st_mtime_ns, st.st_size, st.st_ino]:
+            return None                              # sarcina 318: ultima schimbare a fost sub lacăt, deci încheiată
         return (f"Jurnal.md s-a schimbat acum {max(0, round(vechime))} s; un agent poate scrie încă în el. "
                 f"Încearcă după {round(JURNAL_LINISTE / 60) or 1} minute de liniște")
 
@@ -5370,6 +5620,15 @@ class Dirijor:
                 stare["faza"] = "produs"
                 self.salveaza(nr, stare)
                 print(f"Sarcina {nr}: se publică, cu schimbările văzute de Andrei.")
+                faza = "produs"
+            if faza == "neconfirmat" and forteaza and stare.get("jurnal_direct") and "rezultat" in stare:
+                # Sarcina 318: Andrei a văzut scrierea directă în jurnal și publică totuși lucrarea.
+                stare["jurnal_direct_acceptat"] = True
+                for camp in ("motiv", "fara_scrieri", "amanare", "eroare"):
+                    stare.pop(camp, None)
+                stare["faza"] = "produs"
+                self.salveaza(nr, stare)
+                print(f"Sarcina {nr}: se publică, cu scrierea directă în jurnal văzută de Andrei.")
                 faza = "produs"
             if faza == "neconfirmat" and forteaza and ("promovare" in stare or "aplicare" in stare
                                                       or stare.get("paza_picata")):
@@ -6204,15 +6463,18 @@ class Dirijor:
             raise RuntimeError(f"Copia lucrării lipsește: {c['cale']}. Închide lucrarea sau reia-o de la capăt.")
         return self.dosar_in_copie(c)
 
-    def nota_copie(self, s, c):
+    def nota_copie(self, s, c, raport=None):
         permise = ", ".join(f"`{x}`" for x in s.fisiere) or "niciun alt fișier"
+        jurnal = ("Raportul îl adaugi la sfârșitul `Echipa/Jurnal.md` din copie, iar dirijorul îl trece în jurnalul "
+                  "echipei." if raport is None else
+                  f"Raportul îl scrii în `{raport}` (variabila `{VAR_RAPORT}`), iar dirijorul îl publică. În "
+                  "`Echipa/Jurnal.md` din copie nu scrii: o intrare nouă acolo oprește lucrarea la „De decis”.")
         atelier = (f" Echipa/ adevărată (coada, imaginile) e în atelier, la `{self.echipa}`: o citești, nu scrii în ea."
                    if self.atelier else "")
         return (f"\n\n---\n\nDirijorul: lucrezi în copia ta de Git a dosarului, `{self.dosar_in_copie(c)}`, nu în "
                 f"`{s.dosar}`. Ce schimbi în copie e al tău: la sfârșit dirijorul aduce în dosar doar fișierele din "
                 f"„Schimbă:” ({permise}) și raportul; orice altă schimbare din copie (și orice scriere în Sistem/, "
-                "Harta/, Materii/) oprește lucrarea la „De decis”. Raportul îl adaugi la sfârșitul `Echipa/Jurnal.md` "
-                "din copie, iar dirijorul îl trece în jurnalul echipei." + atelier + " Dosarele din `Lucru/` ignorate "
+                "Harta/, Materii/) oprește lucrarea la „De decis”. " + jurnal + atelier + " Dosarele din `Lucru/` ignorate "
                 "de Git sunt cele reale (legături), deci ce scrii acolo rămâne; alte fișiere ignorate de Git rămân în "
                 "copie. `Sistem/cognito.db` e o copie, doar de citit. Commitul îl face dirijorul.\n")
 
@@ -6254,7 +6516,7 @@ class Dirijor:
         inainte = c["inainte"]["fisiere"]
         prefix = "" if c["rel"] == "." else c["rel"] + "/"
         jurnal = prefix + "Echipa/Jurnal.md"
-        afara = tuple(prefix + x for x in FARA_AMPRENTA)
+        afara = tuple(prefix + x for x in FARA_AMPRENTA) + (prefix + "Echipa/Coada/stare/",)   # raport.md (318)
         fisiere = sorted(f for f in set(acum) | set(inainte)
                          if acum.get(f) != inainte.get(f) and f != jurnal and not f.startswith(afara))
         date = []
@@ -6405,6 +6667,18 @@ class Dirijor:
                     vechi[cheie_intrare(x)] -= 1
                 else:
                     gasite.append(x)
+        if stare.get("raport_nou"):
+            # Sarcina 318: raportul e în raport.md, iar jurnalul echipei nu se mai atinge. Ce a scris lucrarea în
+            # jurnalul copiei (doar acolo; sandboxul nu-i lasă jurnalul real) devine raportul, dacă raport.md lipsește.
+            self.muta_raportul_copiei(s, stare)
+            scrise = [x for x in gasite if x.strip()]
+            tinta = self.cale_raport(s.nr)
+            if scrise and not tinta.is_file():
+                scrie(tinta, "".join(scrise).strip("\n") + "\n")
+                stare["raport_din_jurnalul_copiei"] = True
+                self.salveaza(s.nr, stare)
+                print(f"Raportul scris în jurnalul copiei a trecut în {self.cale_echipa(tinta)}.", flush=True)
+            return
         mutate = c.setdefault("jurnal_brut", [])
         noi = []
         for x in gasite:
@@ -6423,6 +6697,164 @@ class Dirijor:
             self.salveaza(s.nr, stare)
         if noi:
             print(f"Raportul din copie a trecut în jurnal ({cate_intrari(len(noi))}).", flush=True)
+
+    # --- Un singur Octopus (sarcina 318) ---------------------------------------------------------------
+    def octopus_activ(self, acum=None):
+        """Lacătul lui Octopus (Coada/stare/octopus.lock), dacă n-a expirat: {sesiune, client, de_la, ultima}."""
+        try:
+            date = obiect((self.stari / OCTOPUS_LOCK).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        acum = time.time() if acum is None else acum
+        if not isinstance(date, dict) or not isinstance(date.get("ultima"), (int, float)) \
+                or not isinstance(date.get("de_la"), (int, float)) or acum - date["ultima"] >= OCTOPUS_EXPIRA:
+            return None
+        return date
+
+    def ia_octopus(self, sesiune, client=None, preia=False, acum=None, doar_daca_e_al_ei=False):
+        """(True, lacătul) dacă sesiunea ține acum lacătul (luat, păstrat sau, cu `preia`, mutat la ea); altfel
+        (False, lacătul celeilalte sesiuni). Cu `doar_daca_e_al_ei`, doar îl ține viu, fără să-l ia."""
+        self.stari.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with lacat(self.stari / "octopus-scriere.lock"):
+            acum = time.time() if acum is None else acum
+            activ = self.octopus_activ(acum)
+            al_ei = bool(activ) and activ.get("sesiune") == sesiune
+            if activ and not al_ei and not preia:
+                return False, activ
+            if doar_daca_e_al_ei and not al_ei:
+                return False, activ
+            date = dict(activ) if al_ei else {"sesiune": sesiune, "client": client, "de_la": acum}
+            if activ and not al_ei:
+                date["preluat_de_la"] = {"sesiune": activ.get("sesiune"), "client": activ.get("client")}
+            date["ultima"] = acum
+            scrie(self.stari / OCTOPUS_LOCK, json.dumps(date, ensure_ascii=False) + "\n")
+            return True, date
+
+    # --- Rapoartele lucrărilor (sarcina 318) -----------------------------------------------------------
+    def cale_raport(self, nr):
+        return self.marcaj(nr).parent / RAPORT
+
+    def raport_in_copie(self, nr, c):
+        return self.dosar_in_copie(c) / "Echipa/Coada/stare" / nr / RAPORT
+
+    def tinta_raport(self, s, stare):
+        """Unde scrie agentul raportul (`COGNITO_RAPORT`): în copia lui, dacă are una, altfel direct în stare/N/."""
+        c = stare.get("copie")
+        return self.raport_in_copie(s.nr, c) if c else self.cale_raport(s.nr)
+
+    def muta_raportul_copiei(self, s, stare):
+        c = stare.get("copie")
+        if not c or not stare.get("raport_nou"):
+            return
+        sursa = self.raport_in_copie(s.nr, c)
+        if sursa.is_file() and not sursa.is_symlink():
+            continut = sursa.read_bytes()
+            tinta = self.cale_raport(s.nr)
+            if not tinta.is_file() or tinta.read_bytes() != continut:
+                scrie_binar(tinta, continut)
+                print(f"Raportul din copie a trecut în {self.cale_echipa(tinta)}.", flush=True)
+
+    def amprente_intrarilor(self, nr):
+        """Amprentele intrărilor din jurnal care numesc lucrarea în titlu (la pornirea ei)."""
+        try:
+            text = (self.echipa / "Jurnal.md").read_bytes().decode("utf-8", errors="surrogateescape")
+        except OSError:
+            return []
+        return sorted({amprenta_text(cheie_intrare(x).encode("utf-8", errors="surrogateescape"))
+                       for x in bucati_jurnal(text)[1] if nr in sarcinile_intrarii(x)})
+
+    def scrieri_directe_in_jurnal(self, s, stare):
+        """Titlurile intrărilor scrise de lucrare direct în jurnalul echipei (nu prin lacăt): intrările noi care o
+        numesc în titlu și pe care nu le-a scris lacătul. Jurnalul copiei nu contează (nu ajunge în cel real)."""
+        try:
+            text = (self.echipa / "Jurnal.md").read_bytes().decode("utf-8", errors="surrogateescape")
+        except OSError:
+            return []
+        stiute = set(stare.get("jurnal_la_pornire") or ()) | set(self.scrieri_sub_lacat().get("amprente") or ())
+        return [x.split("\n", 1)[0][:200] for x in bucati_jurnal(text)[1] if s.nr in sarcinile_intrarii(x)
+                and amprenta_text(cheie_intrare(x).encode("utf-8", errors="surrogateescape")) not in stiute]
+
+    def rapoarte(self):
+        """Rândurile din Echipa/Rapoarte.jsonl, în ordine; cele stricate se sar."""
+        try:
+            text = (self.echipa / RAPOARTE).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return []
+        randuri = []
+        for linie in text.splitlines():
+            try:
+                x = json.loads(linie)
+            except ValueError:
+                continue
+            if isinstance(x, dict) and isinstance(x.get("sarcina"), str):
+                randuri.append(x)
+        return randuri
+
+    def adauga_in_rapoarte(self, randuri):
+        """Adaugă rândurile (o singură dată fiecare, după `id`) la Rapoarte.jsonl, sub lacătul lui."""
+        self.stari.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with lacat(self.stari / "rapoarte.lock"):
+            existente = {x.get("id") for x in self.rapoarte()}
+            noi = [r for r in randuri if r.get("id") not in existente]
+            if not noi:
+                return []
+            cale = self.echipa / RAPOARTE
+            fd = os.open(cale, os.O_APPEND | os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+            with os.fdopen(fd, "ab") as f:
+                if f.tell() and not cale.read_bytes().endswith(b"\n"):
+                    f.write(b"\n")
+                f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in noi).encode("utf-8"))
+                f.flush()
+                os.fsync(f.fileno())
+            return noi
+
+    def este_import(self, s):
+        return s.fel == "import" or s.fisier.stem.endswith("-import")
+
+    def inregistreaza_raportul(self, s, stare):
+        """La publicare: rândul lucrării în Rapoarte.jsonl și, la importul unui capitol, rândul capitolului."""
+        raport = self.cale_raport(s.nr)
+        cale = raport if raport.is_file() else self.marcaj(s.nr).parent / "rezultat.md"
+        if "raport_id" not in stare:
+            stare["raport_id"] = uuid4().hex
+            self.salveaza(s.nr, stare)
+        titlu = self.titlu(s.nr)
+        rand = {"sarcina": s.nr, "agent": stare.get("lucrator") or s.lucrator, "model": model_folosit(stare),
+                "ora": f"{ora_locala():%Y-%m-%d %H:%M}", "titlu": titlu, "pentru_andrei": stare["pentru_andrei"],
+                "cale": self.cale_echipa(cale), "id": stare["raport_id"], "la": round(time.time(), 3)}
+        if NIMIC_NOU.fullmatch(str(stare["pentru_andrei"]).strip().strip("*_` ")):
+            rand["nimic_nou"] = True
+        cap = capitol_din(s.fisier.stem, titlu)
+        if cap:
+            rand["capitol"] = cap["cheie"]
+        randuri = [rand]
+        if cap and self.este_import(s):
+            capitol = self.rand_capitol(s, cap, rand)
+            if capitol:
+                randuri.append(capitol)
+        self.adauga_in_rapoarte(randuri)
+
+    def rand_capitol(self, s, cap, rand_import):
+        """Lucrările „nimic nou” ale capitolului, adunate într-un rând, scris la importul lui."""
+        tacute = [r for r in self.rapoarte() + [rand_import] if r.get("capitol") == cap["cheie"]
+                  and r.get("fel") != "capitol" and r.get("nimic_nou")]
+        if not tacute:
+            return None
+        text = str(rand_import.get("pentru_andrei") or "")
+        try:
+            text += "\n" + (self.echipa.parent / rand_import["cale"]).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            pass
+        m = re.search(r"\b(\d+)\s+(?:de\s+)?grile\b", text)
+        explicatii = "explicat" in s.fisier.stem
+        if m:
+            ce = cu_de(int(m[1]), "o grilă", "grile") + (" cu explicații" if explicatii else "") + ", în aplicație"
+        else:
+            ce = ("explicațiile sunt" if explicatii else "importul e") + " în aplicație"
+        return {"sarcina": s.nr, "fel": "capitol", "capitol": cap["cheie"], "agent": "dirijor", "model": None,
+                "ora": rand_import["ora"], "la": rand_import["la"], "titlu": f"{cap['carte']}, capitolul {cap['numar']}",
+                "pentru_andrei": f"{cap['carte']}, capitolul {cap['numar']}: {ce}", "cale": rand_import["cale"],
+                "sarcini": sorted({r["sarcina"] for r in tacute}), "id": rand_import["id"] + "-capitol"}
 
     def comite_raportul(self, s, stare):
         """Sarcina 184: commitul raportului lucrării în Git-ul jurnalului (atelierul sau Cognito), la publicare, sub
@@ -6459,8 +6891,20 @@ class Dirijor:
             if operatie:
                 raise RuntimeError(f"depozitul jurnalului e în mijlocul unei alte operații ({operatie})")
             text = jurnal.read_bytes().decode("utf-8", errors="surrogateescape")
-            commit = comite_continut(top, rel, lambda head: jurnal_de_comis(head, text, a_lucrarii),
-                                     f"Jurnal: raportul lucrării {s.nr} ({self.titlu(s.nr)})")
+            continuturi = {rel: lambda head: jurnal_de_comis(head, text, a_lucrarii)}
+            # Sarcina 318: și Rapoarte.jsonl (toate rândurile sunt ale lucrărilor publicate) și raport.md. O lucrare
+            # pornită înainte (raportul în jurnal) comite ca până acum doar jurnalul; rândurile ei intră la următoarea.
+            for cale in (self.echipa / RAPOARTE, self.cale_raport(s.nr)) if stare.get("raport_nou") else ():
+                try:
+                    rel_cale = Path(os.path.relpath(cale.resolve(), Path(top).resolve())).as_posix()
+                except ValueError:
+                    continue
+                if cale.is_file() and not rel_cale.startswith("../"):
+                    continuturi[rel_cale] = (lambda c: lambda head: c)(
+                        cale.read_bytes().decode("utf-8", errors="surrogateescape"))
+            commit = comite_continuturi(top, continuturi,
+                                        ("Raportul" if stare.get("raport_nou") else "Jurnal: raportul")
+                                        + f" lucrării {s.nr} ({self.titlu(s.nr)})")
         if commit:
             print(f"Raportul lucrării {s.nr} e comis în {top} ({commit[:9]}).", flush=True)
         return commit
@@ -6806,7 +7250,10 @@ class Dirijor:
         self.stari.mkdir(mode=0o700, parents=True, exist_ok=True)
         with lacat(self.stari / "jurnal.lock"):
             self._reia_adaugarea_in_jurnal()
-            return self._indreapta_ora_jurnal(nr, stare)
+            nota = self._indreapta_ora_jurnal(nr, stare)
+            if nota:
+                self._noteaza_jurnalul()
+            return nota
 
     def _indreapta_ora_jurnal(self, nr, stare):
         incercari = [x for x in stare.get("incercari", []) if isinstance(x.get("inceput"), (int, float))]
@@ -6853,7 +7300,8 @@ class Dirijor:
         if stare.get("copie") and s.text_liber:
             # Sarcina 184: raportul scris în jurnalul copiei trece în jurnalul echipei, înaintea orei și a commiturilor.
             self.muta_jurnalul_copiei(s, stare)
-        if s.text_liber and "ora_jurnal" not in stare and isinstance(stare.get("rezultat"), str):
+        if s.text_liber and not stare.get("raport_nou") and "ora_jurnal" not in stare \
+                and isinstance(stare.get("rezultat"), str):
             # Sarcina 132: înainte de commituri, ca jurnalul îndreptat să intre în ele. Nota intră o singură dată
             # în rezultat, înaintea liniei „PENTRU ANDREI:” (sau a ultimei linii), ca „REZULTAT:” să rămână ultima.
             try:
@@ -6875,6 +7323,18 @@ class Dirijor:
             cod = self.verifica_doar_citire(s, stare)
             if cod is not None:
                 return cod
+        if s.text_liber and stare.get("raport_nou") and not stare.get("jurnal_direct_acceptat"):
+            # Sarcina 318: raportul merge în raport.md; jurnalul se scrie doar prin lacăt (adauga-mesaj, jurnal_scrie).
+            directe = self.scrieri_directe_in_jurnal(s, stare)
+            if directe:
+                stare.update(faza="neconfirmat", fara_scrieri=False, jurnal_direct=directe, motiv=(
+                    "Lucrarea a scris direct în Echipa/Jurnal.md (fără `adauga-mesaj` sau `jurnal_scrie`): "
+                    + "; ".join(directe[:3]) + ("…" if len(directe) > 3 else "") + ". Raportul ei e în "
+                    f"`{self.cale_echipa(self.cale_raport(s.nr))}`. După control: `reia {s.nr} --forteaza` "
+                    f"(publică) sau `inchide {s.nr}`."))
+                self.salveaza(s.nr, stare)
+                print(stare["motiv"], flush=True)
+                return 1
         if s.construieste and s.text_liber:
             cod = self.construieste(s, stare)
             if cod is not None:
@@ -6994,6 +7454,23 @@ class Dirijor:
                                                  stare["efort"], tokeni, minute)))
             self.salveaza(s.nr, stare)
         self.inregistreaza_consum(s, incercari, stare.get("consum"))
+        stare["pentru_andrei"] = self.rand_pentru_andrei(s.nr, stare, rezultate["rezultat.md"]
+                                                         if s.text_liber else None)
+        if s.tip == "apis-local":
+            stare["pentru_andrei"] = (f"Au apărut {len(raport['candidati'])} termeni noi propuși pentru Apis; "
+                                      "îi vei vedea după verificare.")
+        if stare.get("raport_nou") and not self.cale_raport(s.nr).is_file():
+            # Sarcina 318: fără raport.md, raportul e răspunsul final al lucrării.
+            scrie(self.cale_raport(s.nr), "(Lucrarea n-a scris raport.md; acesta e răspunsul ei final.)\n\n"
+                  + continut)
+        if "raport_inregistrat" not in stare:
+            try:
+                self.inregistreaza_raportul(s, stare)
+                stare["raport_inregistrat"] = True
+            except (OSError, ValueError) as e:
+                stare["raport_inregistrat"] = False
+                print(f"Rândul din {RAPOARTE} nu s-a putut scrie: {e}", flush=True)
+            self.salveaza(s.nr, stare)
         if s.text_liber and "raport_comis" not in stare:
             # Sarcina 184: raportul lucrării se comite în Git-ul jurnalului; o greșeală aici nu oprește publicarea
             # (raportul rămâne în jurnal, iar următoarea publicare îl comite, ca al unei lucrări publicate).
@@ -7004,11 +7481,6 @@ class Dirijor:
                 stare["raport_necomis"] = " ".join(str(e).split())[:300]
                 print(f"Raportul din jurnal n-a putut fi comis: {stare['raport_necomis']}", flush=True)
             self.salveaza(s.nr, stare)
-        stare["pentru_andrei"] = self.rand_pentru_andrei(s.nr, stare, rezultate["rezultat.md"]
-                                                         if s.text_liber else None)
-        if s.tip == "apis-local":
-            stare["pentru_andrei"] = (f"Au apărut {len(raport['candidati'])} termeni noi propuși pentru Apis; "
-                                      "îi vei vedea după verificare.")
         stare.update(faza="publicat", publicat_la=time.time())
         stare.pop("rezultat")
         stare.pop("motiv", None)
@@ -7974,12 +8446,17 @@ class Dirijor:
                 self.salveaza(nr, stare)
                 return self.pas_de_scriere(s, stare)
         else:
+            if RAPOARTE_SEPARATE and not s.baza_separata and "raport_nou" not in stare \
+                    and not stare.get("incercari") and faza != "in_lucru":
+                # Sarcina 318: lucrările pornite de acum își scriu raportul în raport.md (COGNITO_RAPORT).
+                stare["raport_nou"] = True
+                stare["jurnal_la_pornire"] = self.amprente_intrarilor(nr)
             prompt = (self.coada / "_comun.md").read_text(encoding="utf-8") + "\n\n"
             prompt += s.fisier.read_text(encoding="utf-8")
             if s.doar_citire:
                 prompt += self.nota_doar_citire(s)
             if not s.baza_separata and not in_copie:
-                prompt += self.nota_atelier()
+                prompt += self.nota_atelier(self.cale_raport(nr) if stare.get("raport_nou") else None)
             if s.baza_separata:
                 python_cli = shlex.quote(sys.executable)
                 nume = ", ".join(s.date_separate or ("cognito.db",))
@@ -8059,8 +8536,11 @@ class Dirijor:
                         self.salveaza(nr, stare)
                         print(stare["motiv"], flush=True)
                         return 1
+                    if stare.get("raport_nou"):
+                        self.raport_in_copie(nr, stare["copie"]).parent.mkdir(parents=True, exist_ok=True)
                     argv = replace(s, dosar=dosar_cli).cli(
-                        prompt + self.nota_copie(s, stare["copie"]), stare.get("sesiune"),
+                        prompt + self.nota_copie(s, stare["copie"], self.raport_in_copie(nr, stare["copie"])
+                                                 if stare.get("raport_nou") else None), stare.get("sesiune"),
                         in_copie=self.scrieri_in_copie(stare["copie"]))
                 else:
                     argv = s.cli(prompt, stare.get("sesiune"), self.scrieri_interzise(s),
@@ -8124,6 +8604,8 @@ class Dirijor:
                             if s.baza_separata:
                                 flux["env"].pop(VAR_COGNITO, None)
                                 flux["env"].pop(VAR_ECHIPA, None)
+                            if stare.get("raport_nou") and not s.baza_separata:
+                                flux["env"][VAR_RAPORT] = str(self.tinta_raport(s, stare))
                             marcaj = flux["env"].setdefault(VAR_LUCRARE_PROCES, stare["log"])
                             with urmareste_arbore_cli() as observate:
                                 r = subprocess.run(argv, cwd=dosar_cli, stdout=log, stderr=subprocess.STDOUT,
@@ -9772,6 +10254,12 @@ class Dirijor:
             procent = round(100 * rtk["scutiti"] / rtk["intrare"]) if rtk["intrare"] else 0
             randuri += ["", f"RTK în coadă: {rtk['comenzi']} comenzi, {tokeni_scurt(rtk['intrare'])} tokeni la "
                         f"intrare, {tokeni_scurt(rtk['scutiti'])} scutiți ({procent}%)."]
+        octopus = self.octopus_activ()
+        self.tablou("octopus", octopus)
+        if octopus:
+            randuri += ["", f"Octopus: o sesiune activă din {ora_scurta(octopus['de_la'], acum)}"
+                        + (f" ({octopus['client']})" if octopus.get("client") else "")
+                        + f", ultima acțiune la {ora_scurta(octopus['ultima'], acum)}."]
         ocupant = self.ocupant_date()
         self.tablou("banda_date", ocupant)
         if ocupant is None:
@@ -9784,31 +10272,57 @@ class Dirijor:
         return randuri + self.ultimele_lucrari(stari, acum)
 
     def ultimele_lucrari(self, stari, acum):
-        """Ultimele lucrări publicate, cu ora, agentul și rândul pentru Andrei."""
+        """Ultimele lucrări publicate, cu ora, agentul și rândul pentru Andrei. Sarcina 318: din Rapoarte.jsonl
+        (cu cele publicate înainte, din stare); rândurile „nimic nou” nu apar, ci se adună pe capitol la import."""
+        din_rapoarte = {}
+        for r in self.rapoarte():
+            din_rapoarte[(r["sarcina"], r.get("fel") == "capitol")] = r
         lucrari = []
         for nr, st in stari.items():
-            if st.get("faza") != "publicat":
+            if st.get("faza") != "publicat" or (nr, False) in din_rapoarte:
                 continue
             ora = st.get("publicat_la") or st.get("inchisa_la") or st.get("terminat")
             if not isinstance(ora, (int, float)):
                 f = self.marcaj(nr).parent / "rezultat.md"
                 ora = f.stat().st_mtime if f.is_file() else 0
-            lucrari.append((ora, nr, st))
-        lucrari.sort(key=lambda x: x[0], reverse=True)
+            lucrari.append((ora, nr, st, None))
+        for (nr, capitol), r in din_rapoarte.items():
+            if not capitol and (st := stari.get(nr)) is not None and st.get("faza") != "publicat":
+                continue                                  # reluată după publicare: rândul vechi nu mai e de actualitate
+            ora = r.get("la")
+            if not isinstance(ora, (int, float)):
+                try:
+                    ora = datetime.strptime(r.get("ora") or "", "%Y-%m-%d %H:%M").replace(tzinfo=FUS).timestamp()
+                except ValueError:
+                    ora = 0
+            lucrari.append((ora, nr, stari.get(nr) or {}, r))
         nume = dict(AGENTI)
+        vizibile = []
+        for ora, nr, st, r in lucrari:
+            rand = r["pentru_andrei"] if r else self.rand_pentru_andrei(nr, st)
+            if NIMIC_NOU.fullmatch(str(rand).strip().strip("*_` ")):
+                continue
+            vizibile.append((ora, nr, st, r, rand))
+        vizibile.sort(key=lambda x: (x[0], x[3] is not None and x[3].get("fel") == "capitol"), reverse=True)
         date, randuri = [], ["", "**Ultimele lucrări, pe scurt**", ""]
-        for ora, nr, st in lucrari[:ULTIMELE]:
-            agent = nume.get(st.get("lucrator"), st.get("lucrator") or "?")
-            rand = self.rand_pentru_andrei(nr, st)
-            titlu = self.titlu(nr)
-            if st.get("inchisa"):
+        for ora, nr, st, r, rand in vizibile[:ULTIMELE]:
+            capitol = bool(r and r.get("fel") == "capitol")
+            lucrator = (r or {}).get("agent") or st.get("lucrator")
+            agent = "dirijorul" if capitol else nume.get(lucrator, lucrator or "?")
+            titlu = r["titlu"] if capitol else self.titlu(nr)
+            if not capitol and titlu == nr and r and r.get("titlu"):
+                titlu = r["titlu"]
+            if st.get("inchisa") and not capitol:
                 # Sarcina 132: închisă de Andrei, fără lucrător; numele și când fișierul ei nu mai e în coadă.
                 agent = "închisă de Andrei"
                 if titlu == nr:
                     titlu = st.get("titlu") or self.titlu_din_git(nr) or f"Sarcina {nr}"
             randuri.append(f"- {ora_scurta(ora, acum) if ora else '?'} · {agent} · {titlu}: {rand}")
-            date.append({"sarcina": nr, "eticheta": self.eticheta(nr), "titlu": titlu, "agent": st.get("lucrator"),
-                         "nume_agent": agent, "model": model_folosit(st), "la": ora or None, "pentru_andrei": rand})
+            date.append({"sarcina": nr, "eticheta": self.eticheta(nr), "titlu": titlu, "agent": lucrator,
+                         "nume_agent": agent, "model": (r or {}).get("model") if r else model_folosit(st),
+                         "la": ora or None, "pentru_andrei": rand,
+                         **({"raport": r["cale"]} if r and r.get("cale") else {}),
+                         **({"capitol": r.get("capitol"), "sarcini": r.get("sarcini", [])} if capitol else {})})
         self.tablou("ultimele_lucrari", date)
         return randuri if date else ["", "**Ultimele lucrări, pe scurt:** nimic publicat încă."]
 
@@ -10375,10 +10889,10 @@ def parser_cli():
     parser.add_argument("--dosar", type=Path, default=COGNITO)
     parser.add_argument("comanda", choices=("adauga", "porneste", "reia", "inchide", "stare", "opreste",
                                             "ciorna", "panou", "aproba", "consum-modele", "roteste-jurnalul", "adauga-raport",
-                                            "opreste-lucrarea", "_ruleaza", "_pazeste", "_stare", "_veghe",
+                                            "adauga-mesaj", "jurnal", "opreste-lucrarea", "_ruleaza", "_pazeste", "_stare", "_veghe",
                                             "_panou", "confirma-agent"),
                         metavar="{porneste,adauga,reia,aproba,inchide,stare,opreste,opreste-lucrarea,ciorna,panou,"
-                                "confirma-agent,consum-modele,roteste-jurnalul,adauga-raport}")
+                                "confirma-agent,consum-modele,roteste-jurnalul,adauga-mesaj,jurnal}")
     parser.add_argument("numere", nargs="*")
     parser.add_argument("--forteaza", action="store_true",
                         help="reia: după controlul tău, și o sarcină care poate avea scrieri")
@@ -10392,6 +10906,8 @@ def parser_cli():
     parser.add_argument("--proba", action="store_true",
                         help="roteste-jurnalul: doar spune ce intrări ar muta, fără să scrie nimic")
     parser.add_argument("--acum", help="roteste-jurnalul: ora de referință („AAAA-LL-ZZ HH:MM”), pentru probe pe copii")
+    parser.add_argument("--pentru", choices=DESTINATARI, help="jurnal: intrările noi pentru acest destinatar (și toți)")
+    parser.add_argument("--de-la", help="jurnal: numărul ultimei intrări citite sau „mea” (implicit)")
     return parser
 
 
@@ -10442,9 +10958,17 @@ def main():
             print(f"Panoul de control: {ADRESA_PANOU}")
         elif a.comanda == "_panou" and not a.numere:
             return d.panou()
-        elif a.comanda == "adauga-raport" and not a.numere:
-            d.adauga_raport(sys.stdin.buffer.read().decode("utf-8"))
-            print("Raportul a intrat în jurnal.")
+        elif a.comanda in ("adauga-mesaj", "adauga-raport") and not a.numere:
+            d.adauga_mesaj(sys.stdin.buffer.read().decode("utf-8"))
+            print("Mesajul a intrat în jurnal.")
+        elif a.comanda == "jurnal" and not a.numere and a.pentru:
+            de_la = None if a.de_la in (None, "mea") else int(a.de_la) if a.de_la.isdigit() else a.de_la
+            r = d.jurnal_pentru(a.pentru, de_la)
+            for x in r["intrari"]:
+                print(f"<!-- intrarea {x['intrare']} -->\n{x['text']}\n")
+            print(f"De la intrarea {r['de_la']}: {cate_intrari(len(r['intrari']))} pentru {a.pentru}"
+                  + (f", încă {r['mai_sunt']} (--de-la {r['urmatorul_de_la']})" if r["mai_sunt"] else "")
+                  + f". Data viitoare: --de-la {r['urmatorul_de_la']}.", file=sys.stderr)
         elif a.comanda == "roteste-jurnalul" and not a.numere:
             acum = datetime.fromisoformat(a.acum) if a.acum else None
             if not a.proba:

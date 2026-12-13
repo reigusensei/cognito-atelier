@@ -173,8 +173,9 @@ def citeste_cod():
     return (cod, None) if cod else (None, "")
 
 
-def apel_panou(nume, argumente):
-    """Rezultatul `tools/call` pentru o unealtă, de la panou; orice eșec al legăturii devine un rezultat cu isError."""
+def apel_panou(nume, argumente, legatura=None):
+    """Rezultatul `tools/call` pentru o unealtă, de la panou; orice eșec al legăturii devine un rezultat cu isError.
+    `legatura` (sarcina 318): {sesiune, octopus, client}, pentru lacătul lui Octopus și identitatea din jurnal."""
     try:
         cerere = (json.dumps({"cod": "", "unealta": nume, "argumente": argumente}, ensure_ascii=False,
                              allow_nan=False) + "\n").encode("utf-8")
@@ -190,8 +191,9 @@ def apel_panou(nume, argumente):
         return text_eroare(REFUZ % motiv)
     if motiv == "":
         return text_eroare(OPRITA)
-    cerere = (json.dumps({"cod": cod, "unealta": nume, "argumente": argumente}, ensure_ascii=False,
-                         allow_nan=False) + "\n").encode("utf-8")
+    cerere = dict(legatura or {})
+    cerere.update(cod=cod, unealta=nume, argumente=argumente)
+    cerere = (json.dumps(cerere, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
     s = socket_nou()
     try:
         s.settimeout(TIMP_LEGATURA)
@@ -234,6 +236,8 @@ def apel_panou(nume, argumente):
 
 # Puntea instalată cu Claude Desktop funcționează și separat de celelalte module.
 UNELTE_CITIRE_NUME = ("stare", "sarcina", "jurnal")
+# Sarcina 318: și legăturile doar pentru citire scriu mesaje în jurnal (sub lacăt, fără să schimbe coada).
+UNELTE_FARA_OCTOPUS = UNELTE_CITIRE_NUME + ("jurnal_scrie",)
 VAR_MCP_DOAR_CITIRE = "COGNITO_MCP_DOAR_CITIRE"
 
 
@@ -244,6 +248,9 @@ class Punte:
         self.scriere = threading.Lock()
         restrictie = os.environ.get(VAR_MCP_DOAR_CITIRE, "").strip().lower()
         self.doar_citire = not octopus or restrictie in ("1", "da", "true", "yes")
+        # Sarcina 318: fiecare proces al punții e o sesiune; panoul ține lacătul lui Octopus pe ea.
+        self.sesiune = hashlib.sha256(os.urandom(16)).hexdigest()[:32]
+        self.client = None
 
     def trimite(self, mesaj):
         try:
@@ -278,8 +285,11 @@ class Punte:
         info = citeste_unelte()
         unelte = info.get("tools") or []
         if self.doar_citire:
-            unelte = [u for u in unelte if isinstance(u, dict) and u.get("name") in UNELTE_CITIRE_NUME]
+            unelte = [u for u in unelte if isinstance(u, dict) and u.get("name") in UNELTE_FARA_OCTOPUS]
         if metoda == "initialize":
+            client = params.get("clientInfo")
+            if isinstance(client, dict) and isinstance(client.get("name"), str):
+                self.client = client["name"][:100]
             versiuni = info.get("versiuni") or list(VERSIUNI)
             cerut = params.get("protocolVersion")
             rezultat = {"protocolVersion": cerut if cerut in versiuni else versiuni[0],
@@ -287,7 +297,8 @@ class Punte:
                         "serverInfo": info.get("serverInfo") or {"name": "cognito", "title": "MCP Cognito",
                                                                  "version": "1.0"}}
             if self.doar_citire:
-                rezultat["instructions"] = "Coada Cognito, doar citire: stare, sarcina, jurnal."
+                rezultat["instructions"] = ("Coada Cognito, doar citire: stare, sarcina, jurnal; mesajele în jurnal "
+                                            "doar cu jurnal_scrie.")
             elif info.get("instructions"):
                 rezultat["instructions"] = info["instructions"]
         elif metoda == "ping":
@@ -296,13 +307,14 @@ class Punte:
             rezultat = {"tools": unelte}
         elif metoda == "tools/call":
             nume = params.get("name")
-            if self.doar_citire and nume not in UNELTE_CITIRE_NUME:
+            if self.doar_citire and nume not in UNELTE_FARA_OCTOPUS:
                 return self.eroare(id_, -32602, "Legătura Cognito e doar pentru citire.")
             cunoscute = {u.get("name") for u in unelte if isinstance(u, dict)}
             if not isinstance(nume, str) or (cunoscute and nume not in cunoscute):
                 return self.eroare(id_, -32602, f"Unealtă necunoscută: {str(nume)[:100]!r}.")
             argumente = params.get("arguments")
-            rezultat = apel_panou(nume, {} if argumente is None else argumente)
+            rezultat = apel_panou(nume, {} if argumente is None else argumente,
+                                  {"sesiune": self.sesiune, "octopus": not self.doar_citire, "client": self.client})
         else:
             return self.eroare(id_, -32601, f"Metodă necunoscută: {metoda}.")
         return {"jsonrpc": "2.0", "id": id_, "result": rezultat}

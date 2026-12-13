@@ -206,7 +206,8 @@ elif worker == "claude":
     emit(type="result", subtype="success", is_error=False, session_id="sesiune-claude",
          result={"nefacut": "Nu am lucrat.\n\n**REZULTAT: nefăcut — fără Bash**", "fara_linie": "Am terminat.",
                  "andrei": "Detalii tehnice.\n\n**PENTRU ANDREI:** Tyto nou arată explicațiile. Nu ai nimic de "
-                           "făcut.\nREZULTAT: făcut"}.get(
+                           "făcut.\nREZULTAT: făcut",
+                 "nimic": "Detalii.\n\nPENTRU ANDREI: nimic nou\nREZULTAT: făcut"}.get(
              mode, "Rezultat Claude\nREZULTAT: făcut"), usage={"input_tokens": 10, "output_tokens": 5,
                                          "cache_read_input_tokens": 2})
 else:
@@ -2488,6 +2489,7 @@ else:
                     self.assertIn(f".claude/{nume}", stare["commit"]["esuat"]["fisiere"])
                     self.assertFalse(cale.exists())
 
+    @patch.object(dirijor, "RAPOARTE_SEPARATE", False)   # drumul vechi (raportul în jurnal), sarcina 318
     def test_codex_commitul_il_face_dirijorul(self):
         git = self.depozit_cognito('Path("Echipa/Jurnal.md").write_text("# Jurnal\\n\\n## raport\\n")\n'
                                    'Path("Echipa/nou.md").write_text("nou\\n")\n'
@@ -2505,6 +2507,7 @@ else:
         self.assertEqual(git("show", "--name-only", "--format=", "HEAD").split(), ["Echipa/Jurnal.md"])
         self.assertIn("## raport\n", git("show", "HEAD:Echipa/Jurnal.md"))
         self.assertEqual(sorted(git("status", "--porcelain").splitlines()), ["?? Echipa/Coada/1-proba.md", "?? Echipa/Consum.tsv",
+                                                                   "?? Echipa/Rapoarte.jsonl",   # sarcina 318
                                                                    "?? notite.txt"])
         self.assertEqual(stare["commit"]["gata"][str(self.dosar.resolve())]["fisiere"], 1)
         self.assertFalse((self.d.marcaj("1").parent / "copie").exists())          # copia se șterge la publicare
@@ -2515,6 +2518,7 @@ else:
         self.assertEqual(self.d.ruleaza("2"), 0)
         self.assertEqual(git("rev-parse", "HEAD"), inceput)
 
+    @patch.object(dirijor, "RAPOARTE_SEPARATE", False)   # drumul vechi (raportul în jurnal), sarcina 318
     def test_codex_cu_fisiere_nepermise_ramane_de_decis(self):
         git = self.depozit_cognito('Path("Echipa/Jurnal.md").write_text("# Jurnal\\n\\n## raport\\n")\n'
                                    'Path("Echipa/cod.py").write_text("schimbat\\n")\n')
@@ -2540,6 +2544,7 @@ else:
         self.assertEqual((self.d.echipa / "cod.py").read_text(), "schimbat\n")
         self.assertEqual(len(self.apeluri()), 1)
 
+    @patch.object(dirijor, "RAPOARTE_SEPARATE", False)   # drumul vechi (raportul în jurnal), sarcina 318
     def test_184_jurnal_cu_rapoartele_necomise_ale_altora_nu_opreste_lucrarea(self):
         # Cazul real 166 (12.12, 18:19): în jurnal stăteau rapoartele necomise ale altor lucrări. Lucrarea se
         # publică, iar commitul ei ia doar intrarea ei; ale altora rămân în jurnal, necomise.
@@ -2644,6 +2649,7 @@ else:
         self.assertEqual(self.d.citeste_stare("1")["faza"], "publicat")
         self.assertEqual(len(self.apeluri()), 1)
 
+    @patch.object(dirijor, "RAPOARTE_SEPARATE", False)   # drumul vechi (raportul în jurnal), sarcina 318
     def test_159_doar_citire_cu_fisiere_nepermise_in_sistem(self):
         git = self.depozit_cognito('Path("Echipa/Jurnal.md").write_text("# Jurnal\\n\\n## raport\\n")\n'
                                    'Path("Lucru").mkdir(exist_ok=True)\n'
@@ -3162,7 +3168,7 @@ Path(tinta, "1-start.png").write_bytes(b"png")
         self.assertIn("| GPT/Codex | lucrează la „Panoul nou de control” (`8-proba`)", pagina)
         tablou = json.loads((self.d.stari / "tablou.json").read_text())
         self.assertEqual({"actualizat", "pauza", "de_decis", "agenti", "banda_date", "ultimele_lucrari", "coada",
-                          "incercari", "asteptari", "spatiu_stari"}, set(tablou))
+                          "incercari", "asteptari", "spatiu_stari", "octopus"}, set(tablou))   # octopus: 318
         codex = next(a for a in tablou["agenti"] if a["agent"] == "codex")
         self.assertEqual((codex["acum"]["stare"], codex["acum"]["sarcina"], codex["acum"]["titlu"]),
                          ("lucreaza", "8", "Panoul nou de control"))
@@ -3206,6 +3212,7 @@ Path(tinta, "1-start.png").write_bytes(b"png")
             self.assertNotIn("Încercări:", self.d.stare().read_text())
         self.assertIsNone(json.loads((self.d.stari / "tablou.json").read_text())["incercari"])
 
+    @patch.object(dirijor, "RAPOARTE_SEPARATE", False)   # drumul vechi (raportul în jurnal), sarcina 318
     def test_132_ora_gresita_din_jurnal_se_indreapta_la_publicare(self):
         jurnal = self.d.echipa / "Jurnal.md"
         jurnal.write_text("# Jurnal\n\n## 2026-12-01 10:00 — Claude → Claude (Octopus): sarcina 1\n\nvechi\n\n"
@@ -4338,6 +4345,7 @@ class ProbeRTK(unittest.TestCase):
     """Sarcina 62: evidența RTK a sesiunilor claude, cu lucrătorii simulați din ProbeDirijor."""
     setUp = ProbeDirijor.setUp
     executabil = ProbeDirijor.executabil
+    apeluri = ProbeDirijor.apeluri
     sarcina = ProbeDirijor.sarcina
     apeluri = ProbeDirijor.apeluri
     consum = ProbeDirijor.consum
@@ -6002,6 +6010,236 @@ print(round((d.reluare_la("Try again at " + toamna[1], toamna[0]) - toamna[0]) /
                 # Prima 03:10 după 03:50 (ora de vară) e 03:10 ora de iarnă, peste 20 de minute (nu peste o zi).
                 self.assertEqual({"Europe/Bucharest": "20", "UTC": "20", "America/New_York": "20"}[fus], linii[18])
 
+
+
+class ProbeComunicare(unittest.TestCase):
+    """Sarcina 318: rapoartele în raport.md și Rapoarte.jsonl, mesajele prin lacăt, „nimic nou”, un singur Octopus."""
+    setUp = ProbeDirijor.setUp
+    executabil = ProbeDirijor.executabil
+    apeluri = ProbeDirijor.apeluri
+
+    def lucrare(self, nr, titlu="Probă", nume="proba", cod='Path(os.environ["COGNITO_RAPORT"]).write_text("Raportul meu.\\n")\n'):
+        (self.dosar / "lucru.py").write_text(cod)
+        os.environ["COGNITO_PROBA_LUCRU"] = str(self.dosar / "lucru.py")
+        self.addCleanup(os.environ.pop, "COGNITO_PROBA_LUCRU", None)
+        (self.d.coada / f"{nr}-{nume}.md").write_text(
+            f"Lucrător: claude\nEfort: high\nDosar: {self.dosar}\n\n# Sarcina {nr}: {titlu}\n")
+
+    def test_318_raportul_merge_in_raport_md_si_in_rapoarte(self):
+        jurnal = self.d.echipa / "Jurnal.md"
+        jurnal.write_text("# Jurnal\n\n## 2026-12-13 10:00 — codex → octopus: ceva\n\nx\n")
+        inainte = jurnal.read_bytes()
+        os.environ["COGNITO_PROBA"] = "andrei"
+        self.addCleanup(os.environ.__setitem__, "COGNITO_PROBA", "succes")
+        self.lucrare("1", "Lucrarea simulată")
+        self.assertEqual(self.d.ruleaza("1"), 0)
+        st = self.d.citeste_stare("1")
+        self.assertEqual((st["faza"], st["raport_nou"]), ("publicat", True))
+        self.assertEqual((self.d.stari / "1/raport.md").read_text(), "Raportul meu.\n")
+        self.assertEqual(jurnal.read_bytes(), inainte)                            # jurnalul nu se schimbă
+        randuri = [json.loads(x) for x in (self.d.echipa / "Rapoarte.jsonl").read_text().splitlines()]
+        self.assertEqual(len(randuri), 1)
+        r = randuri[0]
+        self.assertEqual({"sarcina", "agent", "model", "ora", "titlu", "pentru_andrei", "cale", "id", "la"}, set(r))
+        self.assertEqual((r["sarcina"], r["agent"], r["titlu"], r["cale"]),
+                         ("1", "claude", "Lucrarea simulată", "Echipa/Coada/stare/1/raport.md"))
+        self.assertEqual(r["pentru_andrei"], "Tyto nou arată explicațiile. Nu ai nimic de făcut.")
+        self.assertRegex(r["ora"], r"^\d{4}-\d\d-\d\d \d\d:\d\d$")
+        pagina = self.d.stare().read_text()
+        self.assertIn("· Claude · Lucrarea simulată: Tyto nou arată explicațiile.", pagina)
+        tablou = json.loads((self.d.stari / "tablou.json").read_text())
+        self.assertEqual(tablou["ultimele_lucrari"][0]["raport"], "Echipa/Coada/stare/1/raport.md")
+        # O a doua publicare (de pildă după o oprire) nu dublează rândul.
+        self.d.inregistreaza_raportul(self.d.sarcina("1"), st)
+        self.assertEqual(len((self.d.echipa / "Rapoarte.jsonl").read_text().splitlines()), 1)
+
+    def test_318_fara_raport_md_raportul_e_raspunsul_final(self):
+        self.lucrare("1", cod="pass\n")
+        self.assertEqual(self.d.ruleaza("1"), 0)
+        text = (self.d.stari / "1/raport.md").read_text()
+        self.assertIn("Rezultat Claude", text)
+
+    def test_318_scrierea_directa_in_jurnal_opreste_lucrarea(self):
+        jurnal = self.d.echipa / "Jurnal.md"
+        jurnal.write_text("# Jurnal\n")
+        self.lucrare("1", cod=f'open({str(jurnal)!r}, "a").write("\\n## 2026-12-13 10:00 — Claude → Octopus: sarcina 1\\n\\nraport\\n")\n'
+                     'Path(os.environ["COGNITO_RAPORT"]).write_text("r\\n")\n')
+        self.assertEqual(self.d.ruleaza("1"), 1)
+        st = self.d.citeste_stare("1")
+        self.assertEqual(st["faza"], "neconfirmat")
+        self.assertIn("a scris direct în Echipa/Jurnal.md", st["motiv"])
+        self.assertFalse((self.d.echipa / "Rapoarte.jsonl").exists())
+        # Un mesaj trimis prin lacăt (adauga-mesaj) care numește lucrarea nu o oprește.
+        self.lucrare("2", cod='import subprocess, sys\n'
+                     f'subprocess.run([sys.executable, {str(dirijor.SCRIPT)!r}, "--dosar", {str(self.dosar)!r}, "adauga-mesaj"],'
+                     ' input="## 2026-12-13 10:05 — claude-code → octopus: sarcina 2, o întrebare\\n\\nx\\n", text=True, check=True)\n'
+                     'Path(os.environ["COGNITO_RAPORT"]).write_text("r\\n")\n')
+        self.assertEqual(self.d.ruleaza("2"), 0)
+        self.assertIn("sarcina 2, o întrebare", jurnal.read_text())
+        # După controlul lui Andrei, `reia --forteaza` publică prima lucrare fără un nou apel al agentului.
+        apeluri = len(self.apeluri())
+        with patch.object(self.d, "adauga"):
+            self.d.reia("1", forteaza=True)
+        self.assertEqual(self.d.ruleaza("1"), 0)
+        self.assertEqual(self.d.citeste_stare("1")["faza"], "publicat")
+        self.assertEqual(len(self.apeluri()), apeluri)
+
+    def test_318_nimic_nou_nu_apare_si_capitolul_se_aduna_la_import(self):
+        os.environ["COGNITO_PROBA"] = "nimic"
+        self.addCleanup(os.environ.__setitem__, "COGNITO_PROBA", "succes")
+        for nr, nume in (("1", "banescu-c5-explicatii-scriere"), ("2", "banescu-c5-explicatii-verificare")):
+            self.lucrare(nr, f"Bănescu c5 — {nume}", nume)
+            self.assertEqual(self.d.ruleaza(nr), 0)
+        self.assertNotIn("nimic nou", self.d.stare().read_text())
+        self.lucrare("3", "Bănescu c5 — explicații, import", "banescu-c5-explicatii-import",
+                     cod='Path(os.environ["COGNITO_RAPORT"]).write_text("Am importat 39 de grile cu explicații.\\n")\n')
+        self.assertEqual(self.d.ruleaza("3"), 0)
+        pagina = self.d.stare().read_text()
+        self.assertNotIn("nimic nou", pagina)
+        self.assertIn("· dirijorul · Bănescu, capitolul 5: Bănescu, capitolul 5: 39 de grile cu explicații, "
+                      "în aplicație", pagina)
+        capitol = [json.loads(x) for x in (self.d.echipa / "Rapoarte.jsonl").read_text().splitlines()][-1]
+        self.assertEqual((capitol["fel"], capitol["capitol"], capitol["sarcini"]), ("capitol", "banescu-c5", ["1", "2", "3"]))
+
+    def test_318_comite_raportul_si_rapoartele(self):
+        def git(*args):
+            return subprocess.run(["git", "-C", str(self.dosar), *args], check=True, capture_output=True,
+                                  text=True).stdout
+        (self.d.echipa / "Jurnal.md").write_text("# Jurnal\n")
+        git("add", "-A")
+        git("commit", "-qm", "jurnal")
+        self.lucrare("1")
+        self.assertEqual(self.d.ruleaza("1"), 0)
+        self.assertEqual(git("log", "-1", "--format=%s").strip(), "Raportul lucrării 1 (Probă)")
+        self.assertEqual(sorted(git("show", "--name-only", "--format=", "HEAD").split()),
+                         ["Echipa/Coada/stare/1/raport.md", "Echipa/Rapoarte.jsonl"])
+
+    def test_318_mesaj_prin_unealta_titlu_limita_si_scrieri_simultane(self):
+        jurnal = self.d.echipa / "Jurnal.md"
+        jurnal.write_text("# Jurnal\n\nCap.\n")
+        acum = datetime(2026, 12, 13, 22, 5, tzinfo=dirijor.FUS)
+        r = self.d.scrie_mesaj("codex", "Octopus", "o întrebare", "Rândul unu.\nRândul doi.", acum=acum)
+        self.assertEqual(r["titlu"], "2026-12-13 22:05 — codex → octopus: o întrebare")
+        self.assertTrue(jurnal.read_text().endswith(
+            "\n\n## 2026-12-13 22:05 — codex → octopus: o întrebare\n\nRândul unu.\nRândul doi.\n"))
+        inainte = jurnal.read_bytes()
+        for text, motiv in (("\n".join(f"r{i}" for i in range(9)), "9 rânduri"),
+                            ("## 2026-12-13 22:00 — codex → octopus: titlu de mână\nx", "Corpul nu are titluri"),
+                            ("x", "Destinatar necunoscut")):
+            with self.subTest(motiv=motiv), self.assertRaisesRegex(ValueError, motiv.split()[0]):
+                self.d.scrie_mesaj("codex", "nimeni" if motiv.startswith("Dest") else "toți", "s", text)
+        self.assertEqual(jurnal.read_bytes(), inainte)
+        with self.assertRaisesRegex(ValueError, "Expeditor"):
+            self.d.scrie_mesaj("gpt", "toți", "s", "x")
+        # Opt rânduri trec; „toți” rămâne cu diacritice în titlu.
+        self.d.scrie_mesaj("agy", "toți, codex", "opt", "\n".join(f"r{i}" for i in range(8)))
+        self.assertIn("— agy → toți, codex: opt\n", jurnal.read_text())
+        # Două procese scriu deodată, de câte 20 de ori: nicio intrare pierdută sau amestecată.
+        cod = ("import sys; sys.path.insert(0, sys.argv[1]); import dirijor; from pathlib import Path\n"
+               "d = dirijor.Dirijor(Path(sys.argv[2]))\n"
+               "for i in range(20): d.scrie_mesaj(sys.argv[3], 'toți', f'{sys.argv[3]} {i}', f'text {i}')\n")
+        procese = [subprocess.Popen([sys.executable, "-c", cod, str(ECHIPA_SURSA), str(self.dosar), cine])
+                   for cine in ("codex", "agy")]
+        self.assertEqual([p.wait(60) for p in procese], [0, 0])
+        intrari = dirijor.intrari_simple(jurnal.read_text())
+        for cine in ("codex", "agy"):
+            self.assertEqual(sorted(i for i in range(20) if any(x.split("\n")[0].endswith(f": {cine} {i}") and
+                                                                x.endswith(f"text {i}") for x in intrari)),
+                             list(range(20)))
+
+    def test_318_readit_intoarce_doar_intrarile_noi_pentru_destinatar(self):
+        jurnal = self.d.echipa / "Jurnal.md"
+        jurnal.write_text("# Jurnal\n\n"
+                          "## 2026-12-13 10:00 — Claude (Octopus) → Codex: veche\n\nveche\n\n"      # 1
+                          "## 2026-12-13 10:05 — Codex → Claude (Octopus): răspunsul meu\n\nx\n\n"  # 2
+                          "## 2026-12-13 10:10 — octopus → codex: nouă\n\nnouă\n\n"                  # 3
+                          "## 2026-12-13 10:11 — agy → octopus: nu e pentru codex\n\ny\n\n"          # 4
+                          "## 2026-12-13 10:12 — Octopus → toți: pentru toți\n\nz\n\n"               # 5
+                          "## 2026-12-13 10:13 — codex → toți: a mea\n\nw\n")                        # 6
+        r = self.d.jurnal_pentru("codex", 2)
+        self.assertEqual([x["intrare"] for x in r["intrari"]], [3, 5])
+        self.assertEqual(r["intrari"][0]["text"], "## 2026-12-13 10:10 — octopus → codex: nouă\n\nnouă")
+        self.assertEqual(r["urmatorul_de_la"], 6)
+        self.assertEqual([x["intrare"] for x in self.d.jurnal_pentru("codex", "mea")["intrari"]], [])
+        self.assertEqual([x["intrare"] for x in self.d.jurnal_pentru("octopus", "mea")["intrari"]], [6])
+        self.assertEqual([x["intrare"] for x in self.d.jurnal_pentru("octopus", 0)["intrari"]], [2, 4, 6])
+        self.assertEqual([x["intrare"] for x in self.d.jurnal_pentru("codex", 0)["intrari"]], [1, 3, 5])
+        cli = subprocess.run([sys.executable, str(dirijor.SCRIPT), "--dosar", str(self.dosar), "jurnal",
+                              "--pentru", "codex", "--de-la", "2"], capture_output=True, text=True)
+        self.assertEqual(cli.returncode, 0, cli.stderr)
+        self.assertIn("nouă", cli.stdout)
+        self.assertIn("pentru toți", cli.stdout)
+        self.assertNotIn("nu e pentru codex", cli.stdout)
+        self.assertNotIn("veche", cli.stdout)
+
+    def test_318_capul_jurnalului_primeste_randurile(self):
+        jurnal = self.d.echipa / "Jurnal.md"
+        jurnal.write_text("# J\n\nText.\n\n**Reguli**\n- **Titlul.** x\n- **„readit”** = vechi.\n- **Alta.**\n\n"
+                          "## 2026-12-13 10:00 — A → B: x\n\ny\n")
+        self.assertTrue(self.d.pune_capul_jurnalului())
+        text = jurnal.read_text()
+        self.assertIn(dirijor.CAP_JURNAL_RAPOARTE + "\n" + dirijor.CAP_JURNAL_READIT + "\n- **Alta.**", text)
+        self.assertNotIn("= vechi", text)
+        self.assertTrue(text.endswith("## 2026-12-13 10:00 — A → B: x\n\ny\n"))
+        self.assertFalse(self.d.pune_capul_jurnalului())
+
+    depozit_cognito = ProbeDirijor.depozit_cognito
+
+    def test_318_codex_in_copie_scrie_raportul_in_copie(self):
+        git = self.depozit_cognito('assert Path(os.environ["COGNITO_RAPORT"]).parent.resolve().is_relative_to(Path.cwd().resolve())\n'
+                                   'Path(os.environ["COGNITO_RAPORT"]).write_text("raport din copie\\n")\n'
+                                   'Path("Echipa/nou.md").write_text("nou\\n")\n')
+        inainte = (self.d.echipa / "Jurnal.md").read_bytes()
+        (self.d.coada / "1-proba.md").write_text(
+            f"Lucrător: codex\nEfort: high\nDosar: {self.dosar}\nSchimbă: Echipa/nou.md\n\n# Probă\n")
+        self.assertEqual(self.d.ruleaza("1"), 0, self.d.citeste_stare("1").get("motiv"))
+        self.assertEqual(self.d.citeste_stare("1")["faza"], "publicat")
+        self.assertEqual((self.d.stari / "1/raport.md").read_text(), "raport din copie\n")
+        self.assertEqual((self.d.echipa / "Jurnal.md").read_bytes(), inainte)
+        self.assertEqual(git("log", "-2", "--format=%s").splitlines(), ["Raportul lucrării 1 (Probă)", "Probă (sarcina 1)"])
+        self.assertEqual(sorted(git("show", "--name-only", "--format=", "HEAD").split()),
+                         ["Echipa/Coada/stare/1/raport.md", "Echipa/Rapoarte.jsonl"])
+
+    def test_318_rotirea_cu_un_scriitor_concurent_prin_unealta_nu_pierde_nimic(self):
+        jurnal = self.d.echipa / "Jurnal.md"
+        vechi = "".join(f"## 2026-11-{z:02d} 10:00 — codex → octopus: vechi {z}\n\nv{z}\n\n" for z in range(1, 21))
+        jurnal.write_text("# Jurnal\n\nCap.\n\n" + vechi, encoding="utf-8")
+        os.utime(jurnal, (time.time() - 3600, time.time() - 3600))          # scris demult, nu chiar acum
+        acum = datetime(2026, 12, 13, 12, 0)
+        cod = ("import sys, time; sys.path.insert(0, sys.argv[1]); import dirijor; from pathlib import Path\n"
+               "d = dirijor.Dirijor(Path(sys.argv[2]))\n"
+               "for i in range(40):\n    d.scrie_mesaj('agy', 'toți', f'nou {i}', f'text {i}'); time.sleep(0.005)\n")
+        scriitor = subprocess.Popen([sys.executable, "-c", cod, str(ECHIPA_SURSA), str(self.dosar)])
+        rezultate = []
+        with patch.object(dirijor, "JURNAL_URMARIRE", 0):
+            while scriitor.poll() is None:
+                rezultate.append(self.d.roteste_jurnalul(acum, proba=True)["rezultat"])
+                r = self.d.roteste_jurnalul(acum)
+                rezultate.append(r["rezultat"])
+                if r["rezultat"] == "renuntat":
+                    self.assertIn("folosit de alt proces", r["motiv"])     # lacătul ținut de scriitor, nu liniștea
+        self.assertEqual(scriitor.wait(60), 0)
+        self.assertIn("rotit", rezultate)
+        self.assertNotIn("esuat", rezultate)
+        toate = dirijor.intrari_simple(jurnal.read_text())
+        for f in (self.d.echipa / "Jurnal_arhiva").glob("*.md"):
+            toate += dirijor.intrari_simple(f.read_text())
+        titluri = [x.split("\n")[0] for x in toate]
+        for z in range(1, 21):
+            self.assertEqual(sum(t.endswith(f": vechi {z}") for t in titluri), 1, z)
+        for i in range(40):
+            self.assertEqual(sum(t.endswith(f": nou {i}") for t in titluri), 1, i)
+
+    def test_318_un_singur_octopus(self):
+        acum = 1_800_000_000
+        self.assertEqual(self.d.ia_octopus("a", "claude-ai", acum=acum)[0], True)
+        ok, alt = self.d.ia_octopus("b", "claude-ai", acum=acum + 60)
+        self.assertEqual((ok, alt["sesiune"]), (False, "a"))
+        self.assertTrue(self.d.ia_octopus("a", acum=acum + 120)[0])                   # o acțiune îl ține viu
+        self.assertFalse(self.d.ia_octopus("b", acum=acum + 120 + 29 * 60)[0])
+        self.assertTrue(self.d.ia_octopus("b", acum=acum + 120 + 30 * 60)[0])          # expiră la 30 de minute
+        ok, date = self.d.ia_octopus("a", preia=True, acum=acum + 120 + 31 * 60)
+        self.assertEqual((ok, date["sesiune"], date["preluat_de_la"]["sesiune"]), (True, "a", "b"))
 
 if __name__ == "__main__":
     unittest.main()

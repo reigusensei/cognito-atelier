@@ -51,7 +51,7 @@ completeaza_path()
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dirijor  # noqa: E402
-from punte_mcp import UNELTE_CITIRE_NUME, dosar_configurat  # noqa: E402
+from punte_mcp import UNELTE_CITIRE_NUME, UNELTE_FARA_OCTOPUS, dosar_configurat  # noqa: E402
 
 VERSIUNI = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")   # prima: cea propusă când clientul cere alta
 VECHIME_MAXIMA = 30                       # după acest prag se semnalează vechimea tabloului
@@ -65,10 +65,13 @@ NUME_CIORNA = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 CHEI_ORA = ("inceput", "terminat", "publicat_la", "reluare", "la", "de_la")
 ACTIUNE = "ACȚIUNE (schimbă starea cozii; cere acordul lui Andrei la fiecare apel). "
 SERVER_INFO = {"name": "cognito", "title": "MCP Cognito", "version": "1.0"}
-INSTRUCTIUNI = ("Coada Cognito: citești cu stare, sarcina, jurnal; acțiunile (porneste_coada, opreste_coada, "
+INSTRUCTIUNI = ("Coada Cognito: citești cu stare, sarcina, jurnal (readit: jurnal cu pentru și de_la); mesajele în "
+                "jurnal doar cu jurnal_scrie; acțiunile (porneste_coada, opreste_coada, "
                 "porneste_ciorna, confirma_agent, reia, reia_dupa_control, inchide, aproba, opreste_sarcina, roteste_jurnalul, "
-                "sarcina_noua) schimbă starea și cer acordul lui Andrei.")
-INSTRUCTIUNI_CITIRE = ("Coada Cognito, doar citire: stare, sarcina, jurnal. Pornirile, opririle, reluările și ciornele "
+                "sarcina_noua, preia_octopus) schimbă starea și cer acordul lui Andrei. O singură sesiune Octopus acționează "
+                "odată (octopus.lock, 30 de minute).")
+INSTRUCTIUNI_CITIRE = ("Coada Cognito, doar citire: stare, sarcina, jurnal (readit: jurnal cu pentru și de_la); mesajele "
+                       "în jurnal doar cu jurnal_scrie. Pornirile, opririle, reluările și ciornele "
                        "le face doar Octopus (regula „Pornirile”); cere-i-le lui sau lui Andrei.")
 # Puntea pentru Claude Desktop (sarcina 60): folderul ei, în afara Desktopului, doar pentru utilizator.
 PUNTE = Path(__file__).resolve().with_name("punte_mcp.py")
@@ -198,10 +201,30 @@ UNELTE = [
             {"numar": NR}, ("numar",), idempotenta=True),
     unealta("jurnal", "Jurnalul echipei",
             "Titlurile ultimelor N intrări din Echipa/Jurnal.md, cu numărul fiecăreia; cu `intrare`, textul întreg "
-            "al intrării cu acel număr. Intrările mai vechi de 7 zile sunt în Echipa/Jurnal_arhiva/ (se spune câte).",
+            "al intrării cu acel număr. „readit”: cu `pentru` (tu) și `de_la` (numărul ultimei intrări citite sau "
+            "„mea”, implicit: după ultima ta intrare), doar intrările noi adresate ție sau tuturor, întregi. "
+            "Intrările mai vechi de 7 zile sunt în Echipa/Jurnal_arhiva/ (se spune câte).",
             {"n": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Câte titluri (implicit 10)."},
-             "intrare": {"type": "integer", "minimum": 1, "description": "Numărul intrării de citit întreagă."}},
+             "intrare": {"type": "integer", "minimum": 1, "description": "Numărul intrării de citit întreagă."},
+             "pentru": {"type": "string", "enum": list(dirijor.DESTINATARI),
+                        "description": "Destinatarul: intrările noi pentru el și pentru toți (toti)."},
+             "de_la": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "string", "enum": ["mea"]}],
+                       "description": "Numărul ultimei intrări citite, sau „mea” (după ultima intrare scrisă de tine)."}},
             idempotenta=True),
+    {**unealta("jurnal_scrie", "Scrie în jurnal",
+               "Adaugă un mesaj („tellhim”) la sfârșitul Echipa/Jurnal.md, sub lacătul jurnalului. Titlul îl pune "
+               "unealta: ora Bucureștiului și identitatea ta canonică (octopus, codex, agy, claude-code, din client "
+               "sau din `de`), în forma «## AAAA-LL-ZZ HH:MM — De → Către: subiect». Cel mult 8 rânduri, fără "
+               "titluri în corp; detaliile în fișiere legate. Rapoartele lucrărilor nu intră aici.",
+               {"catre": {"type": "string", "maxLength": 120,
+                          "description": "octopus, codex, agy, claude-code, andrei sau toți (mai mulți, cu virgulă)."},
+                "subiect": {"type": "string", "maxLength": 160},
+                "text": {"type": "string", "maxLength": 4000, "description": "Corpul mesajului, cel mult 8 rânduri."},
+                "de": {"type": "string", "enum": list(dirijor.IDENTITATI),
+                       "description": "Cine scrie, dacă clientul nu se recunoaște singur."}},
+               ("catre", "subiect", "text")),
+     "annotations": {"title": "Scrie în jurnal", "readOnlyHint": False, "destructiveHint": False,
+                     "idempotentHint": False, "openWorldHint": False}},
     unealta("porneste_coada", "Pornește coada",
             "Pornește coada (`dirijor.py porneste`, butonul panoului): pornirea automată și sarcinile care pot porni.",
             citire=False, idempotenta=True),
@@ -255,13 +278,17 @@ UNELTE = [
              "titlu": {"type": "string", "maxLength": 200, "description": "Fără „Sarcina N:”, se pune singur."},
              "text": {"type": "string", "maxLength": LIMITA_TEXT_CIORNA, "description": "Corpul sarcinii, Markdown."}},
             ("numar", "nume", "antet", "titlu", "text"), citire=False),
+    unealta("preia_octopus", "Preia Octopus",
+            "Mută la sesiunea ta lacătul lui Octopus (Coada/stare/octopus.lock), ținut de altă sesiune: doar una "
+            "acționează odată. Numai cu acordul lui Andrei; cealaltă sesiune rămâne doar cu citirea.",
+            citire=False),
 ]
 DUPA_NUME = {u["name"]: u for u in UNELTE}
 ACTIUNI = {"porneste_coada": "porneste", "opreste_coada": "opreste", "porneste_ciorna": "ciorna",
            "confirma_agent": "confirma_agent", "reia": "reia", "reia_dupa_control": "reia_forteaza", "inchide": "inchide", "aproba": "aproba",
            "opreste_sarcina": "opreste_lucrarea", "roteste_jurnalul": "roteste_jurnalul"}
 CITIRI = UNELTE_CITIRE_NUME
-UNELTE_CITIRE = [u for u in UNELTE if u["name"] in CITIRI]
+UNELTE_CITIRE = [u for u in UNELTE if u["name"] in UNELTE_FARA_OCTOPUS]   # și jurnal_scrie (sarcina 318)
 assert all(u["annotations"]["readOnlyHint"] == (u["name"] in CITIRI) for u in UNELTE)
 TIPURI = {"string": str, "boolean": bool, "object": dict}
 
@@ -303,7 +330,7 @@ class Cognito:
         return INSTRUCTIUNI_CITIRE if self.doar_citire else INSTRUCTIUNI
 
     def permisa(self, nume):
-        return not self.doar_citire or nume in CITIRI
+        return not self.doar_citire or nume in UNELTE_FARA_OCTOPUS
 
     # --- citire ------------------------------------------------------------------------------
     def vechime_tablou(self):
@@ -409,25 +436,92 @@ class Cognito:
         except ValueError as e:
             motiv = str(e)
         decizii = [x for x in self.panou.tablou().get("de_decis") or [] if x.get("sarcina") == nr]
+        raport = self.raport(nr)
         return {"sarcina": nr, "fisier": self.d.cale_echipa(f), "loc": loc, "titlu": titlu,
                 "antet": antet, "citibila": motiv is None, **({"de_ce_nu": motiv} if motiv else {}),
                 "stare": stare or None, "pentru_andrei": rand, "de_decis": decizii,
+                **({"raport": raport} if raport else {}),
                 **({"asteapta": asteapta} if asteapta else {}),
                 **({"avertismente": avertismente} if avertismente else {})}
+
+    def raport(self, nr):
+        """Sarcina 318: raportul lucrării, din Rapoarte.jsonl (ultimul rând al ei) și din raport.md."""
+        rand = next((r for r in reversed(self.d.rapoarte()) if r["sarcina"] == nr and r.get("fel") != "capitol"), None)
+        cale = self.d.cale_raport(nr)
+        if rand is None and not cale.is_file():
+            return None
+        raport = {k: rand.get(k) for k in ("ora", "agent", "model", "pentru_andrei", "cale")} if rand else {}
+        try:
+            text = cale.read_text(encoding="utf-8", errors="replace")
+            raport["text"] = text[:LIMITA_INTRARE]
+            raport.setdefault("cale", self.d.cale_echipa(cale))
+            if len(text) > LIMITA_INTRARE:
+                raport["trunchiat"] = True
+        except OSError:
+            pass
+        return raport
 
     def intrari_jurnal(self):
         try:
             text = (self.d.echipa / "Jurnal.md").read_text(encoding="utf-8")
         except OSError as e:
             raise EroareUnealta(f"Jurnalul nu se poate citi: {e}") from None
-        intrari, curenta = [], None
-        for linie in text.splitlines():
-            if linie.startswith("## "):
-                curenta = [linie]
-                intrari.append(curenta)
-            elif curenta is not None:
-                curenta.append(linie)
-        return ["\n".join(x).strip() for x in intrari]
+        return dirijor.intrari_simple(text)
+
+    def jurnal_pentru(self, pentru, de_la=None):
+        try:
+            r = self.d.jurnal_pentru(pentru, de_la)
+        except OSError as e:
+            raise EroareUnealta(f"Jurnalul nu se poate citi: {e}") from None
+        except ValueError as e:
+            raise EroareUnealta(str(e)) from None
+        for x in r["intrari"]:
+            if len(x["text"]) > LIMITA_INTRARE:
+                x["text"], x["trunchiata"] = x["text"][:LIMITA_INTRARE], True
+        return r
+
+    def jurnal_scrie(self, argumente, context):
+        """Sarcina 318: identitatea vine din legătură (puntea lui Octopus, numele clientului) sau din `de`."""
+        context = context or {}
+        din_client = "octopus" if context.get("octopus") else dirijor.identitate(context.get("client") or "")
+        din_client = din_client if din_client in dirijor.IDENTITATI else None
+        if din_client == "octopus" and not context.get("octopus"):
+            din_client = None                        # „octopus” vine doar din puntea lui
+        de = argumente.get("de")
+        if de == "octopus" and not context.get("octopus"):
+            raise EroareUnealta("Identitatea octopus vine doar din legătura lui Octopus. Nu am scris nimic.")
+        if din_client and de and de != din_client:
+            raise EroareUnealta(f"Clientul e {din_client}, nu {de}. Nu am scris nimic.")
+        de = din_client or de
+        if not de:
+            raise EroareUnealta("Nu știu cine scrie: dă `de` (codex, agy sau claude-code). Nu am scris nimic.")
+        try:
+            r = self.d.scrie_mesaj(de, argumente["catre"], argumente["subiect"], argumente["text"])
+        except ValueError as e:
+            raise EroareUnealta(str(e)) from None
+        return {"ok": True, **r}
+
+    def octopus(self, nume, context):
+        """Sarcina 318: o singură sesiune Octopus acționează. Prima acțiune ia lacătul; o altă sesiune primește
+        doar citirea, până la `preia_octopus` sau până expiră lacătul (30 de minute fără nicio acțiune)."""
+        if not context or not context.get("octopus"):
+            return None
+        sesiune = str(context.get("sesiune") or "fara-sesiune")[:80]
+        client = (str(context["client"])[:80] if context.get("client") else None)
+        if nume in UNELTE_FARA_OCTOPUS:
+            self.d.ia_octopus(sesiune, client, doar_daca_e_al_ei=True)
+            return None
+        ok, date = self.d.ia_octopus(sesiune, client, preia=nume == "preia_octopus")
+        if not ok:
+            client = f" ({date['client']})" if date.get("client") else ""
+            raise EroareUnealta(f"Altă sesiune Octopus{client} e activă din {dirijor.ora_scurta(date['de_la'])}; "
+                                "preia cu `preia_octopus` (cu acordul lui Andrei). Până atunci ai doar citirea. "
+                                "Nu am făcut nimic.")
+        if nume == "preia_octopus":
+            vechi = date.get("preluat_de_la")
+            return {"ok": True, "text": "Lacătul lui Octopus e acum al acestei sesiuni"
+                    + (f" (l-a avut {vechi.get('client') or vechi.get('sesiune')})." if vechi else ".")}
+        return None
 
     def jurnal(self, n=10, intrare=None):
         intrari = self.intrari_jurnal()
@@ -573,17 +667,30 @@ class Cognito:
                                 f"{e.strerror or e}); nu scriu.") from None
         return fd
 
-    def apeleaza(self, nume, argumente):
+    def apeleaza(self, nume, argumente, context=None):
         if not self.permisa(nume):
             # Sarcina 160: refuzul e și aici, nu doar în lista oferită (un client poate chema orice nume).
             raise EroareUnealta(f"Unealta {nume} schimbă starea cozii, iar legătura asta e doar pentru citire: "
                                 "pornirile, opririle și reluările le face doar Octopus (regula „Pornirile”). "
                                 "Nu am făcut nimic.")
+        preluare = self.octopus(nume, context)
+        if preluare is not None:
+            return preluare
+        if nume == "preia_octopus":
+            raise EroareUnealta("preia_octopus e doar pentru legătura lui Octopus. Nu am făcut nimic.")
+        if nume == "jurnal_scrie":
+            return self.jurnal_scrie(argumente, context)
         if nume == "stare":
             return self.stare()
         if nume == "sarcina":
             return self.sarcina(argumente["numar"])
         if nume == "jurnal":
+            if "pentru" in argumente:
+                if "n" in argumente or "intrare" in argumente:
+                    raise EroareUnealta("pentru/de_la nu merg împreună cu n sau intrare.")
+                return self.jurnal_pentru(argumente["pentru"], argumente.get("de_la"))
+            if "de_la" in argumente:
+                raise EroareUnealta("de_la merge doar cu pentru.")
             return self.jurnal(argumente.get("n", 10), argumente.get("intrare"))
         if nume == "sarcina_noua":
             return self.sarcina_noua(argumente["numar"], argumente["nume"], argumente["antet"],
@@ -601,6 +708,7 @@ class Server:
         self.intrare = intrare
         self.iesire = iesire
         self.scriere = threading.Lock()
+        self.client = None                          # clientInfo.name de la initialize (identitatea, sarcina 318)
 
     def trimite(self, mesaj):
         try:
@@ -617,7 +725,7 @@ class Server:
     def eroare(id_, cod, mesaj):
         return {"jsonrpc": "2.0", "id": id_, "error": {"code": cod, "message": mesaj}}
 
-    def apel_unealta(self, params):
+    def apel_unealta(self, params, context=None):
         nume = params.get("name")
         unealta_ = DUPA_NUME.get(nume) if isinstance(nume, str) else None
         if unealta_ is None:
@@ -625,10 +733,12 @@ class Server:
         argumente = params.get("arguments")
         argumente = {} if argumente is None else argumente   # sarcina 118: [], "", 0, false sunt tipuri greșite
         try:
+            if context is None:
+                context = {"client": self.client, "octopus": False}
             if not self.c.permisa(nume):
-                self.c.apeleaza(nume, argumente)          # refuzul (sarcina 160), înaintea oricărei verificări
+                self.c.apeleaza(nume, argumente, context)   # refuzul (sarcina 160), înaintea oricărei verificări
             verifica_argumente(unealta_["inputSchema"], argumente)
-            rezultat = self.c.apeleaza(nume, argumente)
+            rezultat = self.c.apeleaza(nume, argumente, context)
         except EroareUnealta as e:
             return {"content": [{"type": "text", "text": str(e)}], "isError": True}
         except Exception as e:                      # serverul rămâne pornit; clientul vede eroarea
@@ -653,6 +763,9 @@ class Server:
         if not isinstance(params, dict):
             return self.eroare(id_, -32602, "params trebuie să fie un obiect.")
         if metoda == "initialize":
+            info = params.get("clientInfo")
+            if isinstance(info, dict) and isinstance(info.get("name"), str):
+                self.client = info["name"][:100]
             cerut = params.get("protocolVersion")
             rezultat = {"protocolVersion": cerut if cerut in VERSIUNI else VERSIUNI[0],
                         "capabilities": {"tools": {"listChanged": False}},
@@ -896,7 +1009,13 @@ class ServerPunte(socketserver.ThreadingUnixStreamServer):
         if not cod or not isinstance(trimis, str) or not hmac.compare_digest(trimis.encode(), cod.encode()):
             return {"eroare": "Cod lipsă sau greșit."}
         nume, argumente = cerere.get("unealta"), cerere.get("argumente")
-        rezultat = self.mcp.apel_unealta({"name": nume, "arguments": {} if argumente is None else argumente})
+        if isinstance(cerere.get("sesiune"), str):
+            context = {"sesiune": cerere["sesiune"][:80], "octopus": cerere.get("octopus") is True,
+                       "client": cerere["client"][:100] if isinstance(cerere.get("client"), str) else None}
+        else:
+            # O punte de dinainte de 318 (fără sesiune) filtrează singură citirea: ce ajunge aici e al lui Octopus.
+            context = {"sesiune": "punte-veche", "octopus": True, "client": None}
+        rezultat = self.mcp.apel_unealta({"name": nume, "arguments": {} if argumente is None else argumente}, context)
         if rezultat is None:
             return {"eroare": f"Unealtă necunoscută: {nume!r}."}
         return {"rezultat": rezultat}

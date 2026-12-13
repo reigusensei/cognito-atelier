@@ -444,6 +444,7 @@ dialog .butoane { display: flex; justify-content: flex-end; gap: 12px; margin-to
   <h2>Agenții</h2>
   <div id="agenti" class="agenti"></div>
   <p id="rtk" class="sec mic" hidden></p>
+  <p id="octopus" class="sec mic" hidden></p>
 
   <h2>Coada</h2>
   <div id="coada" class="coloane"></div>
@@ -696,6 +697,15 @@ function rtk() {
     + k(r.scutiti) + " scutiți (" + procent + "%).";
 }
 
+function octopus() {
+  // Sarcina 318: sesiunea Octopus care ține lacătul (doar ea acționează; expiră după 30 de minute fără acțiune).
+  const o = date.octopus, p = document.getElementById("octopus");
+  p.hidden = !(o && o.de_la);
+  if (p.hidden) return;
+  p.textContent = "Octopus: sesiunea activă din " + ora(o.de_la) + (o.client ? " (" + o.client + ")" : "")
+    + ", ultima acțiune la " + ora(o.ultima) + ". O altă sesiune are doar citirea, până la preia_octopus.";
+}
+
 // --- Coada --------------------------------------------------------------------------------------
 const STARI_JOB = { Queued: "la rând", Paused: "așteaptă (coada e oprită)", Stashed: "pusă deoparte", Locked: "așteaptă" };
 function sfatLucrare(j) {
@@ -798,7 +808,8 @@ function lucrari() {
   if (!l.length) return [el("li", { class: "gol" }, "Nimic publicat încă.")];
   return l.map(x => el("li", {},
     el("p", { class: "cine" }, ora(x.la) + " · " + (x.nume_agent || x.agent) + " · " + titlu(x)),
-    el("p", {}, simplu(x.pentru_andrei))));
+    el("p", {}, simplu(x.pentru_andrei)),
+    ...(x.raport ? [el("p", { class: "sec mic" }, "Raportul: " + x.raport)] : [])));
 }
 
 function antet() {
@@ -833,6 +844,7 @@ function deseneaza() {
   document.getElementById("de-facut").replaceChildren(...deFacut());
   document.getElementById("agenti").replaceChildren(...agenti());
   rtk();
+  octopus();
   document.getElementById("coada").replaceChildren(...coada());
   document.getElementById("precizie-cota").hidden = !Object.keys(date.sfat?.lucrari || {}).length;
   document.getElementById("abateri").replaceChildren(...abateri());

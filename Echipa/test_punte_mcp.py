@@ -20,7 +20,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from test_sprijin import ECHIPA_PROBA, ECHIPA_SURSA
 
@@ -784,9 +784,9 @@ class ProbePunte(unittest.TestCase):
                     if actiuni:
                         self.assertIn("opreste_coada", nume)
                         self.assertIn("result", r)
-                        apel.assert_called_once_with("opreste_coada", {})
+                        apel.assert_called_once_with("opreste_coada", {}, ANY)
                     else:
-                        self.assertEqual({"stare", "sarcina", "jurnal"}, nume)
+                        self.assertEqual({"stare", "sarcina", "jurnal", "jurnal_scrie"}, nume)
                         self.assertEqual(-32602, r["error"]["code"])
                         apel.assert_not_called()
 
@@ -807,7 +807,7 @@ class ProbePunte(unittest.TestCase):
         poarta = threading.Event()
         punte.LIMITA_APELURI = 2
 
-        def apel_lent(nume, argumente):
+        def apel_lent(nume, argumente, legatura=None):
             poarta.wait(10)
             return {"content": [{"type": "text", "text": "gata"}], "isError": False}
         iesire = IesireLinii()
@@ -828,7 +828,7 @@ class ProbePunte(unittest.TestCase):
         iesire = IesireLinii()
         srv = mcp_cognito.Server(mcp_cognito.Cognito(self.dosar, self.panou), io.BytesIO(mesaje), iesire)
         with patch.object(mcp_cognito, "LIMITA_APELURI", 2), \
-                patch.object(srv, "apel_unealta", lambda params: apel_lent(None, None)):
+                patch.object(srv, "apel_unealta", lambda params, context=None: apel_lent(None, None)):
             fir = threading.Thread(target=srv.ruleaza)
             fir.start()
             iesire.asteapta(3)
@@ -839,7 +839,7 @@ class ProbePunte(unittest.TestCase):
         poarta.clear()
         server.locuri = threading.BoundedSemaphore(1)
         clienti = []
-        with patch.object(server.mcp, "apel_unealta", lambda params: apel_lent(None, None)):
+        with patch.object(server.mcp, "apel_unealta", lambda params, context=None: apel_lent(None, None)):
             for _ in range(2):
                 client_, capat = socket.socketpair()
                 client_.sendall(json.dumps({"cod": cod, "unealta": "jurnal", "argumente": {}}).encode() + b"\n")

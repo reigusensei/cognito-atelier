@@ -116,6 +116,7 @@ class Baza(unittest.TestCase):
 
 
 class ProbeOpririFalse(Baza):
+    @patch.object(dirijor, "RAPOARTE_SEPARATE", False)   # drumul vechi (raportul în jurnal), sarcina 318
     def test_commit_strain_aparut_in_timpul_lucrarii_nu_o_opreste(self):
         # Cazurile 158 și 165: cât lucra Codex, altă lucrare și-a adus commitul pe `main` (fast-forward). Lucrarea
         # se publică și comite doar ce e al ei, peste commitul străin.
@@ -138,6 +139,7 @@ subprocess.run(["git", "-C", str(COGNITO), "commit", "-qm", "Altă lucrare (sarc
         self.assertEqual((self.cognito / "Texte/vechi.md").read_text(), "al altei lucrări\n")
         self.assertEqual(git(self.cognito, "status", "--porcelain", "--untracked-files=no"), "")
 
+    @patch.object(dirijor, "RAPOARTE_SEPARATE", False)   # drumul vechi (raportul în jurnal), sarcina 318
     def test_octopus_scrie_planul_protocoalele_si_sarcinile_in_timpul_lucrarii(self):
         # Cazurile 173–180: cât lucra Codex, Octopus a schimbat De_facut.md, un protocol și fișiere din coadă (și
         # le-a lăsat necomise). Lucrarea se publică, iar fișierele lui Octopus rămân ale lui, necomise.
@@ -156,6 +158,7 @@ subprocess.run(["git", "-C", str(COGNITO), "commit", "-qm", "Altă lucrare (sarc
         self.assertEqual((self.cognito / "Echipa/De_facut.md").read_text(),
                          "plan, schimbat de Octopus în timpul lucrării\n")
 
+    @patch.object(dirijor, "RAPOARTE_SEPARATE", False)   # drumul vechi (raportul în jurnal), sarcina 318
     def test_toate_trei_deodata_si_lucrul_din_lucru_ramane(self):
         # Cele trei cazuri reale în aceeași lucrare: rapoarte necomise în jurnal, Octopus în plan și un commit
         # străin. Plus Lucru/: clona reală e legată în copie, iar un dosar nou din copie trece în Lucru/ real.
@@ -191,6 +194,7 @@ Path("Lucru/explicatii/c2.md").write_text("explicație nouă\\n")
         self.assertNotIn("copie", git(self.cognito, "worktree", "list"))
 
     # --- Paza: ce scrie lucrarea fără drept o oprește în continuare --------------------------------------------
+    @patch.object(dirijor, "RAPOARTE_SEPARATE", False)   # drumul vechi (raportul în jurnal), sarcina 318
     def test_scrierile_nepermise_ale_lucrarii_o_opresc(self):
         cazuri = {
             "fișier în afara lui Schimbă": ('Path("Protocoale/Nucleu.md").write_text("schimbat de lucrare\\n")\n',
@@ -240,6 +244,7 @@ with sqlite3.connect("Sistem/cognito.db") as con:
         with sqlite3.connect(sistem / "cognito.db") as con:
             self.assertEqual(con.execute("SELECT count(*) FROM t").fetchone(), (0,))
 
+    @patch.object(dirijor, "RAPOARTE_SEPARATE", False)   # drumul vechi (raportul în jurnal), sarcina 318
     def test_raportul_lucrarii_oprite_ajunge_in_jurnal_o_singura_data(self):
         # Lucrarea care se oprește singură („nefăcut”) își lasă raportul în jurnal, ca Octopus să-l citească; un
         # raport fără titlu de intrare primește unul. La reluare și publicare nu se dublează.
@@ -355,6 +360,7 @@ Path("Texte/vechi.md").write_text("al lucrării\\n")
 class ProbeAtelier(Baza):
     ATELIER = True
 
+    @patch.object(dirijor, "RAPOARTE_SEPARATE", False)   # drumul vechi (raportul în jurnal), sarcina 318
     def test_jurnalul_atelierului_se_comite_dupa_fiecare_lucrare_pe_cognito(self):
         # Varianta din atelier (raportul 179): după o lucrare pe Cognito, jurnalul atelierului rămânea necomis și
         # următoarea lucrare l-ar fi găsit schimbat. Acum fiecare publicare își comite raportul acolo.
@@ -373,6 +379,7 @@ class ProbeAtelier(Baza):
         self.assertIn(f"Echipa/ adevărată (coada, imaginile) e în atelier, la `{self.atelier / 'Echipa'}`", argv[-1])
         self.assertFalse((self.cognito / "Echipa").exists())          # jurnalul copiei nu ajunge în Cognito
 
+    @patch.object(dirijor, "RAPOARTE_SEPARATE", False)   # drumul vechi (raportul în jurnal), sarcina 318
     def test_octopus_in_atelier_nu_opreste_lucrarea(self):
         self.sarcina("1", RAPORT + """
 (ATELIER / "Echipa/De_facut.md").write_text("plan schimbat de Octopus\\n")
