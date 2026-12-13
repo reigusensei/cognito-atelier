@@ -641,8 +641,8 @@ def tokeni_scurt(n):
     return f"{n / 1e6:.1f} M" if n >= 10 ** 6 else f"{n / 1e3:.0f} k" if n >= 1000 else str(n)
 
 
-def ora_sursa():
-    return ora_locala().strftime("%H:%M:%S %z")
+def ora_sursa(ts=None):
+    return ora_locala(ts).strftime("%H:%M:%S %z")
 
 
 def obiect(text):
@@ -1316,11 +1316,18 @@ def reluare_la(text, acum):
         ampm, zona = (x.lower() if x else None for x in m.group(3, 4))
         if minut < 60 and (1 <= h <= 12 if ampm else h < 24):
             h = h if not ampm else h % 12 + (12 if ampm == "pm" else 0)
-            local = datetime.fromtimestamp(acum, timezone.utc if zona else None)
-            reluare = local.replace(hour=h, minute=minut, second=0, microsecond=0)
-            if reluare <= local:
-                reluare += timedelta(days=1)
-            return reluare.timestamp()
+            fus = timezone.utc if zona else None
+            zi = datetime.fromtimestamp(acum, fus).date()
+            # Sarcina 246: prima dată când ceasul arată h:minut după `acum`. Toamna, ora repetată apare de două ori
+            # (fold 0 și 1): „at 03:10” citit la 03:50 ora de vară e 03:10 ora de iarnă, peste 20 de minute, nu
+            # mâine. Primăvara, o oră care nu există se ia ca înainte (cu fusul de dinaintea trecerii).
+            momente = []
+            for zile in range(3):
+                ceas = datetime.combine(zi + timedelta(days=zile), datetime.min.time()).replace(hour=h, minute=minut)
+                ale_zilei = [ts for ts in (ceas.replace(fold=f, tzinfo=fus).timestamp() for f in (0, 1))
+                             if datetime.fromtimestamp(ts, fus).replace(tzinfo=None) == ceas]
+                momente += ale_zilei or [ceas.replace(tzinfo=fus).timestamp()]
+            return min(ts for ts in momente if ts > acum)
     return acum + 30 * 60
 
 
@@ -6501,6 +6508,8 @@ class Dirijor:
             ceas = datetime.strptime(f"{m[2]} {int(m[3]):02d}:{m[4]}", "%Y-%m-%d %H:%M")
             # Sarcina 236: ora din titlu e ora României; în ora care se repetă toamna are două momente posibile.
             ore = {ceas.replace(tzinfo=FUS, fold=f).timestamp() for f in (0, 1)}
+            # Sarcina 246: o oră care nu există (primăvara, 03:00–03:59) nu e o oră bună, oricare ar fi fereastra.
+            ore = {x for x in ore if datetime.fromtimestamp(x, FUS).replace(tzinfo=None) == ceas}
         except ValueError:
             ore = set()
         # O intrare scrisă într-o încercare anterioară (de pildă, înainte de o limită) își păstrează ora.

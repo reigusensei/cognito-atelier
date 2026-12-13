@@ -5615,23 +5615,38 @@ def titlu(t, inceput, durata):
     return (e / "Jurnal.md").read_text().splitlines()[2][3:19]
 print(d.ora_scurta(U(2026, 12, 12, 16, 50), U(2026, 12, 12, 17, 0)))
 print(d.ora_scurta(U(2027, 7, 1, 21, 30), U(2027, 7, 1, 21, 40)))
-print(d.ora_sursa()[-5:])
+# Sarcina 246: fusul se simulează (iarnă, vară, cele două treceri), nu se ia din ziua în care rulează proba.
+for m in (U(2026, 12, 12, 16, 50), U(2027, 7, 1, 12, 0), U(2027, 3, 28, 0, 59), U(2027, 3, 28, 1, 0),
+          U(2027, 10, 31, 0, 59), U(2027, 10, 31, 1, 0)):
+    d.time = SimpleNamespace(time=lambda m=m: m, monotonic=__import__("time").monotonic, sleep=__import__("time").sleep)
+    print(d.ora_sursa()[-5:] + "/" + d.ora_sursa(m)[-5:])
+import time as _t; d.time = _t
 print(titlu("2026-12-12 18:50", U(2026, 12, 12, 16, 40), 900))
 print(titlu("2026-12-12 16:50", U(2026, 12, 12, 16, 40), 900))
 print(titlu("2027-10-31 03:45", U(2027, 10, 31, 0, 40), 2400))
 print(titlu("2027-03-28 04:05", U(2027, 3, 28, 0, 50), 1200))
+# Sarcina 246: 03:05 nu există pe 28.03.2027 (03:00 sare la 04:00): titlul se îndreaptă la sfârșitul încercării.
+print(titlu("2027-03-28 03:05", U(2027, 3, 28, 0, 55), 1200))
+# Sarcina 246: reluarea după limită, în ora repetată toamna, în fusul procesului (al CLI-ului).
+toamna = {"Europe/Bucharest": (U(2027, 10, 31, 0, 50), "03:10"), "UTC": (U(2027, 10, 31, 0, 50), "01:10"),
+          "America/New_York": (U(2027, 11, 7, 5, 50), "01:10")}[sys.argv[2]]
+print(round((d.reluare_la("Try again at " + toamna[1], toamna[0]) - toamna[0]) / 60))
 '''
 
     def test_236_ora_romaniei_in_orice_fus(self):
         for fus in ("UTC", "Europe/Bucharest", "America/New_York"):
             with self.subTest(fus=fus):
-                r = subprocess.run([sys.executable, "-c", self.COD, str(SCRIPT.parent)], capture_output=True,
+                r = subprocess.run([sys.executable, "-c", self.COD, str(SCRIPT.parent), fus], capture_output=True,
                                    text=True, env={**os.environ, "TZ": fus}, timeout=60)
                 self.assertEqual(0, r.returncode, r.stderr)
                 linii = r.stdout.split()
-                self.assertEqual(["18:50", "00:30", "+0200"], [linii[0], linii[1], linii[2]])
+                self.assertEqual(["18:50", "00:30"], linii[:2])
+                self.assertEqual(["+0200/+0200", "+0300/+0300", "+0200/+0200", "+0300/+0300", "+0300/+0300",
+                                  "+0200/+0200"], linii[2:8])
                 self.assertEqual(["2026-12-12", "18:50", "2026-12-12", "18:55", "2027-10-31", "03:45",
-                                  "2027-03-28", "04:05"], linii[3:])
+                                  "2027-03-28", "04:05", "2027-03-28", "04:15"], linii[8:18])
+                # Prima 03:10 după 03:50 (ora de vară) e 03:10 ora de iarnă, peste 20 de minute (nu peste o zi).
+                self.assertEqual({"Europe/Bucharest": "20", "UTC": "20", "America/New_York": "20"}[fus], linii[18])
 
 
 if __name__ == "__main__":
