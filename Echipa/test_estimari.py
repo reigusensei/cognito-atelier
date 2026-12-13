@@ -65,6 +65,14 @@ class Reset(unittest.TestCase):
 
 
 class Estimare(unittest.TestCase):
+    def test_302_p95_cere_cinci_masuratori_ale_profilului(self):
+        profil = e.Profil("codex", "sol", "cod", "high")
+        istoric = [rulare(0, minute=m, profil=profil) for m in (11, 12, 13, 14, 50)]
+        istoric.append(rulare(0, minute=150, profil=e.Profil("codex", "alt", "import", "high")))
+        istoric.append(rulare(0, minute=150, profil=profil, rezultat="timp_depasit"))
+        self.assertIsNone(e.p95_durata(istoric[1:4], profil, 10000))
+        self.assertEqual(50, e.p95_durata(istoric, profil, 10000))
+
     def test_grupul_ales_pe_fiecare_marime_si_intervalul_rar(self):
         profil = e.Profil("codex", "sol", "cod", "high")
         medium = e.Profil("codex", "sol", "cod", "medium")

@@ -10,6 +10,8 @@ Pune `Scrie în Sistem: da` și `Date separate: cognito.db, lexic.json, registru
 
 Predarea compară cheile logice și valorile din instantaneu. În lexic se predau etichetele termenilor. Progresul, stările de învățare și rundele sunt protejate. Un conflict ori o validare eșuată trimite lucrarea la „De decis”. Bonul SQLite și jurnalul din `Sistem/.copii/import-copie-<id>/` permit recuperarea importurilor mixte cu `Sistem/importa.py --recupereaza`.
 
+**`Date: sqlite`** declară scrieri doar în `Sistem/cognito.db`, prin scripturile din `Sistem/`. Tyto și Tyto nou pot rămâne deschise. Pentru scrieri în JSON se păstrează regula de închidere.
+
 ## Mutare și revenire
 
 Octopus execută cu acordul lui Andrei, după o probă nativă pe copie. Oprește lansarea automată cu dirijorul activ, încheie lucrările și sesiunile de import ori instalare și închide clienții care rescriu configurări. În timpul mutării, păstrează închise sesiunile care pot trimite comenzi către coadă sau edita Echipa.

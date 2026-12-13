@@ -73,6 +73,7 @@ class Lucrare:
     furnizori_verificati: tuple = ()
     fel: Optional[str] = None
     cere_confirmare: bool = False
+    tinte: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -182,11 +183,22 @@ def imparte(lucrari, cote, acum):
             raise ValueError(f"{nume(agent)} are două ferestre cu aceeași cheie.")
     nesigure = set()
     rezultat = []
+    propuneri = {}
+
+    def tine_minte(alegere):
+        rezultat.append(alegere)
+        if alegere.agent and lucrare.fel == "productie":
+            propuneri[numar_sarcina(alegere.sarcina)] = furnizor_si_grup(alegere.agent, alegere.model)[0]
+
     for lucrare in lucrari:
+        if lucrare.tinte and None in lucrare.furnizori_verificati:
+            furnizori = set(lucrare.furnizori_verificati) - {None}
+            furnizori.update(propuneri.get(tinta) for tinta in lucrare.tinte)
+            lucrare = replace(lucrare, furnizori_verificati=tuple(furnizori))
         motive = [f"antetul cere {nume(lucrare.impus)}"] if lucrare.impus else []
         if lucrare.verificare:
             if not all(lucrare.furnizori_verificati) or not lucrare.furnizori_verificati:
-                rezultat.append(Alegere(lucrare.sarcina, None, "asteapta",
+                tine_minte(Alegere(lucrare.sarcina, None, "asteapta",
                                         "Verificarea așteaptă confirmarea furnizorilor care au făcut lucrarea."))
                 continue
             motive.append("verificarea cere alt furnizor")
@@ -215,7 +227,7 @@ def imparte(lucrari, cote, acum):
                 motive.append("pentru " + ", ".join(ales.intervale) + " avem doar intervalul și am rezervat maximul")
             nume_model = f" pe {model}" if model else ""
             motiv = f"Propun {nume(agent)}{nume_model} pentru că " + ", ".join(motive) + "."
-            rezultat.append(Alegere(lucrare.sarcina, agent, "atribuita", motiv, buget, cheie,
+            tine_minte(Alegere(lucrare.sarcina, agent, "atribuita", motiv, buget, cheie,
                                     ales.reset, grup, model))
             continue
         if fara_estimare:
@@ -231,7 +243,7 @@ def imparte(lucrari, cote, acum):
                          + ("este singurul agent eligibil de la alt furnizor, iar " if unicul_verificator else "")
                          + f"estimarea lipsește și are {-minus_ramas:g}% din cota care expiră prima "
                            f"(fereastra {nume_fereastra(cheie)}, reset la {ora(reset)}).")
-                rezultat.append(Alegere(lucrare.sarcina, agent, "de_confirmat", motiv,
+                tine_minte(Alegere(lucrare.sarcina, agent, "de_confirmat", motiv,
                                         fereastra_stransa=cheie, reset_prioritar=reset,
                                         grup=ales.optiune.grup, model=ales.optiune.model))
                 continue
@@ -247,11 +259,11 @@ def imparte(lucrari, cote, acum):
             context = f" ({', '.join(motive)})" if motive else ""
             motiv = f"Propun {nume(agent)} spre confirmare{context}, fiindcă " + ", ".join(lipsuri) + "."
             grup, model = (posibile[0].optiune.grup, posibile[0].optiune.model) if len(posibile) == 1 else (None, None)
-            rezultat.append(Alegere(lucrare.sarcina, agent, "de_confirmat", motiv, grup=grup, model=model))
+            tine_minte(Alegere(lucrare.sarcina, agent, "de_confirmat", motiv, grup=grup, model=model))
             continue
         detalii = [f"{nume(e.optiune.agent)} ({', '.join(e.piedici or e.lipsuri)})" for e in evaluate]
         motiv = ", ".join(motive + detalii) if detalii else ", ".join(motive + ["niciun agent eligibil"])
-        rezultat.append(Alegere(lucrare.sarcina, None, "asteapta", f"Lucrarea așteaptă, deoarece {motiv}."))
+        tine_minte(Alegere(lucrare.sarcina, None, "asteapta", f"Lucrarea așteaptă, deoarece {motiv}."))
     return rezultat
 
 
@@ -347,7 +359,7 @@ def lucrare_din_antet(eticheta, campuri, rulari, autori, acum, profil_agent=None
     })
     titlu = campuri.get("titlu", "").lower()
     tinte_din_nume = estimari.tinte_verificare(eticheta)
-    verificare = (campuri.get("verifică") is not None or bool(tinte_din_nume)
+    verificare = profil.fel != "productie" and (campuri.get("verifică") is not None or bool(tinte_din_nume)
                   or (profil.fel or "").startswith("verificare")
                   or "-verificare-" in eticheta or "-reverificarea-" in eticheta
                   or "verificarea de la alt furnizor" in titlu or "verificate la corectitudine" in titlu)
@@ -368,7 +380,8 @@ def lucrare_din_antet(eticheta, campuri, rulari, autori, acum, profil_agent=None
         optiuni.append(Optiune(agent, furnizor, costuri, grup, model))
     return Lucrare(eticheta, tuple(optiuni), impus, verificare,
                    tuple(sorted(furnizori, key=lambda f: f or "")), profil.fel,
-                   cere_confirmare=not impus and "eligibili" in campuri)
+                   cere_confirmare=not impus and "eligibili" in campuri,
+                   tinte=tuple(t for t in tinte if not autori.get(t)))
 
 
 def coada_curenta(echipa, rulari, acum):

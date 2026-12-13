@@ -59,7 +59,8 @@ LIMITA_INTRARE = 30000                    # caractere dintr-o intrare de jurnal
 LIMITA_TEXT_CIORNA = 100000
 CAMPURI_ANTET = ("Lucrător", "Eligibili", "Verifică", dirijor.CAMP_FEL, "Efort", "Dosar", "Depinde de", "Tip", "Profil", "Număr", "Text OCR", "Pagini",
                  "Producător", "Sursa", "Părți", dirijor.CAMP_SCRIERI, dirijor.CAMP_PRIORITATE,
-                 dirijor.CAMP_CONSTRUIRE, dirijor.CAMP_MODEL, dirijor.CAMP_FISIERE, dirijor.CAMP_BAZA_SEPARATA)   # ca în Dirijor.sarcina
+                 dirijor.CAMP_CONSTRUIRE, dirijor.CAMP_MODEL, dirijor.CAMP_FISIERE, dirijor.CAMP_BAZA_SEPARATA,
+                 dirijor.CAMP_DATE_SEPARATE, dirijor.CAMP_TIMP_MAXIM, dirijor.CAMP_DATE)   # ca în Dirijor.sarcina
 NUME_CIORNA = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 CHEI_ORA = ("inceput", "terminat", "publicat_la", "reluare", "la", "de_la")
 ACTIUNE = "ACȚIUNE (schimbă starea cozii; cere acordul lui Andrei la fiecare apel). "
@@ -399,11 +400,20 @@ class Cognito:
             rand = self.d.rand_pentru_andrei(nr, st) if st else None
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             rand = None
-        motiv = self.citibila(f, nr)
+        motiv = asteapta = None
+        avertismente = []
+        try:
+            lucrare = self.d.sarcina_din_fisier(nr, f)
+            avertismente = self.d.verifica_antet(lucrare)
+            asteapta = self.d.asteapta_productia(lucrare) if st.get("faza") != "publicat" else None
+        except ValueError as e:
+            motiv = str(e)
         decizii = [x for x in self.panou.tablou().get("de_decis") or [] if x.get("sarcina") == nr]
         return {"sarcina": nr, "fisier": self.d.cale_echipa(f), "loc": loc, "titlu": titlu,
                 "antet": antet, "citibila": motiv is None, **({"de_ce_nu": motiv} if motiv else {}),
-                "stare": stare or None, "pentru_andrei": rand, "de_decis": decizii}
+                "stare": stare or None, "pentru_andrei": rand, "de_decis": decizii,
+                **({"asteapta": asteapta} if asteapta else {}),
+                **({"avertismente": avertismente} if avertismente else {})}
 
     def intrari_jurnal(self):
         try:

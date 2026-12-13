@@ -336,6 +336,21 @@ GRUPURI = (
 )
 
 
+def durata_estimarii(estimare):
+    """Mediana când este disponibilă, altfel mijlocul intervalului observat."""
+    interval = estimare.get("interval")
+    mediana = estimare.get("mediana")
+    return mediana if mediana is not None else sum(interval) / 2 if interval else None
+
+
+def p95_durata(rulari, profil, la):
+    """Percentila empirică (rangul superior) pe rulări reușite din același profil."""
+    minute = sorted(r.valori["minute"] for r in rulari
+                    if r.profil == profil and r.reusita and r.valori.get("minute") is not None
+                    and r.disponibile["minute"] < la)
+    return minute[math.ceil(0.95 * len(minute)) - 1] if len(minute) >= PRAG_MEDIANA else None
+
+
 def estimeaza(rulari, profil, la, minute_trecute=0):
     """Estimări pe mărime; la o lucrare în curs, durata este cea rămasă."""
     verificare = (profil.fel or "").startswith("verificare")

@@ -32,6 +32,16 @@ def lucrare(*optiuni, **campuri):
 
 
 class Impartire(unittest.TestCase):
+    def test_302_productie_dupa_cota_si_verificare_la_celalalt_furnizor(self):
+        productie = i.lucrare_din_antet("307-productie", {
+            "tip": "productie", "eligibili": "claude, codex"}, [], {}, ACUM)
+        verificare = i.lucrare_din_antet("308-verificare", {
+            "tip": "verificare", "eligibili": "claude, codex", "verifică": "307"}, [], {}, ACUM)
+        cote = {"claude": [fereastra(ore=2)], "codex": [fereastra(ore=1)]}
+        ales, control = i.imparte([productie, verificare], cote, ACUM)
+        self.assertEqual("codex", ales.agent)
+        self.assertEqual("claude", control.agent)
+
     def test_expirarea_are_prioritate_intre_optiuni_fezabile(self):
         cl, co = opt("claude"), opt("codex")
         cote = {"claude": [fereastra(ramas=6, ore=1)], "codex": [fereastra(ramas=80, ore=2)]}

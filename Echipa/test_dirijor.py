@@ -318,6 +318,88 @@ print(json.dumps({"sessions": sessions}))
     def randuri_consum(self):
         return list(csv.DictReader(self.consum(), delimiter="\t"))
 
+    def test_302_timeout_opreste_descendentii_si_reia_o_data(self):
+        self.sarcina(extra="Timp maxim: 20")
+        self.executabil(self.dosar / "bin/codex", """
+import json, os, subprocess, time
+from pathlib import Path
+copil = subprocess.Popen(["/bin/sleep", "15"], start_new_session=True)
+observatii = Path(os.environ["COGNITO_PROBA_APELURI"]).parent
+(observatii / "nepot-proba.pid").write_text(str(copil.pid))
+print(json.dumps({"type": "thread.started", "thread_id": "sesiune-proba"}), flush=True)
+if "resume" in __import__("sys").argv:
+    (observatii / "pornit-reluare").touch()
+time.sleep(5)
+""")
+        (self.d.stari / "automat").touch()
+        self.d.salveaza("1", {"faza": "in_lucru", "inceput": time.time() - 13 * 60,
+                              "timp_maxim": 20, "estimare_minute": 6})
+        job = {"tasks": {"1": {"label": "1-proba", "status": {"Running": {}}, "id": 1},
+                         "2": {"label": "2-alta", "status": {"Running": {}}, "id": 2}}}
+        with self.subTest("panou"):
+            self.d._tablou = {}
+            self.assertIn("estimat 6", self.d.motiv_repaus(job)[0])
+            self.d.de_decis(job)
+            self.assertIn("intepenita", [d["fel"] for d in self.d._tablou["de_decis"]])
+        self.d.salveaza("1", {})
+        with patch.object(self.d, "timp_maxim", return_value=0.02, create=True):
+            for rezultat in (0, 1):
+                self.assertEqual(self.d.ruleaza("1", amana=True), rezultat)
+                stare = self.d.citeste_stare("1")
+                self.assertEqual("timp_depasit", stare["incercari"][-1]["rezultat"])
+                self.assertGreaterEqual(stare["incercari"][-1]["durata"], 1.2)
+                nepot = int((self.dosar / "nepot-proba.pid").read_text())
+                self.assertIsNone(dirijor.info_proces(nepot))
+        self.assertTrue((self.dosar / "pornit-reluare").exists())
+        self.assertEqual("neconfirmat", stare["faza"])
+        self.assertIn("de două ori", stare["motiv"])
+        self.assertEqual(["timp_depasit"] * 2, [r["rezultat"] for r in self.randuri_consum()])
+        self.assertIn("de două ori", "\n".join(self.d.de_decis()))
+
+    def test_302_verificarea_reincearca_de_doua_ori_dar_scrierile_opresc(self):
+        self.pachet_verificare("succes", worker="claude")
+        self.executabil(self.dosar / "bin/claude", """
+import json
+print(json.dumps({"type": "system", "subtype": "init", "session_id": "sesiune-proba"}))
+raise SystemExit(1)
+""")
+        for minute in (5, 15, None):
+            with self.subTest(minute=minute):
+                inceput = time.time()
+                self.assertEqual(self.d.ruleaza("1", amana=True), 0 if minute else 1)
+                stare = self.d.citeste_stare("1")
+                if minute:
+                    self.assertGreaterEqual(stare["reluare"], inceput + minute * 60)
+                    self.assertLess(stare["reluare"], time.time() + minute * 60 + 1)
+                    self.assertEqual("sesiune-proba", stare["sesiune"])
+                    self.assertNotIn("1", self.d.gata_de_pornire()[0])
+                    self.d.salveaza("1", {**stare, "reluare": time.time() - 1})
+        self.assertEqual("neconfirmat", stare["faza"])
+        self.assertTrue(stare["moarta"])
+        self.assertEqual(3, len(stare["incercari"]))
+        self.assertIn("oprită după trei încercări", "\n".join(self.d.de_decis()))
+        self.sarcina("2", worker="codex", extra="Scrie în Sistem: da")
+        with patch.dict(os.environ, {"COGNITO_PROBA": "esec_scrie"}):
+            self.assertEqual(self.d.ruleaza("2", amana=True), 1)
+        self.assertEqual("neconfirmat", self.d.citeste_stare("2")["faza"])
+        self.assertFalse(self.d.citeste_stare("2")["fara_scrieri"])
+
+    def test_302_sqlite_porneste_cu_tyto_deschis_sau_neverificat(self):
+        self.sarcina("1", worker="claude", extra="Scrie în Sistem: da\nDate separate: lexic.json")
+        self.d.salveaza("1", {"faza": "produs", "copie_baza": {"id": "dif", "fisiere": ["lexic.json"]}})
+        self.d.marcaj("1").with_name("dif.json").write_text('{"fisiere": {"lexic.json": {}}}')
+        for nr, cod in (("2", 0), ("3", 3)):
+            with self.subTest(pgrep=cod):
+                self.sarcina(nr, worker="claude", extra="Fel: import\nDate: sqlite")
+                self.executabil(self.dosar / "bin/pgrep", "print('300 Tyto')\n" if cod == 0
+                                 else f"raise SystemExit({cod})\n")
+                with patch.object(self.d, "scoate_joburi_moarte"), patch.object(self.d, "adauga"):
+                    self.assertEqual([nr], self.d.planifica(automat=False))
+                self.assertFalse(self.d.scrie_acum(nr))
+                self.assertEqual(0, self.d.ruleaza(nr, amana=True))
+        self.assertEqual("publicat", self.d.citeste_stare("3")["faza"])
+        self.assertIn("Nu pot verifica", self.d.citeste_asteptarea("1")["curent"][0])
+
     def test_apis_local_publica_candidati_o_singura_data_si_respecta_pauza(self):
         dosar = self.dosar / "Sistem/local"
         dosar.mkdir(parents=True)
@@ -984,10 +1066,10 @@ sys.exit(1)
         self.assertEqual(initial, cale.read_text(encoding="utf-8"))
 
     def pachet_verificare(self, mod, *, imagine=True, worker="agy", cheie="AC", semnale=(), aplica="OK", id_="id",
-                          antet=""):
+                          antet="", nr="1"):
         os.environ["COGNITO_PROBA"] = mod
-        self.sarcina(worker=worker)
-        sarcina = self.d.coada / "1-proba.md"
+        self.sarcina(nr=nr, worker=worker)
+        sarcina = self.d.coada / f"{nr}-proba.md"
         sarcina.write_text("Tip: verificare\nProfil: proba\n" + antet + sarcina.read_text())
         pachet = self.dosar / "Lucru/pachet"
         pachet.mkdir(parents=True)
@@ -997,7 +1079,7 @@ sys.exit(1)
         (pachet / VERDICTE).write_text(json.dumps({id_: {"amprenta": "123", "cheia_din_sursa": None,
                                                           "verdict": None, "motiv": None, "pagina": None}}))
         sistem = self.dosar / "Sistem"
-        sistem.mkdir()
+        sistem.mkdir(exist_ok=True)
         propunere = {"grile": {id_: {"cheie": cheie, "semnale": list(semnale)}}, "semnale_mecanice": []}
         (sistem / "pachet_verificare.py").write_text(f"""import json, sys
 from pathlib import Path
@@ -1011,7 +1093,7 @@ if sys.argv[1] == "pregateste":
 elif sys.argv[1] == "dezvaluie":
     verdicte = json.loads((pachet / {VERDICTE!r}).read_text())
     assert verdicte[{id_!r}]["cheia_din_sursa"] == "AC"
-    stare = json.loads(Path("Echipa/Coada/stare/1/stare.json").read_text())
+    stare = json.loads(Path("Echipa/Coada/stare/{nr}/stare.json").read_text())
     assert stare["chei_fixate"] == {{{id_!r}: "AC"}}
     print(json.dumps({propunere!r}))
 else:
@@ -1682,6 +1764,10 @@ else:
     def test_esec_fara_scrieri_se_reia_iar_cel_cu_scrieri_ramane_oprit(self):
         self.sarcina("1", "codex")
         os.environ["COGNITO_PROBA"] = "esec"
+        for _ in range(2):
+            self.assertEqual(self.d.ruleaza("1", amana=True), 0)
+            stare = self.d.citeste_stare("1")
+            self.d.salveaza("1", {**stare, "reluare": time.time() - 1})
         self.assertEqual(self.d.ruleaza("1", amana=True), 1)
         stare = self.d.citeste_stare("1")
         self.assertEqual((stare["faza"], stare["fara_scrieri"]), ("neconfirmat", True))
@@ -4020,7 +4106,13 @@ def emit(**event):
 mod = os.environ["COGNITO_PROBA"]
 worker = Path(sys.argv[0]).name
 args = sys.argv[1:]
-intrare = json.loads(sys.stdin.read())
+if worker == "codex":
+    assert args[args.index("--sandbox") + 1] == "read-only"
+    schema = json.loads(Path(args[args.index("--output-schema") + 1]).read_text())
+    prompt, sesiune = sys.stdin.read(), None
+    imagini = [args[i + 1] for i, x in enumerate(args) if x == "-i"]
+else:
+    intrare = json.loads(sys.stdin.read())
 if worker == "agy":
     assert args[0] == "-p=" and args[args.index("--mode") + 1] == "plan"
     assert args[args.index("--model") + 1] == "gemini-4-neon-high"
@@ -4028,7 +4120,7 @@ if worker == "agy":
     schema = json.loads(Path(args[args.index("--json-schema") + 1]).read_text())
     prompt, imagini = intrare["message"]["content"], []
     sesiune = args[args.index("--conversation") + 1] if "--conversation" in args else None
-else:
+elif worker == "claude":
     assert args[args.index("--tools") + 1] == ""
     schema = json.loads(args[args.index("--json-schema") + 1])
     blocuri = intrare["message"]["content"]
@@ -4039,7 +4131,8 @@ with apeluri.open("a") as f:
     f.write(json.dumps({"args": args, "sesiune": sesiune, "imagini": len(imagini)}) + "\n")
 n = len(apeluri.read_text().splitlines())
 Path(f"prompt-{n}.txt").write_text(prompt)
-cerute = schema["required"]
+cerute = schema["required"] if worker != "codex" else [
+    k for k, v in schema["properties"].items() if "anyOf" not in v]
 sectiuni = [{"id": "src:c1", "sursa": "src", "titlu": "Capitolul 1", "pagina_de": 1, "pagina_la": 2},
             {"id": "src:c1:s1", "sursa": "src", "parinte": "src:c1", "titlu": "1. Prima", "pagina_de": 1,
              "pagina_la": 1}]
@@ -4073,6 +4166,12 @@ else:
     assert '"g1"' in prompt and "partea 3 din 3" in prompt
     doc = {"date": date}
 text = json.dumps(doc)
+if mod == "sqlite":
+    if "lot" in doc:
+        doc["lot"]["elemente"] = []
+    if "date" in doc:
+        doc["date"]["itemi"] = []
+    text = json.dumps(doc)
 if mod == "json_rau" and n == 1:
     text, doc = "nu e JSON", None
 uz = {"input_tokens": 100, "cache_read_tokens": 50, "output_tokens": 20, "thinking_tokens": 5}
@@ -4080,6 +4179,10 @@ if worker == "agy":
     emit(event="step_update", step_update={"step_index": 1, "state": "DONE", "usage": uz})
     emit(event="result", result={"conversation_id": f"sesiune-{n}", "status": "SUCCESS", "response": text,
                                  "structured_output": doc, "usage": uz})
+elif worker == "codex":
+    emit(type="thread.started", thread_id=f"sesiune-{n}")
+    emit(type="item.completed", item={"type": "agent_message", "text": text})
+    emit(type="turn.completed", usage={"input_tokens": 100, "output_tokens": 20})
 else:
     emit(type="assistant", session_id=f"sesiune-{n}", message={"id": f"m{n}", "usage": {"input_tokens": 100,
                                                                                          "output_tokens": 20}})
@@ -4225,6 +4328,7 @@ class ProbeRTK(unittest.TestCase):
 
 class ProbeProductie(unittest.TestCase):
     executabil = ProbeDirijor.executabil
+    sarcina = ProbeDirijor.sarcina
     consum = ProbeDirijor.consum
     randuri_consum = ProbeDirijor.randuri_consum
 
@@ -4242,7 +4346,7 @@ class ProbeProductie(unittest.TestCase):
         self.addCleanup(env.stop)
 
     def productie(self, worker="agy", parti="Părți: una\n"):
-        os.environ["PRODUCATOR_ASTEPTAT"] = {"agy": "Gemini", "claude": "Claude"}[worker]
+        os.environ["PRODUCATOR_ASTEPTAT"] = {"agy": "Gemini", "claude": "Claude", "codex": "GPT (Codex)"}[worker]
         (self.d.coada / "1-productie.md").write_text(
             f"Tip: productie\nLucrător: {worker}\nEfort: high\nDosar: {self.dosar}\nSursa: src\nPagini: 1-2\n"
             f"Profil: src-c1-profil\n{parti}\n# Producția capitolului 1\n\nNotă: păstrează ce scrie cartea.\n")
@@ -4269,6 +4373,53 @@ class ProbeProductie(unittest.TestCase):
         # Rândul pentru Andrei, compus de dirijor din cifre (sarcina 46).
         self.assertEqual(self.d.citeste_stare("1")["pentru_andrei"],
                          "A intrat în bancă o grilă nouă, încă neverificată; urmează verificarea ei. Nu ai nimic de făcut.")
+
+    def test_302_codex_produce_cu_scanuri_si_claude_verifica(self):
+        self.executabil(self.dosar / "bin/codex", PRODUCATOR)
+        pachet = self.productie("codex")
+        self.assertEqual(0, self.d.ruleaza("1"))
+        self.assertEqual(1, self.apeluri_pachet(pachet)[0]["imagini"])
+        self.assertEqual("proba\naplicat\n", self.probe.read_text())
+        self.assertEqual("GPT (Codex)", json.loads((pachet / "capitol.json").read_text())["grile"][0]["generat_de"])
+        self.executabil(self.dosar / "bin/claude", LUCRATOR)
+        control = ProbeDirijor.pachet_verificare(self, "succes", worker="claude", nr="2", id_="g1",
+                                                antet="Depinde de: 1\nVerifică: 1\nDate: sqlite\n")
+        verificare = self.d.sarcina("2")
+        self.assertEqual("codex", self.d.producator(verificare))
+        self.assertEqual("agy", self.d.verificator_liber(verificare))
+        with patch("dirijor.tyto_deschis", return_value=True):
+            self.assertEqual(0, self.d.ruleaza("2"))
+        (argv, lot), = ProbeDirijor.aplicari(self, control)
+        self.assertIn("--de=Claude Opus", argv)
+        self.assertIn("g1", lot)
+        self.assertEqual("publicat", self.d.citeste_stare("2")["faza"])
+
+    @unittest.skipUnless((SISTEM / "registru.py").is_file(), FARA_SISTEM)
+    def test_302_productia_sqlite_aplica_fara_sa_rescrie_json(self):
+        sistem = self.dosar / "Sistem"
+        registru = Path(shutil.copy(SISTEM / "registru.py", sistem))
+        baza_cli = (sys.executable, "-B", str(registru), "--dosar", str(self.dosar))
+        subprocess.run([*baza_cli, "init"], check=True, capture_output=True)
+        sursa = sistem / "sursa-proba.json"
+        sursa.write_text(json.dumps({
+            "surse": [{"id": "src", "fisier": "src.pdf", "autor": "Autor", "titlu": "Manual", "fel": "facultate"}],
+            "sectiuni": [{"id": "src:c1", "sursa": "src", "titlu": "Capitolul 1",
+                          "pagina_de": 1, "pagina_la": 2}]}))
+        subprocess.run([*baza_cli, "importa", str(sursa)], check=True, capture_output=True)
+        jsonuri = [sistem / n for n in ("registru_apis.json", "date.json", "lexic.json")]
+        for cale in jsonuri:
+            cale.write_text("{}\n")
+        inainte = [(cale.read_bytes(), cale.stat().st_mtime_ns) for cale in jsonuri]
+        self.productie("claude")
+        f = self.d.coada / "1-productie.md"
+        f.write_text("Date: sqlite\n" + f.read_text())
+        with patch.dict(os.environ, {"COGNITO_PROBA": "sqlite"}), patch("dirijor.tyto_deschis", return_value=True):
+            self.assertEqual(0, self.d.ruleaza("1"))
+        self.assertEqual("publicat", self.d.citeste_stare("1")["faza"])
+        self.assertEqual("proba\n", self.probe.read_text())
+        item = subprocess.run([*baza_cli, "item", "arata", "g1"], check=True, capture_output=True, text=True)
+        self.assertEqual("Claude", json.loads(item.stdout)["generat_de"])
+        self.assertEqual(inainte, [(cale.read_bytes(), cale.stat().st_mtime_ns) for cale in jsonuri])
 
     def test_trei_parti_cu_claude_si_scanuri_atasate(self):
         pachet = self.productie("claude", "Părți: feluri\n")
@@ -4349,7 +4500,7 @@ class ProbeProductie(unittest.TestCase):
 
     def test_antetul_productiei(self):
         f = self.d.coada / "1-productie.md"
-        for antet in ("Lucrător: codex\nSursa: src\nPagini: 1-2\nProfil: p\n",
+        for antet in ("Lucrător: codex\nEfort: minimal\nSursa: src\nPagini: 1-2\nProfil: p\n",
                       "Lucrător: agy\nPagini: 1-2\nProfil: p\n",
                       "Lucrător: agy\nSursa: src\nPagini: 1-2\nProfil: p\nPărți: toate\n"):
             f.write_text("Tip: productie\n" + antet + "\n# Probă\n")
@@ -4763,6 +4914,7 @@ class ProbeComparatie(unittest.TestCase):
     def setUp(self):
         self.dosar = Path(tempfile.mkdtemp(prefix="cognito-comparatie-", dir="/tmp"))
         self.addCleanup(shutil.rmtree, self.dosar, True)
+        subprocess.run(["git", "init", "-q", str(self.dosar)], check=True)
         self.d = Dirijor(self.dosar)
         self.d.coada.mkdir(parents=True)
         self.d.stari.mkdir()

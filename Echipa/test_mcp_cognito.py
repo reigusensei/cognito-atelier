@@ -2,8 +2,10 @@
 """Proba MCP Cognito (sarcina 55): serverul pornit ca proces, pe o copie (--dosar) în /tmp."""
 import json
 import os
+from contextlib import nullcontext
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -11,7 +13,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from test_sprijin import ECHIPA_PROBA
+from test_sprijin import ECHIPA_PROBA, init_git
 
 SERVER = ECHIPA_PROBA / "mcp_cognito.py"
 TABLOU = {
@@ -42,6 +44,7 @@ class ProbeMcp(unittest.TestCase):
         (self.dosar / "Echipa/Jurnal.md").write_text(
             "# Jurnal\n\n## 2026-12-10 — A → B: unu\nText unu.\n\n## 2026-12-11 — B → A: doi\nText doi.\n",
             encoding="utf-8")
+        init_git(self.dosar)
         # Programele din afară, înlocuite: fără Pueue, fără ccusage, fără notificări, fără CodexBar.
         binare = self.dosar / "bin"
         binare.mkdir()
@@ -193,6 +196,77 @@ class ProbeMcp(unittest.TestCase):
         self.assertTrue(self.unealta("jurnal", intrare=3)[0])
         self.assertTrue(self.unealta("jurnal", n="5")[0])
         self.assertTrue(self.unealta("stare", comanda="rm -rf /")[0])            # argument necunoscut: refuzat
+
+    def test_302_problemele_antetului_si_ciorna_codex(self):
+        from mcp_cognito import Cognito
+        panou = Cognito(self.dosar)
+        (self.dosar / "Sistem").mkdir()
+        (self.dosar / "Sistem/cognito.db").touch()
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE sectiuni(id, sursa, parinte, titlu, pagina_de, pagina_la);
+            CREATE TABLE profiluri(id);
+            CREATE TABLE profil_continut(profil, sursa, sectiune, pagina_de, pagina_la);
+            CREATE TABLE cerinte(id, sectiune);
+            CREATE TABLE itemi(id, familie, tip);
+            CREATE TABLE surse(id, titlu, autor);
+            INSERT INTO surse VALUES ('src', 'Manual', 'Autor');
+            INSERT INTO sectiuni VALUES ('src:c1', 'src', NULL, 'Capitolul 1', 1, 10),
+                                        ('src:c2', 'src', NULL, 'Capitolul 2', 11, 20);
+            INSERT INTO profiluri VALUES ('profil-c1');
+            INSERT INTO profil_continut VALUES ('profil-c1', 'src', 'src:c1', NULL, NULL);
+            INSERT INTO cerinte VALUES ('cerinta', 'src:c1');
+            INSERT INTO itemi VALUES ('src-c1-g01', 'cerinta', 'grila');
+        """)
+        productie = "Tip: productie\nSursa: src\n"
+        antete = {
+            "101": (productie + "Pagini: 11-20\nProfil: profil-c1", "de_ce_nu", "profilul e al capitolului Capitolul 1"),
+            "102": (productie + "Pagini: 7-14\nProfil: nou", "de_ce_nu", "nu cad într-un capitol"),
+            "103": ("Bază separată: da\nScrie în Sistem: da\nSchimbă: Sistem/x",
+                    "de_ce_nu", "o lucrare pe copie de date cere doar date; fișierele merg într-o lucrare separată"),
+            "104": ("Date separate: registru_apis.json\nScrie în Sistem: da\nSursa: src",
+                    "asteapta", "așteaptă producția"),
+            "105": ("Dosar: lipseste", "de_ce_nu", "Dosarul sarcinii lipsește"),
+            "106": (productie + "Pagini: 1-10\nProfil: nou\n\n# Probă\nID-urile au forma `src-c1-grila-NN`.",
+                    "avertismente", "-gNN"),
+        }
+        def scrie(nr, antet, dosar=self.dosar):
+            (self.coada / f"{nr}-proba.md").write_text(
+                f"Lucrător: claude\nDosar: {dosar}\n{antet}\n\n# Probă\n")
+        for nr, (antet, _, _) in antete.items():
+            scrie(nr, antet)
+        scrie("107", productie + "Pagini: 1-10\nProfil: nou")
+        (self.coada / "ciorne/307-banescu-c5-productie.md").write_text(
+            f"{productie}Pagini: 1-10\nProfil: nou\nLucrător: codex\nDosar: {self.dosar}\n\n# Ciornă\n")
+        panou.d.salveaza("107", {"faza": "produs"})
+        def baza(cale, *, uri):
+            self.assertTrue(uri)
+            self.assertTrue(cale.endswith("?mode=ro"))
+            return db
+        with patch("dirijor.sqlite3.connect", side_effect=baza), patch("dirijor.closing", nullcontext):
+            for nr, (_, camp, mesaj) in antete.items():
+                with self.subTest(nr=nr):
+                    raport = panou.sarcina(nr)
+                    fragment = raport.get(camp) or ""
+                    self.assertIn(mesaj, " ".join(fragment) if isinstance(fragment, list) else fragment)
+                    self.assertEqual(camp != "de_ce_nu", raport["citibila"])
+            probleme = dict(panou.d.probleme_coada(panou.d.stari_sarcini()))
+            self.assertTrue({"101", "102", "103", "105"} <= probleme.keys())
+            self.assertNotIn("106", probleme)
+            self.assertNotIn("104", panou.d.gata_de_pornire()[0])
+            with patch.object(panou.d, "porneste_daemon") as daemon:
+                with self.assertRaisesRegex(ValueError, "profilul e al capitolului"):
+                    panou.d.adauga(["101"])
+                self.assertEqual([], panou.d.adauga(["104"]))
+                daemon.assert_not_called()
+            self.assertTrue(panou.sarcina("307")["citibila"])
+            panou.d.salveaza("107", {"faza": "publicat"})
+            self.assertIn("104", panou.d.gata_de_pornire()[0])
+        fara_git = self.dosar.parent / "dosar-absent-git"
+        with tempfile.TemporaryDirectory(dir=self.dosar.parent, prefix=fara_git.name) as separat:
+            scrie("108", "", separat)
+            self.assertIn("depozit Git", panou.sarcina("108").get("de_ce_nu", ""))
 
     def test_actiuni_pe_copie(self):
         self.initializeaza()
