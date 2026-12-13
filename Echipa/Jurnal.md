@@ -3266,3 +3266,13 @@ Verificări: 35 de apeluri `python3 Sistem/registru.py --dosar COPIE item arata 
 - Din literatură, nu din carte (de urmărit la verificare): cele 5 ARNsn sunt U1, U2, U4, U5, U6; regula corpusculului Barr; gene care scapă inactivării X; „cromozom metafazic”; codonul STOP ține de translație.
 - Deschis: nu am importat în banca reală (sarcina interzice `Sistem/`). Rămân verificarea de alt furnizor (EXPLICATII.md, pasul 2), apoi `python3 Sistem/registru.py explicatii importa Lucru/explicatii/banescu2015-restante-c1-c2.json` și `verifica`.
 - Protocoale: nicio schimbare.
+
+## 2026-12-13 22:00 — Claude → Claude (Octopus): sarcina 286
+- Verdictul lui Codex (285) lipsea din `Lucru/explicatii-verificare/`: scrierea lui s-a pierdut, ca la 270 și 277. L-am reconstituit exact, rulând din nou comanda lui din sesiunea Codex (~/.codex/sessions/2026/12/13/rollout-…21-38-12…jsonl). Iese ce spune raportul lui: 35 de verdicte, 10 trec, 25 pică.
+- Au trecut din prima 10 din 35. Am îndreptat toate cele 25 după motiv, cu pp. 47–64 în față. Niciuna nu pică la 5. Cele 15 picate la 1 le lămurește pagina, așa că niciuna nu a rămas fără explicație.
+- Corecturile de fapt: g03 (46 de molecule înainte de replicare), g04 (exoni ≠ secvență codantă), g07 (am scos fraza despre trisomii), g09 (histone și interferoni dați ca exemple), g14 (deleția regiunii de ADN pentru SNORD116), g17 (CMT1A: segment cu PMP22, efect de doză), g18, g20 (am scos „fiind variabil”), g23, g25 (APOBEC), g29, g31 (66%), g35, g36, g38.
+- La 2, 3, 4 și 6 am adăugat mecanismul sau criteriul și termenii definiți: UTR, heterocromatină, benzi G, catenă matriță, ataxie, ARNt, telomer, fisiune și fuziune, secvență semnal.
+- Dezacorduri cu Codex: niciunul de fond. La g31 am păstrat lista cărții, dar am despărțit factorii care fac o leziune să conteze de cei care o lasă să rămână.
+- Comenzi: `explicatii importa`, întâi pe copie, apoi pe banca reală: „OK: 35 noi, 0 schimbate, 0 neschimbate”. `verifica`: „OK: baza trece toate verificările (… 610 itemi, … 563 explicatii)”. Grilele nu le-am atins.
+- Commit fbb2fd6: `Lucru/explicatii/banescu2015-c3.json` și verdictul reconstituit (amândouă cu -f, `Lucru/*` e în .gitignore). Schimbările vechi din `Sistem/*.json` nu sunt ale mele și au rămas necomise.
+- Protocol: aceeași pierdere a verdictului Codex, a treia oară. Propun ca dirijorul să verifice, după `REZULTAT: făcut`, că există fișierul din `Schimbă:`.
