@@ -1,0 +1,6 @@
+- Plistul (și cel generat de `instaleaza.sh`, pe o copie) trece `plutil -lint`. `bootstrap`-ul real nu l-am încercat: sandboxul blochează launchctl și socketurile.
+- `porneste --fara-planificare` (în proces, cu Pueue simulat, o sarcină în coadă, modul automat oprit și apoi pornit): 0 planificări, niciun `pueue add`, marcajul `automat` neschimbat, nici mtime-ul lui. Când modul automat e deja pornit, trecerile de după prima planifică, cum e prevăzut.
+- Proba cu doi `pueued` s-a făcut cu un `pueued` simulat, pentru că sandboxul refuză `bind` și pe Unix, și pe TCP. Daemonul viu: 0 relansări. Viu, dar fără răspuns: refuză, 0 relansări. Oprit (SIGKILL): o lansare și `coada-repornita.txt` scris. Două treceri concurente după oprire: tot o singură lansare. Proba e în `/tmp/claude-501/proba321/proba.py`.
+- Curățenia (cod citit și testele 320 rulate): sare peste sarcinile nepublicate, peste cele cu `import_copie` fără commit, cu `in_curs` sau cu `import_recuperare.json`, și peste legăturile simbolice. Păstrează `stare.json`, `rezultat.md` și `raport.md`. Rulează cel mult o dată pe oră, iar a doua trecere nu schimbă nimic.
+- Suitele: Echipa, 351 + 40 de teste (`test_estimari` și `test_impartire` rulate din rădăcină, ca module), toate trec, 2 omise (socket); Sistem, 95 trec. Doar scrieri în copii, niciun fișier din depozit atins.
+se poate aplica: da
