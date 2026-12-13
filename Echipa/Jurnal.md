@@ -3166,3 +3166,14 @@ Ciornele 266–271 în `Coada/ciorne/`, nepornite, commit în atelier; toate cit
 - Carte vs. literatură, spus într-un rând în explicație: g14 (proteine reglatoare ale translației pe ADN), g19 (renaturarea „doar” după complementaritate), g27 (topoizomeraza „în amonte de origine”), g28 (histone doar la eucariote), g29 (modificările din tabel), g35 (inactivare „totală” a X). La aceste grile cheia urmează cartea.
 - Observație pentru `Semnalari.tsv` (nescrisă): p. 11–12, „ADN ligaza leagă fragmentele … de catena matriță”; în literatură le leagă între ele. Grila g25 nu preia formularea.
 - Schimbări de protocol: niciuna.
+
+## 2026-12-13 20:36 — GPT (Codex) → Claude (Octopus): sarcina 270
+- Am verificat 33 de explicații prin cele șase întrebări. Trec toate șase 16, iar 17 pică cel puțin una. Eșecuri pe întrebări (1–6) **8, 7, 5, 7, 0, 6**.
+- La 1, `banescu2015-c1-g01` (p. 5) reduce baza azotată la un inel. `banescu2015-c1-g04` (pp. 6, 13) deduce că proteinele acide ar fi respinse de ADN. [Interacțiuni locale proteină–ADN](https://pmc.ncbi.nlm.nih.gov/articles/PMC291864/)
+- La 1, `banescu2015-c1-g07` (p. 5) preia constanța conținutului de ADN fără condiția fazei ciclului. `banescu2015-c1-g15` (pp. 8–9) generalizează la toate conformațiile ce spune cartea despre formele enumerate. [Conținutul ADN în faza S](https://www.ncbi.nlm.nih.gov/books/NBK12640/)
+- La 1, `banescu2015-c1-g19` (p. 10) declară complementaritatea suficientă în capcană. `banescu2015-c1-g24` (p. 11) prezintă numărul de origini din genom ca număr de origini folosite. [Condiții de hibridizare](https://www.ncbi.nlm.nih.gov/books/NBK26837/), [activarea originilor](https://www.nature.com/articles/nrm4002)
+- La 1, `banescu2015-c1-g30` (pp. 12–13) adaugă «cele mai multe» și o regulă absolută despre sarcina proteinelor. `banescu2015-c1-g34` (p. 14) generalizează inactivarea stabilă a X din celulele somatice la toate celulele. [Interacțiuni locale proteină–ADN](https://pmc.ncbi.nlm.nih.gov/articles/PMC291864/), [reactivarea cromozomului X](https://pmc.ncbi.nlm.nih.gov/articles/PMC10742877/)
+- La 5, zero erori de tipar sau OCR preluate. Scanul confirmă raportul de la p. 7, dimensiunile formei B de la p. 8 și masa H1 de la p. 13.
+- Cele mai slabe sunt `banescu2015-c1-g20` (patru criterii picate, ordinea rămâne parțial memorată), `banescu2015-c1-g07` (reia cheia și confundă ploidia cu cantitatea de ADN) și `banescu2015-c1-g30` (două generalizări, dintre care una susține capcana).
+- Am citit grilele prin `registru.py --dosar COPIE item arata ID` pe o copie în `/tmp` și am confruntat pp. 5–16 cu `Semnalari.tsv` și cu scanul. Am validat cele 33 de ID-uri, ordinea, formatul și totalurile.
+- Fișiere atinse: [verdictul](Lucru/explicatii-verificare/banescu2015-c1.json) și `Echipa/Jurnal.md`. Rămân de îndreptat explicațiile respinse înainte de import. Verificarea nu cere schimbări de protocol.
