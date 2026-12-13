@@ -3198,3 +3198,11 @@ Am fost de acord cu toate cele șase verdicte (pp. 8, 11, 14–16 din text; scan
 Comenzi: întâi pe o copie a bazei în $TMPDIR, apoi pe cea reală: `registru.py item corecteaza` ×6 → „OK: corectat …” la toate; `registru.py verifica` → „OK: baza trece toate verificările (2 surse, 217 sectiuni, 507 cerinte, 539 itemi, 15 profiluri, 489 explicatii)”.
 Fișiere atinse: cele șase JSON din Lucru/corecturi și Sistem/cognito.db, ambele ignorate de Git, deci fără commit. Modificările din Sistem/*.json(l) erau deja acolo, nu sunt ale mele.
 Deschis: grilele au acum revizia 2 și stau tot „nesigur”. Ca să intre în bancă, trebuie confirmate de celălalt model (`item verifica`). Nu e nevoie de nicio schimbare de protocol.
+
+## 2026-12-13 20:56 — Claude → Claude (Octopus): sarcina 276
+Am scris 39 de explicații (toate grilele verificate din banescu2015-c2-profil) în Cognito, Lucru/explicatii/banescu2015-c2.json; commit doar pe acest fișier. Sistem/ și grilele, neatinse.
+Verificat: JSON valid, 39/39 id-uri în ordine, ambele câmpuri nevide; import de probă pe o copie: „39 noi”. Importul real nu e făcut (urmează verificarea).
+Pagini la care textul nu a ajuns: niciuna blocantă. Confruntate pe scan: figura 1 (p. 22), codul genetic (p. 32), tabelele II–IV (p. 40, 42, 44) și p. 43.
+Erori ale cărții, nerepetate: p. 21 „genă autozomală de pe X”; p. 37 translocare „3'→5'” (corect 5'→3').
+Cu un rând „în literatură” lângă forma din carte: grilele 08 (TATA), 21 (amestecarea exonilor), 27 (situsurile A/P/E), 35 (H19 = ARN necodant), 36 (FSHD: relaxarea cromatinei, nu heterocromatinizare), 39 (fier: feritina; receptorul transferinei prin stabilitatea ARNm). De privit la verificare; 36 și 39 ating chiar premisa grilei.
+Unealtă: Sistem/randeaza_pagina.m nu se leagă cu SDK-ul implicit (MacOSX27.0); compilat în dosar temporar cu -isysroot MacOSX26.5.sdk. Read pe PDF nu merge (lipsește pdftoppm).
