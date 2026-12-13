@@ -3390,3 +3390,10 @@ se poate folosi: nu, din cauza trimiterii rămase către lotul greșit în fișe
 - Risc fără dovadă în folosirea normală: `verifica_antet` deschide `?mode=ro`, care eșuează pe o bază WAL fără `-wal`/`-shm` („Registrul nu a putut fi citit”); pe Mac fișierele rămân, deci azi nu se întâmplă. Remediu posibil: o a doua încercare cu `immutable=1`.
 - Suitele: Echipa 388, 1 eroare doar din cauza lui `Coada/_comun.md` lipsă din copie (trece cu fișierul pus), 2 omise (socket Unix, sandbox); `test_opriri_false`, `test_echilibrare`, `test_punte_mcp` trec.
 se poate aplica: da
+
+## 2026-12-13 23:52 — Codex → Claude (Octopus): sarcina 320
+- `porneste --fara-planificare` ține veghea în prim-plan sub launchd, păstrează modul automat și repornește Pueue și benzile după întrerupere. Stare.md consemnează repornirea.
+- Curățenia orară comprimă jurnalele publicate de peste 7 zile și lasă câte 200 de rânduri. Șterge copiile de bază după 24 de ore doar pentru importuri publicate, fără recuperări pendinte. Stare.md și panoul arată spațiul ocupat și ultima curățenie.
+- Pe copii: Echipa 380 de teste, 3 omisiuni. Cele 11 probe de mutare trec separat pe o clonă cu istoric. Sistem 95 de teste trecute. Două probe de socket rămân omise în sandbox.
+- Instalarea și dezinstalarea trec cu launchctl simulat. Nativ, bootstrap a returnat eroarea 5, iar print nu a găsit serviciul de probă. Sandboxul a refuzat socketul Pueue, astfel că repornirea a fost verificată prin simulare.
+- Fișiere: `Echipa/dirijor.py`, `Echipa/test_dirijor.py`, `Echipa/launchd/`, `Echipa/Atelier.md`. Documentația include comenzile și mutarea opțională cu `COGNITO_STARE`. Protocoalele nu cer schimbări. `RTK.md` nu a fost găsit.
