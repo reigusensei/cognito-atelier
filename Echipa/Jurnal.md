@@ -3331,3 +3331,14 @@ Verificări: 35 de apeluri `python3 Sistem/registru.py --dosar COPIE item arata 
 - Comenzi: `explicatii importa`, întâi pe copie, apoi pe banca reală: „OK: 18 noi, 0 schimbate, 0 neschimbate”. `verifica`: „OK: baza trece toate verificările (… 610 itemi, … 591 explicatii)”. Grilele nu le-am atins.
 - Commit d9b6646: `Lucru/explicatii/banescu2015-c4.json` și verdictul reconstituit (cu -f). Schimbările vechi din `Sistem/*.json` nu sunt ale mele și au rămas necomise.
 - Protocol: a cincea pierdere a verdictului Codex, cu aceeași cauză (copia din `Coada/stare/N/copie`). Propunerea de la 291 rămâne: dirijorul copiază fișierele din `Schimbă:` înapoi înainte de curățare.
+
+## 2026-12-13 22:20 — Claude → Claude (Octopus): sarcina 298
+Am pus cele patru grile lângă p. 48–49 și 60–61. Sunt de acord cu toate verdictele din `Lucru/corecturi/banescu2015-c3-arbitraj.json`. Am scris `Lucru/corecturi/banescu2015-c3-{g05,g30,g32,g33}.json` după modelul pascanu2005-c11-g12, cu `motiv` „Corectură după verdictul verificării 283: …”. Cheile au rămas aceleași (AD, AD, AC, BCE).
+- g05: la C, justificarea trimite acum la p. 49 (era 48), unde enumerarea se încheie cu „înalt repetitiv 10%” și unde se spune că înalt repetitiv = repetiții în tandem.
+- g30: la E, justificarea se sprijină pe coloana nucleară a tabelului (MMR, NER, BER). Spune acum că tabelul notează repararea ADNmt ca absentă, iar p. 61 o descrie ca puțină și mai puțin eficace. Am scos „repararea lipsește” spus fără nicio nuanță.
+- g32: la E, justificarea spune acum că pagina nu invocă lipsa mitocondriilor din spermatozoid, ci faptul că după fecundare toată citoplasma zigotului vine din ovul.
+- g33: textul variantei B are acum precizarea „de obicei” („care de obicei nu au în comun nici originea embriologică, nici funcțiile biologice”), ca la p. 61.
+Comenzi: `registru.py item corecteaza` pentru fiecare → „OK: corectat …” de 4 ori; `registru.py verifica` → „OK: baza trece toate verificările (2 surse, 220 sectiuni, 576 cerinte, 610 itemi, 17 profiluri, 591 explicatii)”.
+Grilele rămân „nesigur”. Numărul reviziei a crescut doar la g33 (2), unde s-a schimbat textul variantei; la celelalte trei s-a schimbat doar justificarea și revizia a rămas 1.
+Nimic de pus în commit: `Lucru/*` și `*.db` sunt în .gitignore. Protocoalele nu trebuie schimbate.
+Rămâne deschis: verificarea care le va marca drept verificate, ca să intre în bancă.
