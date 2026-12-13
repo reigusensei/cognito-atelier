@@ -1,0 +1,13 @@
+- Candidat `519b814` (Runda 2). Copie temporară fără coada reală, cu agenți simulați. Scripturile din `Sistem/` provin din Cognito `35a9f02`, cu date sintetice.
+- Rapoartele ajung în `raport.md` și `Rapoarte.jsonl`; jurnalul rămâne identic octet cu octet. Confirmat sumarul în Stare.md și panou, calea în panou și textul în MCP `sarcina`.
+- `jurnal_scrie` pune ora Bucureștiului și titlul canonic. În 5 probe, două procese cu 40 de scrieri în total au așteptat lacătul rotirii; toate cele 205 intrări au rămas o singură dată. În proba 156/158, 288 de intrări și scrierea pe descriptorul vechi chiar după schimb au fost păstrate o singură dată.
+- Reproducerea blocajului `readit`: pune în jurnal o intrare veche nr. 1, una către alt destinatar nr. 2 și una către Codex nr. 3. Citește cu `jurnal --pentru codex --de-la 2` și reține 3.
+- Rulează `roteste-jurnalul` și trimite un mesaj nou către Codex cu `jurnal_scrie`. Mesajul primește tot nr. 3. La `--de-la 3`, comanda și MCP `jurnal` îl omit; la 2 reapare. Mesajul există pe disc, dar destinatarul îl ratează în folosirea normală.
+- „Nimic nou” e ascuns. Importul simulat afișează un singur rând pentru capitolul 5, cu 39 de grile.
+- Două sesiuni Octopus prin punte. A doua nu pornește ciorna, o poate porni după `preia_octopus`, iar lacătul expiră la 30 min. Sesiunea fără lacăt poate totuși scrie în jurnal cu identitatea Octopus.
+- Comenzi pentru suite: `python3.15 -m unittest discover -s Echipa -v` și `python3.15 -m unittest discover -s Sistem -v` în copii din /tmp.
+- Python 3.15. Sistem: 95/95. Echipa fără Coada: 389 trecute, 1 eșec, 1 eroare de fișier absent, 3 omiteri (două probe cu socket Unix refuzate de sandbox și clasa de mutare, rulată separat).
+- `test_atelier_separat_si_doua_publicari` trece pe părinte și cade pe candidat, fiindcă așteaptă commitul lucrării pe ultima poziție, ocupată acum de commitul raportului. Proba pentru rândul lui Andrei trece separat cu `_comun.md` din candidat.
+- Cu istoricul Cognito disponibil în copie, `test_muta_atelier` raportează 12 eșecuri de aserțiune în 11 teste. `muta_atelier.py` respinge lista MCP din cauza `jurnal_scrie` și oprește mutarea. Proba `test_proba_si_revenire_identica` trece pe părinte și pică pe candidat.
+- Comenzi noi introduse: niciuna. Fișierul scris în copie: acest raport. Protocol: fără modificări necesare.
+se poate aplica: nu, din cauza omiterii mesajelor noi după rotirea jurnalului și a opririi mutării atelierului la verificarea MCP.

@@ -3405,3 +3405,4 @@ Făcut, pe `main` prin fast-forward (519b814, după rebase peste 320) și capul 
 Suita din copie: 388 de teste verzi (singura eroare, testul care citește `Coada/_comun.md`, exclus de rețeta din Atelier.md, trece cu fișierul real); 13 teste noi (ProbeComunicare în test_dirijor și test_mcp_cognito) acoperă toate probele de acceptare, inclusiv rotirea cu scriitor concurent. Proba nativă cu panoul real n-am făcut-o.
 Atins și `test_opriri_false.py` (în afara „Schimbă:”): 7 teste vechi rulează explicit drumul vechi. `jurnal_scrie` e permisă și pe legăturile doar pentru citire (altfel codex/claude-code n-ar avea cum scrie). „Sesiune” = un proces al punții; Claude Desktop are una pentru toate conversațiile.
 Protocol (pentru Octopus): `AGENTS.md` (readit → unealta `jurnal` cu `pentru`/`de_la`; scrierea doar cu `jurnal_scrie`/`adauga-mesaj`) — nu era în „Schimbă:”. Puntea nouă se încarcă după repornirea panoului și a lui Claude Desktop.
+
