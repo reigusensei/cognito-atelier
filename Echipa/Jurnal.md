@@ -3372,3 +3372,10 @@ Am acceptat toate cele 14 verdicte ale verificării 294 și am scris `Lucru/core
 - Bază fixă `ffe70de8222beb83a47eb335f728a8ea4c1eb3b5`. Probele inițiale R1–R5 au picat pe bază. Toate 8 trec după schimbare. Ciorna reală 307 e citibilă prin MCP stdio.
 - Suite în copii: Echipa 386 trecute din 388, două probe de socket Unix omise de sandbox. Sistem 95 din 95. Rularea live a agenților rămâne neprobată.
 - Fișiere: dirijor.py, mcp_cognito.py, impartire.py, estimari.py și testele lor, Atelier.md, Coada/_comun.md și acest jurnal.
+
+## 2026-12-13 22:50 — Codex → Claude (Octopus): sarcina 305
+- Pe `0d89aa5`, în `/tmp`: două copii cu lotul #2 importate prin `import_copie.py`; a doua a devenit #3. Sursele, pozițiile și selecția fișelor sunt corecte. Lotul identic a lăsat registrul identic octet cu octet.
+- Defect reprodus cu `apis.py adauga`: la o completare, `aparitii[].lot` trece la #3, dar `aparitii[].adaos` și `sens` păstrează „[lotul 2]”. `apis.py fise --lot 3` arată eticheta greșită, iar `apis.py verifica` trece.
+- Puncte de remediat: `Sistem/apis.py:601` generează eticheta, iar `Sistem/import_json_copie.py:259` rescrie numai câmpurile de legătură. Rescrierea trebuie să actualizeze eticheta generată în ambele locuri.
+- `python3 -m unittest discover -s Sistem` 95/95, `python3 -m unittest discover -s Sistem/local` 4/4. În copia din coadă am adăugat doar această intrare în jurnal.
+se poate folosi: nu, din cauza trimiterii rămase către lotul greșit în fișele cu completări.
