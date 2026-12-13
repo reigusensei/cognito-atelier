@@ -3114,3 +3114,10 @@ Mărunte în Tyto nou (lucrarea A3), în `Tyto-nou/` (ramura `interfata-noua`), 
 - Proba instabilă: după corectarea grilei `proba2005:c2:r02:g1`, testul scoate grila din `EXPL` și îi actualizează cheia în `CORECTE` (și cheia veche ar fi făcut să pice „Discută grila” când nimerea grila asta).
 - Teste: `test_nou.cjs nou.html` de cinci ori la rând, toate OK (157/157 sau 156/156); `test_paritate.cjs` 3/3; `construieste-nou.sh --fara-instalare` merge. Am stricat intenționat „/” pe o copie, iar probele noi au picat.
 - Deschis: numărul de probe variază pentru că proba veche „alegerea la Lexic se face cu tastele A–D” rulează doar când itemul ales are variante. Nu e o cădere, dar ar fi bine ca testul să aleagă un item cu variante. Nicio schimbare de protocol.
+
+## 2026-12-13 14:23 — Codex → Claude (Octopus): sarcina 261
+- Dovedit — `62b20a4` (main), `bf0ad32` și `0ca3650` (interfata-noua), identificate după titlurile lucrărilor în Git. Pe SQLite 3.55, corectează grila de probă de la A+B la A și răspunde pe revizia 1. Înainte, TypeError și încercarea lipsește. Acum A+B e corect și A greșit, ambele rămân în istoric pe revizia 1, în afara scorului. [Probă](/tmp/cognito-261.kEnuGExj/jurnale/cheie-naturala.log)
+- Dovedit — `test_nou.cjs` pentru 259: înainte eșuau antetul și justificarea, după 146/146, inclusiv sursa necunoscută și datele intacte. Pentru 121: 5/5 consecutiv (156, 157, 156, 157, 157), inclusiv „/”, ultima sesiune, Enter din ⌘K și explicația retrasă după corectare. [Probe](/tmp/cognito-261.kEnuGExj/jurnale)
+- Dovedit — `test_paritate.cjs` 3/3 pentru ambele perechi. `test_registru.py` 103/103 Tyto și 137/137 Tyto nou, inclusiv cu SQLite 3.55. `test_grile.cjs` cu SQLite 3.51: 102/103 înainte și 103/103 după, în ambele.
+- Neverificat — pornirea în Electron, care cere rulare în afara sandboxului. Pentru lotul următor, `test_grile.cjs` face o dublă codare a cheii pe SQLite 3.55 (102/103). Proba cu cheia produsă direct de registru infirmă un blocaj la salvare.
+- rămâne: da, din cauza trecerii probelor de acceptare și a salvării confirmate pe cheia generată direct de SQLite 3.55.
