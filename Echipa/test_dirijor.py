@@ -960,7 +960,8 @@ with open(%r, "a") as f:
 print("71233 pgrep -l -f Tyto nou")
 """ % str(self.dosar / "pgrep.txt"))
         self.assertFalse(tyto_deschis())
-        self.assertEqual((self.dosar / "pgrep.txt").read_text().splitlines(), ["-l -x Tyto", "-l -x Tyto nou"])
+        self.assertEqual((self.dosar / "pgrep.txt").read_text().splitlines(), ["-l -x Tyto", "-l -x Tyto nou",
+                                                                              "-l -x Cognito"])
         # Sarcina 69: fără lista reală de procese (în sandbox, pgrep-ul real nu vede nimic). Un pgrep simulat care
         # găsește doar numele exact „Tyto nou”, cât timp „rulează” (fișierul-semn există).
         semn = self.dosar / "tyto-nou-ruleaza"
@@ -984,6 +985,24 @@ sys.exit(1)
         self.assertIsNone(tyto_deschis())
         self.assertIn("pgrep -x Tyto: cod 3, pgrep: eroare", dirijor.motiv_tyto(None))
 
+    def test_343_dirijorul_cunoaste_cognito(self):
+        import dirijor
+        # Sarcina 343: aplicația din ../Tyto-nou se numește „Cognito” (lucrarea 341); procesul ei ține instalările.
+        self.executabil(self.dosar / "bin/pgrep", """import sys
+if sys.argv[1:] == ["-l", "-x", "Cognito"]:
+    print("5151 Cognito")
+    sys.exit(0)
+sys.exit(1)
+""")
+        self.assertTrue(dirijor.tyto_deschis())
+        self.assertIn("5151 Cognito", dirijor.motiv_tyto(True))
+        self.assertIn("Cognito este deschis", dirijor.motiv_tyto(True))
+        self.assertEqual(dirijor.APLICATII["tyto-nou"][0], "Cognito")
+        self.assertEqual(dirijor.CONSTRUIRI["cognito"], ("tyto-nou",))
+        self.sarcina("1", "claude", extra="Construiește: cognito\n")
+        self.assertEqual(self.d.sarcina("1").construieste, ("tyto-nou",))
+        self.assertEqual(self.d.campuri_construire("1"), "tyto-nou")
+
     def test_147_stare_cu_socket_refuzat_si_tyto_neverificat(self):
         self.sarcina("1", "claude", extra="Scrie în Sistem: da\n")
         (self.d.stari / "automat").touch()
@@ -997,7 +1016,7 @@ sys.exit(1)
         with patch.object(self.d, "porneste_daemon") as pornire, patch.object(dirijor.time, "time", return_value=acum):
             raport = self.d.stare().read_text()
             pornire.assert_not_called()
-        self.assertIn("Nu pot verifica dacă Tyto și Tyto nou sunt închise", raport)
+        self.assertIn("Nu pot verifica dacă Tyto, Tyto nou și Cognito sunt închise", raport)
         self.assertIn("sysmon request failed", raport)
         self.assertIn("Tablou salvat acum 70 s", raport)
         self.assertNotIn("Închide Tyto", raport)
@@ -2410,7 +2429,7 @@ else:
             self.addCleanup(tmp.cleanup)
             self._scripturi = Path(tmp.name)
         for aplicatie, nume, variabila in (("tyto", "Tyto", "COGNITO_CONSTRUIESTE_TYTO"),
-                                           ("tyto-nou", "Tyto nou", "COGNITO_CONSTRUIESTE_TYTO_NOU")):
+                                           ("tyto-nou", "Cognito", "COGNITO_CONSTRUIESTE_TYTO_NOU")):
             cale = self._scripturi / f"fals-{aplicatie}.sh"
             cod = cod_tyto_nou if aplicatie == "tyto-nou" else 0
             app = shlex.quote(str(self.dosar / "out" / f"{nume}.app"))
@@ -2447,7 +2466,7 @@ else:
         self.assertEqual(self.construiri(), ["tyto", "tyto-nou"])
         self.assertEqual(stare["construire"]["gata"], ["tyto", "tyto-nou"])
         self.assertEqual(stare["pentru_andrei"], "Tyto nou arată explicațiile. Nu ai nimic de făcut. "
-                                                 "Tyto și Tyto nou s-au instalat din nou.")
+                                                 "Tyto și Cognito s-au instalat din nou.")
         self.assertIn("linia 20", (self.d.marcaj("1").parent / "construire-tyto-nou.log").read_text())
         # Fără câmp, nimic de construit; câmpul greșit sau pe o verificare e refuzat.
         self.sarcina("2", "claude")
@@ -2475,8 +2494,8 @@ else:
             self.assertIn("asteapta", stare["construire"])
             self.assertEqual(self.construiri(), [])
             decis = "\n".join(self.d.de_decis())
-            self.assertIn("**Închide Tyto și Tyto nou**", decis)
-            self.assertIn("se instalează Tyto nou din nou", decis)
+            self.assertIn("**Închide Tyto, Tyto nou și Cognito**", decis)
+            self.assertIn("se instalează Cognito din nou", decis)
             (self.d.stari / "automat").touch()
             with patch.object(self.d, "adauga") as adauga:
                 self.assertEqual(self.d.planifica(), ["3"])     # restul cozii merge
@@ -2502,7 +2521,7 @@ else:
             self.assertNotIn("linia 8 ", stare["motiv"] + " ")      # doar ultimele rânduri
             self.assertFalse((self.d.marcaj("1").parent / "rezultat.md").exists())
             decis = "\n".join(self.d.de_decis())
-            self.assertIn("Construirea lui Tyto nou a picat (cod 3)", decis)
+            self.assertIn("Construirea lui Cognito a picat (cod 3)", decis)
             self.assertIn("Se reia doar construirea cu `COGNITO_ROOT=$HOME/Desktop/Medicina/Cognito python3 $HOME/Desktop/Medicina/Atelier/Echipa/dirijor.py reia 1`", decis)
             (self.d.stari / "automat").touch()
             with patch.object(self.d, "adauga") as adauga:
@@ -2939,8 +2958,8 @@ else:
                 patch.object(self.d, "agent_ocupat", return_value=True), \
                 patch.object(self.d, "ocupantul_agentului", return_value="9-alta"):
             for tyto, motiv in ((False, "agentul codex lucrează la 9-alta"),
-                                (None, "Nu pot verifica dacă Tyto și Tyto nou sunt închise"),
-                                (True, "Tyto sau Tyto nou este deschis")):
+                                (None, "Nu pot verifica dacă Tyto, Tyto nou și Cognito sunt închise"),
+                                (True, "Tyto, Tyto nou sau Cognito este deschis")):
                 with self.subTest(tyto=tyto), patch.object(dirijor, "tyto_deschis", return_value=tyto), \
                         patch.object(dirijor.TYTO_DETALIU, "text", "", create=True):
                     self.assertEqual(self.d.planifica(automat=False), [])
@@ -3673,7 +3692,7 @@ Path(tinta, "1-start.png").write_bytes(b"png")
     def test_instalarea_tine_banda_de_date_doar_cat_inlocuieste_aplicatia(self):
         self.scripturi_construire()
         self.sarcina("1", "claude", extra="Construiește: tyto-nou\n")
-        tinta = self.dosar / "Applications/Tyto nou.app"
+        tinta = self.dosar / "Applications/Cognito.app"
         tinta.mkdir(parents=True)
         (tinta / "veche").write_text("versiunea veche")
         cere_lacatul = threading.Event()
@@ -3690,7 +3709,7 @@ Path(tinta, "1-start.png").write_bytes(b"png")
             with dirijor.lacat(self.d.stari / "date.lock"):
                 rezultat = lucrator.submit(self.d.ruleaza, "1")
                 self.assertTrue(cere_lacatul.wait(20))
-                self.assertTrue((self.dosar / "out/Tyto nou.app/Contents/construit-la").is_file())
+                self.assertTrue((self.dosar / "out/Cognito.app/Contents/construit-la").is_file())
                 self.assertTrue((tinta / "veche").is_file())
                 self.assertFalse(rezultat.done())
             self.assertEqual(rezultat.result(timeout=20), 0)
@@ -3705,7 +3724,7 @@ Path(tinta, "1-start.png").write_bytes(b"png")
     def test_tyto_deschis_intre_construire_si_inlocuire_amana_instalarea(self):
         self.scripturi_construire()
         self.sarcina("1", "claude", extra="Construiește: tyto-nou\n")
-        tinta = self.dosar / "Applications/Tyto nou.app"
+        tinta = self.dosar / "Applications/Cognito.app"
         # Liber la pornire, deschis când vine rândul înlocuirii (Andrei l-a deschis cât se construia).
         with patch("dirijor.tyto_deschis", side_effect=[False, True]):
             self.assertEqual(self.d.ruleaza("1", amana=True), 75)
@@ -4369,7 +4388,7 @@ Path(tinta, "1-start.png").write_bytes(b"png")
         perechi = [(x["fel"], x["sarcina"]) for x in self.d._tablou["de_decis"]]
         self.assertEqual(perechi, [("antet", "5"), ("antet", "7"), ("antet", "8"), ("antet", "9"),
                                    ("tyto_scrie", "1"), ("tyto_scrie", "2")])
-        self.assertIn("Închide Tyto și Tyto nou", decis)
+        self.assertIn("Închide Tyto, Tyto nou și Cognito", decis)
         self.assertIn("Scrie în Sistem trebuie să fie da sau nu", decis)
         self.assertIn("sarcina 99, care nu există", decis)
         self.assertIn("circulară", decis)
