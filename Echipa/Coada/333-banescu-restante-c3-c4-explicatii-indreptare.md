@@ -2,7 +2,7 @@ Lucrător: claude
 Fel: explicatii
 Efort: high
 Dosar: ~/Desktop/Medicina/Cognito
-Depinde de: 332
+Depinde de: 361
 Schimbă: Lucru/explicatii/banescu2015-restante-c3-c4.json, Lucru/explicatii/banescu2015-restante-c3-c4-indreptate.json
 
 # Sarcina 333: explicațiile grilelor corectate din capitolele 3 și 4, îndreptate după verificare
