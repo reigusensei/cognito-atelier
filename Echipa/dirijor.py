@@ -61,13 +61,14 @@ atelier_db = None
 
 NUMAR = re.compile(r"[0-9]+[a-z]?")
 LIMITA_CONT = re.compile(
-    r"usage limit|rate.limit(?:ed| exceeded)?|quota (?:has been )?exceeded|try again at|hit your (?:[\w-]+ )?limit",
+    r"usage[ _-]limit|rate.limit(?:ed| exceeded)?|quota[ _-](?:has been )?exceeded|insufficient[ _-]quota|try again at|"
+    r"hit your (?:[\w-]+ )?limit",
     re.I)
 LIMITA = re.compile(LIMITA_CONT.pattern + r"|(?:HTTP |status(?: code)? )429\b", re.I)
 # Sarcina 255: supraîncărcarea trecătoare a furnizorului (Codex, 12.12: „exceeded retry limit, last status: 429 Too
 # Many Requests”, cu cota la 63%), nu limita contului. În coadă se aplică pauzele de reîncercare.
 # Când textul spune și limita contului (LIMITA_CONT), încercarea așteaptă resetul cotei.
-SUPRAINCARCARE = re.compile(r"too many requests|retry limit|status: ?429\b", re.I)
+SUPRAINCARCARE = re.compile(r"\btoo[ _-]+many[ _-]+requests\b|\bretry[ _-]+limit\b|\bstatus(?: code)?:\s*429\b", re.I)
 ERORI_TRECATOARE = re.compile(
     SUPRAINCARCARE.pattern + r"|\b(?:429|connection|ECONNRESET|timeout|socket hang up|fetch failed|"
     r"overloaded|server error|5xx)\b|\b(?:HTTP|status(?: code)?:?) +5[0-9]{2}\b", re.I)
@@ -258,6 +259,7 @@ CAMP_CONSTRUIRE = "Construiește"
 CONSTRUIRI = {"tyto": ("tyto",), "tyto-nou": ("tyto-nou",), "cognito": ("tyto-nou",), "ambele": ("tyto", "tyto-nou")}
 APLICATII = {"tyto": ("Tyto", "Aplicatia/construieste.sh", "COGNITO_CONSTRUIESTE_TYTO"),
              "tyto-nou": ("Cognito", "../Tyto-nou/construieste-nou.sh", "COGNITO_CONSTRUIESTE_TYTO_NOU")}
+RAMURA_TYTO_NOU = "interfata-noua"
 # Sarcina 46b: scriptul construiește cu --fara-instalare (fără lacătul datelor) și spune unde („construit: …”);
 # înlocuirea din /Applications o face dirijorul, cu banda de date ținută. În probe, alt folder prin variabilă.
 CONSTRUIT = re.compile(r"^construit: (.+\.app)\s*$", re.M)
@@ -307,6 +309,7 @@ JURNALE_ZILE = 7
 JURNALE_RANDURI = 200
 # Copiile de lucru ale sarcinilor: .claude/worktrees/sarcina-N, ramura worktree-sarcina-N (sau sarcina-N).
 COPIE_SARCINA = re.compile(r"(?:worktree-)?sarcina-([0-9]+[a-z]?)(?:-[A-Za-z0-9][A-Za-z0-9._-]*)?")
+COPIE_SARCINA_SCURTA = re.compile(r"(?:worktree-)?s([0-9]+[a-z]?)(?:-[A-Za-z0-9][A-Za-z0-9._-]*)?")
 # Sarcina 131: și cu un nume după număr (`sarcina-62-rtk`), cum le face Claude Code; altfel nu se curățau.
 JOBURI_NEINCEPUTE = ("Queued", "Stashed", "Locked")   # stările Pueue ale unui job care n-a pornit încă
 # Cât de des (secunde) se uită veghea dacă dirijor.py s-a schimbat pe disc.
@@ -476,12 +479,18 @@ def git_depozit(top, *args, timeout=120):
     return r.stdout
 
 
+def cale_copie_lucrare(cale):
+    """Căile rezervate copiilor de lucru ale agenților și dirijorului."""
+    return (cale.startswith(".claude/worktrees/") or
+            re.match(r"(?:Echipa/)?Coada/stare/[0-9]+[a-z]?/copie(?:/|$)", cale) is not None)
+
+
 def stare_depozit(top):
     """{ramura, fisiere: {cale: amprentă}}: fișierele modificate, șterse sau neurmărite (nu cele ignorate)."""
     iesire = git_depozit(top, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames")
     fisiere = {}
     for intrare in iesire.split("\0"):
-        if len(intrare) > 3:
+        if len(intrare) > 3 and not cale_copie_lucrare(intrare[3:]):
             fisiere[intrare[3:]] = amprenta_fisier(Path(top) / intrare[3:])
     return {"ramura": git_depozit(top, "rev-parse", "--abbrev-ref", "HEAD").strip(), "fisiere": fisiere}
 
@@ -499,6 +508,78 @@ def operatie_git(top):
     """Ce operație Git e în mijloc în depozit (merge, rebase…), sau None."""
     dosar = Path(git_depozit(top, "rev-parse", "--absolute-git-dir").strip())
     return next((nume for marcaj, nume in OPERATII_GIT if (dosar / marcaj).exists()), None)
+
+
+def worktree_git(top):
+    """Căile, commiturile și ramurile copiilor Git, inclusiv copia principală."""
+    for intrare in git_depozit(top, "worktree", "list", "--porcelain", "-z").split("\0\0"):
+        campuri = dict(linie.partition(" ")[::2] for linie in intrare.split("\0") if linie)
+        if "worktree" in campuri and "HEAD" in campuri:
+            yield Path(campuri["worktree"]), campuri["HEAD"], campuri.get("branch", "")
+
+
+def stramos_git(top, stramos, tinta):
+    r = comanda("git", "-C", str(top), "merge-base", "--is-ancestor", stramos, tinta, timeout=60)
+    if r.returncode not in (0, 1):
+        raise RuntimeError(f"Git nu poate compara {stramos} cu {tinta}: {r.stderr.strip()}")
+    return r.returncode == 0
+
+
+def aduce_commit_git(top, commit, ramura, mesaj):
+    """Aduce commitul pe ramura țintă sub lacătul comun al depozitului."""
+    ref = f"refs/heads/{ramura}"
+    with lacat_publicare_git(top):
+        if stramos_git(top, commit, ref):
+            return
+        cale = next((cale for cale, _, branch in worktree_git(top) if branch == ref), None)
+
+        def imbina(cale, baza):
+            if operatie := operatie_git(cale):
+                raise RuntimeError(f"`{ramura}` are o operație Git în desfășurare ({operatie}).")
+            optiuni = ("--ff-only",) if stramos_git(cale, baza, commit) else ("--no-ff", "-m", mesaj)
+            try:
+                git_depozit(cale, "merge", "--no-overwrite-ignore", *optiuni, commit)
+            except RuntimeError as e:
+                conflicte = git_depozit(cale, "diff", "--name-only", "--diff-filter=U", "-z").strip("\0").split("\0")
+                if operatie_git(cale) == "un merge":
+                    git_depozit(cale, "merge", "--abort")
+                if conflicte[0]:
+                    raise RuntimeError(f"conflict la integrarea pe `{ramura}`: " + ", ".join(conflicte)) from e
+                raise
+
+        if cale is not None:
+            imbina(cale, ref)
+        else:
+            baza = git_depozit(top, "rev-parse", "--verify", ref).strip()
+            with tempfile.TemporaryDirectory(prefix="cognito-merge-") as tmp:
+                cale = Path(tmp) / "copie"
+                git_depozit(top, "worktree", "add", "--detach", "--quiet", str(cale), baza)
+                try:
+                    imbina(cale, baza)
+                    nou = git_depozit(cale, "rev-parse", "HEAD").strip()
+                    git_depozit(top, "update-ref", "-m", mesaj, ref, nou, baza)
+                finally:
+                    git_depozit(top, "worktree", "remove", "--force", str(cale))
+        if not stramos_git(top, commit, ref):
+            raise RuntimeError(f"Commitul {commit[:9]} nu a ajuns pe `{ramura}`.")
+
+
+def ramura_commitului(top, commit, ramuri, dupa_cale):
+    """În depozitul comun Tyto/Tyto-nou, alege ramura din care se desprinde copia."""
+    baze = {r: git_depozit(top, "merge-base", commit, f"refs/heads/{r}").strip() for r in ramuri}
+    for r, baza in baze.items():
+        if all(r == alta or (baza != alta_baza and stramos_git(top, alta_baza, baza))
+               for alta, alta_baza in baze.items()):
+            return r
+    if all(baza == commit for baza in baze.values()):
+        return next(iter(ramuri))                       # commitul este deja în ambele ramuri
+    if dupa_cale:
+        return dupa_cale
+    raise RuntimeError(f"Nu se poate stabili ramura commitului {commit[:9]} între " + " și ".join(sorted(ramuri)))
+
+
+def ramura_dosarului(top):
+    return RAMURA_TYTO_NOU if Path(top).name == "Tyto-nou" else RAMURA_PRINCIPALA
 
 
 @contextmanager
@@ -637,7 +718,7 @@ def amprenta(dosar):
         rezultat[f"{repo}@HEAD"] = head
         for intrare in filter(None, status.split("\0")):
             cale = intrare[3:] if intrare[2:3] == " " else intrare
-            if repo == dosar and cale.startswith(FARA_AMPRENTA):
+            if cale_copie_lucrare(cale) or repo == dosar and cale.startswith(FARA_AMPRENTA):
                 continue
             rezultat[f"{repo}/{intrare}"] = stat_fisier(repo / cale)
     lucru = dosar / "Lucru"
@@ -1829,6 +1910,7 @@ def citeste_log(cale, lucrator):
     mesaj = ""
     usage_final = {}
     usage_partial = {}
+    limita_api = False
     if not cale.exists():
         return date
     with cale.open(encoding="utf-8", errors="replace") as f:
@@ -1854,7 +1936,7 @@ def citeste_log(cale, lucrator):
                     uz = e.get("tokeni_incercare")
                 elif linie.strip():
                     date["diagnostic"] = linie.strip()
-            elif lucrator == "codex" and tip:
+            elif lucrator == "codex" and (tip or isinstance(e.get("error"), dict)):
                 if tip == "thread.started":
                     date["sesiune"] = e.get("thread_id")
                 item = e.get("item")
@@ -1864,8 +1946,12 @@ def citeste_log(cale, lucrator):
                     date.update(rezultat=mesaj or None, sfarsit=True, succes=True)
                 elif tip == "turn.failed":
                     date.update(rezultat=None, succes=False)
-                if tip in ("error", "turn.failed"):
-                    eroare = e.get("error", e.get("message", ""))
+                if tip in ("error", "turn.failed", None):
+                    eroare = e.get("error") or e.get("message", "")
+                    if isinstance(eroare, dict) and isinstance(eroare.get("message"), str):
+                        cod_eroare = eroare.get("code") or eroare.get("type") or ""
+                        if cod_eroare not in ("usage_limit_reached", "quota_exceeded", "insufficient_quota"):
+                            eroare = eroare["message"]
                 if tip in ("turn.completed", "turn.failed", "error"):
                     uz = e.get("usage")
                 if tip in ("turn.completed", "turn.failed"):
@@ -1873,6 +1959,7 @@ def citeste_log(cale, lucrator):
             elif lucrator == "claude" and tip:
                 date["sesiune"] = e.get("session_id") or date["sesiune"]
                 if any(e.get(k) == v for k, v in LIMITA_API.items()):
+                    limita_api = True
                     parametri = e.get("api_error_params")
                     parametri = parametri if isinstance(parametri, dict) else {}
                     info = parametri.get("rate_limit_info")
@@ -1949,11 +2036,12 @@ def citeste_log(cale, lucrator):
             if isinstance(text_final, str) and re.search(
                     r"^\s*[*`_ ]*REZULTAT:\s*nefăcut\b", text_final, re.M | re.I):
                 date["eroare_permanenta"] = True
-            trecator = SUPRAINCARCARE.search(diagnostic) and not LIMITA_CONT.search(diagnostic)
-            if trecator:
-                if not date["limita"]:
+            limita_cont = LIMITA_CONT.search(diagnostic)
+            if SUPRAINCARCARE.search(diagnostic) and not limita_cont:
+                # O linie generică despre HTTP 429 poate însoți mesajul concret din aceeași încercare.
+                if not limita_api and not LIMITA_CONT.search(date["limita"]):
                     date.update(limita=diagnostic, supraincarcare=True)
-            elif LIMITA.search(diagnostic) and (not date["limita"] or date["supraincarcare"]
+            elif LIMITA.search(diagnostic) and (not date["limita"] or (limita_cont and date["supraincarcare"])
                                                 or ORA.search(diagnostic)):
                 date.update(limita=diagnostic, supraincarcare=False)
     partial = Counter()
@@ -2522,7 +2610,15 @@ def cote_codexbar():
             ferestre = ferestre_codexbar(usage, citita)
             modele = modele_codexbar(agent, usage, citita)
             if ferestre or modele:
-                rezultat[agent] = cota("CodexBar", citita=citita, modele=modele, **ferestre)
+                c = cota("CodexBar", citita=citita, modele=modele, **ferestre)
+                primara = usage.get("primary") or {}
+                if isinstance(primara, dict):
+                    primara = primara.get("window") or primara
+                minute = estimari.numar(primara.get("windowMinutes")) if isinstance(primara, dict) else None
+                if (agent == "codex" and ferestre.keys() == {"saptamana"} and minute is not None
+                        and minute >= 6 * 24 * 60 and not usage.get("secondary") and not usage.get("tertiary")):
+                    c["doar_saptamanala"] = True
+                rezultat[agent] = c
                 break
             eroare = x.get("error", {}).get("message") if isinstance(x.get("error"), dict) else None
             erori.append(" ".join(str(eroare or x.get("diagnostic") or "fără date de cotă").split())[:160].rstrip("."))
@@ -2559,12 +2655,18 @@ def cota_codex():
             if not limite or not isinstance(limite.get("primary"), dict):
                 continue
             ferestre = {}
-            for cheie, fel in (("primary", "sesiune"), ("secondary", "saptamana")):
+            for cheie, implicit in (("primary", "sesiune"), ("secondary", "saptamana")):
                 fer = limite.get(cheie)
                 if isinstance(fer, dict) and isinstance(fer.get("used_percent"), (int, float)):
+                    minute = estimari.numar(fer.get("window_minutes"))
+                    fel = ("saptamana" if minute >= 6 * 24 * 60 else "sesiune") if minute else implicit
                     ferestre[fel] = {"ramas": 100 - fer["used_percent"], "reset": moment(fer.get("resets_at"))}
             if ferestre:
-                return cota("jurnalele Codex", citita=f.stat().st_mtime, **ferestre)
+                citita = estimari.moment(e.get("timestamp")) or f.stat().st_mtime
+                c = cota("jurnalele Codex", citita=citita, **ferestre)
+                if ferestre.keys() == {"saptamana"} and not limite.get("secondary"):
+                    c["doar_saptamanala"] = True
+                return c
     return None
 
 
@@ -2611,6 +2713,14 @@ def cote_agenti(dosar):
             continue
         c = (din_codexbar or {}).get(agent)
         if c and not c.get("lipsa"):
+            if agent == "codex" and c.get("saptamana") and not c.get("sesiune") and not c.get("doar_saptamanala"):
+                rezerva = cota_codex()
+                if rezerva and 0 <= time.time() - rezerva["citita"] <= estimari.DISTANTA_COTA:
+                    if rezerva.get("sesiune"):
+                        c = {**c, "sesiune": rezerva["sesiune"], "citita": min(c["citita"], rezerva["citita"])}
+                    elif (rezerva.get("doar_saptamanala")
+                          and rezerva["saptamana"]["reset"] == c["saptamana"]["reset"]):
+                        c = {**c, "doar_saptamanala": True}
             rezultat[agent] = c
             continue
         rezerva = cota_codex() if agent == "codex" else cota_agy(dosar) if agent == "agy" else None
@@ -3363,9 +3473,10 @@ class Dirijor:
                     raise ValueError(f"{unde}: efortul trebuie să fie {', '.join(EFORTURI)}.")
                 if model is not None and not (isinstance(model, str) and MODEL_VALID.fullmatch(model)):
                     raise ValueError(f"{unde}: modelul e un nume fără spații (sau „{MODEL_IMPLICIT}”).")
-                if model not in (None, MODEL_IMPLICIT) and (lucrator not in CU_MODEL or fel not in FELURI):
-                    raise ValueError(f"{unde}: modelul se alege doar la claude sau codex, la feluri fără Tip "
-                                     f"({', '.join(FELURI)}); altfel „{MODEL_IMPLICIT}”.")
+                if model not in (None, MODEL_IMPLICIT) and (
+                        lucrator not in CU_MODEL or fel in FELURI_TIP and lucrator != "codex"):
+                    raise ValueError(f"{unde}: modelul se alege doar la claude sau codex la feluri fără Tip, "
+                                     "iar la Tip: verificare/productie doar la codex.")
         return date
 
     def alegere_tabel(self, lucrator, fel, nume=""):
@@ -6026,6 +6137,11 @@ class Dirijor:
                 print(f"Sarcina {nr}: " + ("merge mai departe fără commit." if fara_commit else
                                            "reiau commitul" + (", cu tot." if forteaza else ".")))
                 faza = "produs"
+            if faza == "neconfirmat" and stare.get("publicare_git") and "rezultat" in stare:
+                for camp in ("motiv", "fara_scrieri", "amanare", "eroare"):
+                    stare.pop(camp, None)
+                stare["faza"] = faza = "produs"
+                self.salveaza(nr, stare)
             if faza == "neconfirmat" and stare.get("construire", {}).get("esuata") and "rezultat" in stare:
                 # Lucrul agentului e gata: se reia doar construirea (aplicațiile deja instalate nu se refac).
                 stare["construire"].pop("esuata")
@@ -6822,7 +6938,7 @@ class Dirijor:
 
     def ignorate_claude(self, cale, c):
         return [f for f in git_depozit(cale, "ls-files", "-z", "--others", "--ignored", "--exclude-standard",
-                                       "--", *self.cai_claude(c)).split("\0") if f]
+                                       "--", *self.cai_claude(c)).split("\0") if f and not cale_copie_lucrare(f)]
 
     def legaturi_ignorate(self, top, cale):
         """În copie, fișierele și dosarele ignorate de Git din rădăcină și din Lucru/ (clonele, probele, Aplicatia/)
@@ -6973,7 +7089,8 @@ class Dirijor:
         jurnal = prefix + "Echipa/Jurnal.md"
         afara = tuple(prefix + x for x in FARA_AMPRENTA) + (prefix + "Echipa/Coada/stare/",)   # raport.md (318)
         fisiere = sorted(f for f in set(acum) | set(inainte)
-                         if acum.get(f) != inainte.get(f) and f != jurnal and not f.startswith(afara))
+                         if acum.get(f) != inainte.get(f) and f != jurnal and not f.startswith(afara)
+                         and not cale_copie_lucrare(f))
         date = []
         if amprenta_fisier(cale / "Sistem/cognito.db") != (c.get("date") or {}).get("Sistem/cognito.db", LIPSA):
             date.append("Sistem/cognito.db (copia bazei, scrisă)")
@@ -7004,7 +7121,8 @@ class Dirijor:
         """Sarcina 184: aduce din copia lucrării, în dosarul comun, fișierele din „Schimbă:” și le comite (doar pe
         ele). Lucrarea se oprește la „De decis” (fel „commit”) dacă a schimbat în copie altceva (cu Sistem/, Harta/,
         Materii/ și baza), dacă a scris în atelier sau dacă un fișier de adus a fost schimbat între timp și în dosarul
-        comun (nu se suprascrie munca altcuiva). Ce au schimbat alții în dosarul comun nu contează: nu e în copie.
+        comun (nu se suprascrie munca altcuiva). Pe ramura țintă se comit direct fișierele din copia fără commit;
+        dacă dosarul comun stă pe altă ramură, pregătim commitul în copie pentru integrarea pe ramura țintă.
         `reia --forteaza` aduce tot ce s-a schimbat în copie, fără datele copiei; `reia --fara-commit`, nimic."""
         c, commit = stare["copie"], stare.setdefault("commit", {})
         if commit.get("sarit"):
@@ -7042,13 +7160,36 @@ class Dirijor:
                 operatie = operatie_git(top)
                 if operatie:
                     return esuat(f"depozitul e în mijlocul unei alte operații ({operatie}).")
-                luate = [f for f in de_adus if amprenta_fisier(Path(top) / f) != self.amprenta_la_pornire(c, f)]
+                tinta = ramura_dosarului(top)
+                pe_tinta = git_depozit(top, "rev-parse", "--abbrev-ref", "HEAD").strip() == tinta
+                de_verificat = de_adus
+                if not pe_tinta:
+                    murdare = set(stare_depozit(top)["fisiere"]) | set(self.ignorate_claude(top, c))
+                    de_verificat = [f for f in de_adus if f in murdare]
+                luate = [f for f in de_verificat if amprenta_fisier(Path(top) / f) != self.amprenta_la_pornire(c, f)]
                 if luate and not cu_tot:
                     return esuat("fișiere de adus au fost schimbate între timp și în dosarul comun; nu suprascriu munca "
                                  "altcuiva.", luate)
                 if not de_adus:
                     print(f"Commit: nimic de adus din copie în {top}.", flush=True)
                     gata[top] = None
+                    self.salveaza(s.nr, stare)
+                    return None
+                if not pe_tinta:
+                    cale = c["cale"]
+                    baza = git_depozit(cale, "merge-base", c["baza"], f"refs/heads/{tinta}").strip()
+                    with tempfile.TemporaryDirectory(prefix="cognito-index-") as tmp:
+                        index = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
+                        git_cu_intrare(cale, "", "read-tree", baza, env=index)
+                        git_cu_intrare(cale, "", "add", "-A", "-f", "--", *de_adus, env=index)
+                        arbore = git_cu_intrare(cale, "", "write-tree", env=index).strip()
+                    vechi = git_depozit(cale, "rev-parse", f"{baza}^{{tree}}").strip()
+                    oid = git_cu_intrare(cale, mesaj, "commit-tree", arbore, "-p", baza, "-F", "-").strip() \
+                        if arbore != vechi else None
+                    if oid:
+                        git_depozit(cale, "update-ref", "refs/worktree/cognito-publicare", oid)
+                    gata[top] = {"commit": oid, "fisiere": len(de_adus), "din_copie": True}
+                    commit.pop("esuat", None)
                     self.salveaza(s.nr, stare)
                     return None
                 in_claude = [f for f in de_adus if ".claude" in Path(f).parts]
@@ -7771,6 +7912,86 @@ class Dirijor:
         return (f"Dirijorul: ora din titlul intrării din jurnal ({vechi}) nu era în timpul încercării "
                 f"({inceput:%H:%M}–{sfarsit:%H:%M}); am înlocuit-o cu {nou}.")
 
+    def publica_commituri(self, s, stare, doar_aplicatii=False):
+        """Integrează commiturile cunoscute și ramurile copiilor identificate după numărul sarcinii."""
+        mesaj = f"{self.titlu(s.nr)} (sarcina {s.nr})"
+        gata = stare.get("commit", {}).get("gata", {})
+        depozite = {}
+        top, ramura, oid = str(s.dosar), RAMURA_PRINCIPALA, None
+
+        def a_lucrarii(nume):
+            m = COPIE_SARCINA.fullmatch(nume) or COPIE_SARCINA_SCURTA.fullmatch(nume)
+            return m is not None and m[1] == s.nr
+
+        try:
+            for aplicatie in s.construieste:
+                for top in self.depozite_aplicatii(replace(s, construieste=(aplicatie,))):
+                    ramura = RAMURA_PRINCIPALA
+                    if aplicatie == "tyto-nou":
+                        ref = f"refs/heads/{RAMURA_TYTO_NOU}"
+                        r = comanda("git", "-C", top, "show-ref", "--verify", "--quiet", ref, timeout=60)
+                        if r.returncode == 0 or Path(top).name == "Tyto-nou":
+                            ramura = RAMURA_TYTO_NOU
+                    depozite[top] = ramura
+            if not doar_aplicatii:
+                # Importul copiei are un commit propriu, chiar dacă sarcina n-a lucrat într-un worktree Git.
+                top, ramura = str(self.radacina), RAMURA_PRINCIPALA
+                if oid := (stare.get("import_copie") or {}).get("commit"):
+                    aduce_commit_git(top, oid, ramura, mesaj)
+                oid = None
+                if s.text_liber:
+                    top = str(s.dosar)
+                    r = comanda("git", "-C", top, "rev-parse", "--show-toplevel", timeout=60)
+                    if r.returncode == 0:
+                        top = r.stdout.strip()
+                        depozite.setdefault(top, ramura_dosarului(top))
+                for top in gata:
+                    depozite.setdefault(top, RAMURA_PRINCIPALA)
+            comune = {}
+            for top in depozite:
+                comune[top] = git_depozit(top, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+            reluare = stare.get("publicare_git") or {}
+            for top, ramura in depozite.items():
+                oid = None
+                commituri = set()
+                if reluare.get("depozit") == top and reluare.get("ramura") == ramura and reluare.get("commit"):
+                    commituri.add(reluare["commit"])
+                if ultimul := (gata.get(top) or {}).get("commit"):
+                    commituri.add(ultimul)
+                copii = {}
+                refs = git_depozit(top, "for-each-ref", "--format=%(objectname) %(refname:short)", "refs/heads/")
+                for linie in refs.splitlines():
+                    commit, nume = linie.split(" ", 1)
+                    if a_lucrarii(nume):
+                        copii[commit] = None
+                for cale, commit, ref in worktree_git(top):
+                    if a_lucrarii(cale.name) or a_lucrarii(ref.removeprefix("refs/heads/")):
+                        copii[commit] = cale
+                vecine = {t: r for t, r in depozite.items() if comune[t] == comune[top]}
+                ramuri = set(vecine.values())
+                cunoscute = {c: r for t, r in vecine.items() if (c := (gata.get(t) or {}).get("commit"))}
+                for commit, cale in copii.items():
+                    tinta = cunoscute.get(commit) if len(ramuri) > 1 else ramura
+                    if tinta is None:
+                        parinti = [t for t in vecine if cale and cale.is_relative_to(Path(t))]
+                        dupa_cale = vecine[max(parinti, key=lambda t: len(Path(t).parts))] if parinti else None
+                        tinta = ramura_commitului(top, commit, ramuri, dupa_cale)
+                    if tinta == ramura:
+                        commituri.add(commit)
+                for oid in sorted(commituri):
+                    aduce_commit_git(top, oid, ramura, mesaj)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+            stare["publicare_git"] = {"depozit": top, "ramura": ramura, "commit": oid}
+            stare.update(faza="neconfirmat", fara_scrieri=True, motiv=(
+                f"Lucrarea e gata, dar integrarea pe `{ramura}` în {top} a eșuat. "
+                f"{' '.join(str(e).split())} După rezolvare: `reia {s.nr}`."))
+            self.salveaza(s.nr, stare)
+            print(stare["motiv"], flush=True)
+            return 1
+        if not doar_aplicatii and stare.pop("publicare_git", None):
+            self.salveaza(s.nr, stare)
+        return None
+
     def publica(self, s, stare):
         dosar = self.marcaj(s.nr).parent
         if stare.get("copie") and s.text_liber:
@@ -7812,18 +8033,25 @@ class Dirijor:
                 print(stare["motiv"], flush=True)
                 return 1
         if s.construieste and s.text_liber:
+            cod = self.publica_commituri(s, stare, doar_aplicatii=True)
+            if cod is not None:
+                return cod
             cod = self.construieste(s, stare)
             if cod is not None:
                 return cod
             cod = self.comite(s, stare)
             if cod is not None:
                 return cod
-            self.capturi(s, stare)
-            cod = self.pornirea(s, stare)
-            if cod is not None:
-                return cod
         if s.lucrator == "codex" and s.text_liber and not s.baza_separata:
             cod = self.comite_codex(s, stare)
+            if cod is not None:
+                return cod
+        cod = self.publica_commituri(s, stare)
+        if cod is not None:
+            return cod
+        if s.construieste and s.text_liber:
+            self.capturi(s, stare)
+            cod = self.pornirea(s, stare)
             if cod is not None:
                 return cod
         # Sarcina 67 (defectele 2 și 3): o promovare sau o aplicare întreruptă ori neîncheiată nu se publică.
@@ -8616,7 +8844,7 @@ class Dirijor:
                 if tyto is not False:
                     motiv = motiv_tyto(tyto)
                     actiune = ("Verifică în chat de ce veghea nu poate vedea aplicațiile." if tyto is None else
-                               "Ține Tyto și Tyto nou închise. Veghea reîncearcă recuperarea.")
+                               "Ține Tyto, Tyto nou și Cognito închise. Veghea reîncearcă recuperarea.")
                 else:
                     script = self.radacina / "Sistem/importa.py"
                     try:
@@ -8632,12 +8860,12 @@ class Dirijor:
                     except (OSError, RuntimeError, subprocess.SubprocessError) as e:
                         motiv = str(e).removeprefix("EROARE: ").strip()
                         print(f"Veghe (recuperare import): {motiv}", flush=True)
-                    actiune = ("Ține Tyto și Tyto nou închise și cere în chat verificarea jurnalului importului. "
+                    actiune = ("Ține Tyto, Tyto nou și Cognito închise și cere în chat verificarea jurnalului importului. "
                                "Veghea reîncearcă după ce se rezolvă cauza.")
                     conflict = re.search(r"Conflict de recuperare: lexic[.]json\[elemente / (.+)\]", motiv)
                     if conflict:
                         motiv = f"Conflict de recuperare la termenul {conflict[1]} din lexic."
-                        actiune = ("Ține Tyto și Tyto nou închise. Cere în chat să fie verificat jurnalul și alege "
+                        actiune = ("Ține Tyto, Tyto nou și Cognito închise. Cere în chat să fie verificat jurnalul și alege "
                                    "ce etichetă păstrăm: eticheta din Tyto sau eticheta din import. "
                                    "Veghea reîncearcă după rezolvarea conflictului.")
                 scrie(cale, json.dumps({"importuri": self.importuri_pendinte(), "motiv": motiv, "actiune": actiune},
@@ -8884,6 +9112,10 @@ class Dirijor:
                     f"{s.lucrator} la limită până la {ora_scurta(self.la_limita(s.lucrator))}")}
                 print(f"Verificatorul {s.lucrator} e la limită; preia {alt}.", flush=True)
                 s.lucrator = alt
+        if s.tip == "verificare" and stare.get("inlocuit"):
+            model = self.alegere_tabel(s.lucrator, s.fel, s.fisier.name).get("model")
+            s.model_din = "tabel" if model else "implicit"
+            s.model = model if model not in (None, MODEL_IMPLICIT) else ""
         if stare.get("incercari"):
             # Sarcina 153: alegerea din tabel rămâne cea de la pornire, chiar dacă modele.json s-a schimbat între timp.
             if stare.get("efort_din") == "tabel" and s.efort_din == "tabel" and stare.get("efort"):
@@ -9867,7 +10099,7 @@ class Dirijor:
                       f"({', '.join(importuri)}).")
             else:
                 punct("import_pendinte", None, "- **Import de date în curs sau întrerupt.** "
-                      "Ține Tyto și Tyto nou închise până când dispare acest mesaj. Veghea recuperează importul.")
+                      "Ține Tyto, Tyto nou și Cognito închise până când dispare acest mesaj. Veghea recuperează importul.")
         pauza = self.echipa / "PAUZA"
         if pauza.is_file():
             text = pauza.read_text(encoding="utf-8", errors="replace")
@@ -9992,6 +10224,8 @@ class Dirijor:
             motiv = motiv if len(motiv) <= 160 else motiv[:160].rsplit(" ", 1)[0] + "…"
             if fel == "aproba":
                 punct(fel, nr, f"- `{self.eticheta(nr)}` așteaptă aprobarea: {st['motiv']}", motiv=st["motiv"])
+            elif fel == "publicare_git":
+                punct(fel, nr, f"- `{self.eticheta(nr)}`: {st['motiv']}")
             elif fel == "commit":
                 e = st["commit"]["esuat"]
                 fisiere = e.get("fisiere") or []
@@ -10064,6 +10298,8 @@ class Dirijor:
         „De decis” și pentru panou (sarcina 69: panoul judecă pe starea de acum, nu pe tablou.json)."""
         if st.get("faza") != "neconfirmat" or st.get("aprobare_in_asteptare") or st.get("stare_stricata"):
             return None
+        if st.get("publicare_git"):
+            return "publicare_git"
         if st.get("prag_pilot", {}).get("aproba"):
             return "aproba"
         if st.get("commit", {}).get("esuat"):
@@ -10376,6 +10612,32 @@ class Dirijor:
         return self.sfat_panou(date, time.time(), candidati)["atribuiri"]
 
     @staticmethod
+    def imparte_dupa_cote(lucrari, cote, acum, codex_doar_saptamanal):
+        plan = list(lucrari)
+        alese = impartire.imparte(plan, cote, acum)
+        if not codex_doar_saptamanal:
+            return alese
+        reseturi = {agent: next((f.reset for f in cote.get(agent, ()) if f.cheie == "saptamana"), None)
+                    for agent in ("codex", "claude")}
+        if any(reset is None or reset <= acum for reset in reseturi.values()):
+            return alese
+        if reseturi["codex"] >= reseturi["claude"]:
+            return alese
+        for i, lucrare in enumerate(lucrari):
+            # Când doar Claude are fereastră de 5 ore, comparăm cele două cote săptămânale. O nouă
+            # repartizare păstrează verificarea consumului și rezervările în toate ferestrele aplicabile.
+            if (alese[i].stare != "atribuita" or alese[i].agent != "claude"
+                    or {o.agent for o in impartire.optiuni_eligibile(lucrare)} != {"codex", "claude"}):
+                continue
+            plan[i] = replace(lucrare, optiuni=tuple(o for o in lucrare.optiuni if o.agent == "codex"))
+            alternativa = impartire.imparte(plan, cote, acum)
+            if alternativa[i].stare == "atribuita":
+                alese = alternativa
+            else:
+                plan[i] = lucrare
+        return alese
+
+    @staticmethod
     def progres_lucrare(inceput, estimare, acum, abatere=None):
         """Sarcina 253: timpul scurs față de durata estimată la pornire, pentru bara din panou. Cu mediană,
         procentul e față de ea; fără mediană (sub cinci exemple), față de capetele intervalului."""
@@ -10493,14 +10755,18 @@ class Dirijor:
             repartitie.append(impartire.lucrare_din_antet(eticheta, campuri, rulari, autori, acum, profil_agent))
         repartitie.extend(self.lucrare_de_atribuit(s, rulari, autori, acum, cote_tablou) for s in candidati)
         atribuiri = {}
+        codex_doar_saptamanal = bool(cote_tablou.get("codex", {}).get("doar_saptamanala")
+                                     and proiectii.get("codex", {}).get("sesiune", {}).get("stare") == "fara_citire")
         cote_plan = {
             a: [impartire.Fereastra(f, p.get("ramas") if p.get("stare") in
                                     ("estimat", "prea_putine_date", "epuizat") else None,
                                     p.get("reset"), "gemini" if a == "agy" else None)
-                for f, p in ferestre.items()]
+                for f, p in ferestre.items()
+                if not (a == "codex" and f == "sesiune" and codex_doar_saptamanal)]
             for a, ferestre in proiectii.items()
         }
-        for lucrare, alegere in zip(repartitie, impartire.imparte(repartitie, cote_plan, acum)):
+        alegeri = self.imparte_dupa_cote(repartitie, cote_plan, acum, codex_doar_saptamanal)
+        for lucrare, alegere in zip(repartitie, alegeri):
             if lucrare.impus:
                 continue
             optiuni = impartire.optiuni_eligibile(lucrare) if lucrare.cere_confirmare else lucrare.optiuni

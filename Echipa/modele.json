@@ -1,5 +1,5 @@
 {
-  "despre": "Sarcina 153. Modelul și efortul implicite pe lucrător și fel de lucrare (câmpul „Fel:” al sarcinii; sarcinile cu „Tip:” au tipul drept fel). „Model:” și „Efort:” din antet rămân peste tabel. „implicit” = modelul implicit al CLI-ului. Modelul se alege doar la claude și codex, la felurile fără Tip. Valorile de pornire sunt cele de dinainte de tabel; le schimbă Octopus, cu acordul lui Andrei, după măsurători (`dirijor.py consum-modele`). 14.12: la codex, modelul e fix (gpt-6.2-sol), ca o schimbare de model făcută în chatul GPT (care rescrie ~/.codex/config.toml) să nu mai oprească coada; la Tip: verificare/productie modelul rămâne cel implicit al CLI-ului (de adus în tabel la lotul de mărunte).",
+  "despre": "Modelele și eforturile implicite pe lucrător și fel de lucrare. Antetul are întâietate unde acceptă „Model:” și „Efort:”. „implicit” folosește modelul CLI-ului. La sarcinile cu text liber, tabelul poate alege modelul pentru Claude și Codex. La producție și verificare, tabelul alege modelul pentru Codex. Modelul Codex din tabel se transmite explicit, independent de ~/.codex/config.toml.",
   "alegeri": {
     "claude": {
       "cod": {
@@ -51,6 +51,11 @@
         "efort": "medium"
       },
       "verificare": {
+        "model": "gpt-6.2-sol",
+        "efort": "medium"
+      },
+      "productie": {
+        "model": "gpt-6.2-sol",
         "efort": "medium"
       }
     },

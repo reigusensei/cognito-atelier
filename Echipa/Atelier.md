@@ -204,7 +204,9 @@ răspunde „Altă sesiune Octopus e activă” și nu scrie nimic, nici sub alt
 ### Împărțirea și estimările
 
 O lucrare din coadă cu `Eligibili:` pornește singură la agentul ales de `impartire.py`, când estimarea
-există și încape în cotă. Fără estimare sau fără loc în cotă, propunerea rămâne la „De decis”, pentru
+există și încape în cotă. Se alege întâi cota care expiră prima. Când Codex raportează doar cota
+săptămânală, comparația cu Claude folosește reseturile săptămânale. Cota de 5 ore a lui Claude
+rămâne o condiție pentru alegerea lui. Fără estimare sau fără loc în cotă, propunerea rămâne la „De decis”, pentru
 `confirma-agent`. O verificare (`Verifică:`) merge numai la alt furnizor decât autorul cunoscut.
 Alegerea și motivul apar în `Stare.md` și în panou. Dirijorul alege doar cu tabloul cozii verificat
 și mai nou de 30 de minute.
@@ -212,6 +214,18 @@ Alegerea și motivul apar în `Stare.md` și în panou. Dirijorul alege doar cu 
 La fiecare pornire, dirijorul scrie o estimare în `Coada/stare/estimari.jsonl`; la final scrie
 rezultatul. Panoul arată durata rămasă, cota, ora de 0% în ritmul de acum, sfârșitul cozii și bara de
 progres. Abaterea vine din ultimele 20 de estimări măsurate. Sub cinci exemple, apare ca interval.
+
+### Publicarea lucrărilor și reluarea
+
+După `REZULTAT: făcut`, dirijorul aduce commiturile copiei de lucru pe `main`, respectiv pe
+`interfata-noua` în Tyto-nou. Dacă ramurile au lucrări diferite, face un merge cu titlul lucrării.
+Verifică dacă ramura țintă conține commitul înainte de publicare. La conflict, copia rămâne disponibilă,
+iar lucrarea apare la „De decis”. După rezolvarea conflictului, `reia N` continuă publicarea.
+Paza ignoră copiile din `.claude/worktrees/` și din `Echipa/Coada/stare/*/copie`.
+
+Modelul Codex din `Echipa/modele.json` este dat explicit și la producție și verificare.
+La o supraîncărcare de tipul `429 Too Many Requests`, coada reia lucrarea după câteva minute.
+O limită de cont confirmată urmează programul de resetare al cotei.
 
 ### Probe
 

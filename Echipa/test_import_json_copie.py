@@ -312,7 +312,7 @@ class ProbeImportJson(unittest.TestCase):
             d.veghe()
             afiseaza.assert_called_once()
             rotire.assert_not_called()
-        self.assertIn("Ține Tyto și Tyto nou închise", "\n".join(mesaje))
+        self.assertIn("Ține Tyto, Tyto nou și Cognito închise", "\n".join(mesaje))
         self.assertTrue(importa.pendinte(self.sistem))
 
         la_planificare = []
@@ -331,7 +331,7 @@ class ProbeImportJson(unittest.TestCase):
         self.assertEqual(la_planificare, [[]])
         self.assertEqual((self.sistem / DATE).read_bytes(), initial)
         self.assertFalse(self.exista_sursa())
-        self.assertNotIn("Ține Tyto și Tyto nou închise", "\n".join(d.de_decis()))
+        self.assertNotIn("Ține Tyto, Tyto nou și Cognito închise", "\n".join(d.de_decis()))
 
     def opreste_importul(self, cale, punct="inainte de confirmare"):
         script = """

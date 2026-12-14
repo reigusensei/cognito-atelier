@@ -1890,6 +1890,18 @@ else:
             self.assertEqual(self.d.citeste_stare("1")["faza"], "publicat")
             self.assertNotIn("supraincarcare", self.d.citeste_stare("1"))
 
+    def test_354_supraincarcarea_codex_cu_diagnostic_structurat_si_429_generic(self):
+        text = "exceeded retry limit, last status: 429 Too Many Requests"
+        eroare = {"type": "turn.failed", "error": {"code": "rate_limit_exceeded", "message": text}}
+        log = self.dosar / "429.jsonl"
+        for linii in (("HTTP 429", json.dumps(eroare)), (json.dumps(eroare), "HTTP 429")):
+            log.write_text("\n".join(linii) + "\n")
+            rezultat = dirijor.citeste_log(log, "codex")
+            self.assertEqual((rezultat["limita"], rezultat["supraincarcare"]), (text, True))
+        eroare["error"]["code"] = "usage_limit_reached"
+        log.write_text(json.dumps(eroare) + "\n")
+        self.assertFalse(dirijor.citeste_log(log, "codex")["supraincarcare"])
+
     def test_limita_unui_agent_nu_opreste_ceilalti(self):
         os.environ["COGNITO_PROBA"] = "ora"
         self.sarcina("1", "codex")
@@ -2656,6 +2668,144 @@ else:
         os.environ["COGNITO_PROBA_LUCRU"] = str(self.dosar / "lucru.py")
         self.addCleanup(os.environ.pop, "COGNITO_PROBA_LUCRU", None)
         return git
+
+    def test_354_publicarea_aduce_commitul_copiei_pe_main(self):
+        git = self.depozit_cognito("")
+        for nr, ramura, diverge, conflict in (("1", "worktree-sarcina-1", False, False),
+                                             ("2", "worktree-s2", True, False),
+                                             ("3", "worktree-s3", True, True)):
+            with self.subTest(ramura=ramura):
+                self.sarcina(nr, "claude")
+                copie = self.dosar / ".claude/worktrees" / ramura.removeprefix("worktree-")
+                git("worktree", "add", "-qb", ramura, str(copie))
+                (copie / "Echipa/cod.py").write_text(f"cod {nr}\n")
+                self.git("-C", str(copie), "commit", "-qam", f"commit {nr}")
+                oid = git("rev-parse", ramura).strip()
+                if diverge:
+                    cale = self.dosar / ("Echipa/cod.py" if conflict else "octopus")
+                    cale.write_text("de la Octopus\n")
+                    git("add", "--", str(cale))
+                    git("commit", "-qm", "Octopus")
+                main = git("rev-parse", "main").strip()
+                self.assertEqual(self.d.ruleaza(nr), int(conflict))
+                st = self.d.citeste_stare(nr)
+                if conflict:
+                    self.assertEqual(st["faza"], "neconfirmat")
+                    self.assertIn("conflict", st["motiv"])
+                    self.assertIn("Echipa/cod.py", "\n".join(self.d.de_decis()))
+                    self.assertEqual(git("rev-parse", "main").strip(), main)
+                    self.assertIsNone(dirijor.operatie_git(self.dosar))
+                    self.assertFalse((self.d.marcaj(nr).parent / "rezultat.md").exists())
+                    self.sarcina("4", "claude", dupa=nr)
+                    self.assertEqual(self.d.ruleaza("4"), 1)
+                    git("merge", "-s", "ours", "--no-ff", "-m", "Conflict rezolvat", oid)
+                    with patch.object(self.d, "adauga"):
+                        self.d.reia(nr)
+                    self.assertEqual(self.d.ruleaza(nr), 0)
+                    self.assertEqual(self.d.citeste_stare(nr)["faza"], "publicat")
+                else:
+                    self.assertEqual(st["faza"], "publicat")
+                    integrat = "main^" if st.get("raport_comis") else "main"
+                    if diverge:
+                        self.assertEqual(git("rev-list", "--parents", "-1", integrat).split()[1:], [main, oid])
+                        self.assertEqual(git("log", "-1", "--format=%s", integrat).strip(), f"Probă (sarcina {nr})")
+                    else:
+                        self.assertEqual(git("rev-parse", integrat).strip(), oid)
+                git("merge-base", "--is-ancestor", oid, "main")
+
+    def test_354_publicarea_din_copia_codex_cand_dosarul_comun_e_pe_alta_ramura(self):
+        git = self.depozit_cognito("")
+        git("switch", "-qc", "alta")
+        (self.dosar / "doar-alta").write_text("în afara lucrării\n")
+        git("add", "doar-alta")
+        git("commit", "-qm", "Alta ramură")
+        self.sarcina("1", extra="Schimbă: Echipa/cod.py\n")
+        s = self.d.sarcina("1")
+        st = {"faza": "produs", "rezultat": "REZULTAT: făcut", "incercari": []}
+        copie = self.d.pregateste_copia_lucrarii(s, st)
+        (copie / "Echipa/cod.py").write_text("din lucrare\n")
+        copie_main = self.dosar / ".claude/worktrees/copie-principala"
+        git("worktree", "add", "-q", str(copie_main), "main")
+        self.git("-C", str(copie_main), "commit", "-qm", "Octopus", "--allow-empty")
+        main = git("rev-parse", "main").strip()
+        self.assertEqual(self.d.publica(s, st), 0)
+        oid = st["commit"]["gata"][str(self.dosar.resolve())]["commit"]
+        self.assertEqual(git("rev-list", "--parents", "-1", "main").split()[1:], [main, oid])
+        self.assertEqual(git("show", "main:Echipa/cod.py"), "din lucrare\n")
+        self.assertNotIn("doar-alta", git("ls-tree", "--name-only", "main"))
+
+    def test_354_integrarea_nu_schimba_ramura_curenta_cand_main_nu_e_extrasa(self):
+        git = self.depozit_cognito("")
+        git("switch", "-qc", "alta")
+        git("commit", "-qm", "Alta ramură", "--allow-empty")
+        alta = git("rev-parse", "HEAD").strip()
+        copie = self.dosar / ".claude/worktrees/sarcina-1"
+        git("worktree", "add", "-qb", "worktree-sarcina-1", str(copie), "main")
+        (copie / "Echipa/cod.py").write_text("din copie\n")
+        self.git("-C", str(copie), "commit", "-qam", "Lucrare")
+        oid = git("rev-parse", "worktree-sarcina-1").strip()
+        dirijor.aduce_commit_git(self.dosar, oid, "main", "Lucrare")
+        self.assertEqual(git("branch", "--show-current").strip(), "alta")
+        self.assertEqual(git("rev-parse", "HEAD").strip(), alta)
+        self.assertEqual(git("rev-parse", "main").strip(), oid)
+        self.assertEqual((self.dosar / "Echipa/cod.py").read_text(), "cod\n")
+
+    def test_354_publicarea_aplicatiei_aduce_copia_pe_interfata_noua(self):
+        app, git = self.depozit_aplicatie("")
+        self.sarcina("1", "claude", extra="Construiește: tyto-nou\n")
+        copie = app.parent / "sarcina-1"
+        git("worktree", "add", "-qb", "worktree-sarcina-1", str(copie))
+        (copie / "nou.html").write_text("din copie\n")
+        self.git("-C", str(copie), "commit", "-qam", "commit în copie")
+        oid = git("rev-parse", "worktree-sarcina-1").strip()
+        git("commit", "-qm", "interfața a avansat", "--allow-empty")
+        with patch("dirijor.tyto_deschis", return_value=False):
+            self.assertEqual(self.d.ruleaza("1"), 0)
+        self.assertEqual(self.d.citeste_stare("1")["faza"], "publicat")
+        git("merge-base", "--is-ancestor", oid, "interfata-noua")
+        self.assertEqual((app / "nou.html").read_text(), "din copie\n")
+
+    def test_354_publicarea_ambelor_aplicatii_pastreaza_ramurile_de_baza(self):
+        git = self.depozit_cognito("")
+        main = git("rev-parse", "main").strip()
+        interfata = self.dosar / "Tyto-nou"
+        git("worktree", "add", "-qb", "interfata-noua", str(interfata))
+        self.git("-C", str(interfata), "commit", "-qm", "Start interfață", "--allow-empty")
+        copie = self.dosar / ".claude/worktrees/sarcina-1"
+        git("worktree", "add", "-qb", "worktree-sarcina-1", str(copie), "interfata-noua")
+        (copie / "Echipa/cod.py").write_text("din interfața nouă\n")
+        self.git("-C", str(copie), "commit", "-qam", "Lucrare pentru interfața nouă")
+        oid = git("rev-parse", "worktree-sarcina-1").strip()
+        self.sarcina("1", "claude", extra="Construiește: ambele\n")
+        s = self.d.sarcina("1")
+        with patch.object(self.d, "depozite_aplicatii", side_effect=lambda s: [
+                str(self.dosar.resolve()) if s.construieste == ("tyto",) else str(interfata.resolve())]):
+            self.assertIsNone(self.d.publica_commituri(s, {}, doar_aplicatii=True))
+        self.assertEqual(git("rev-parse", "main").strip(), main)
+        git("merge-base", "--is-ancestor", oid, "interfata-noua")
+
+    def test_354_paza_ignora_copiile_straine_din_ambele_depozite(self):
+        git = self.depozit_cognito("")
+        with tempfile.TemporaryDirectory(prefix="cognito-354-") as tmp:
+            cognito = Path(tmp).resolve()
+            (cognito / "cod.py").write_text("inițial\n")
+            init_git(cognito)
+            (self.d.coada / "1-proba.md").write_text(
+                f"Lucrător: codex\nDosar: {cognito}\nSchimbă: cod.py\nDoar citire: da\n\n# Probă\n")
+            st = {"faza": "produs", "rezultat": "REZULTAT: făcut", "incercari": [],
+                  "atelier_inainte": dirijor.instantaneu_dosar_git(self.dosar),
+                  "cognito_inainte": dirijor.instantaneu_dosar_git(cognito)}
+            for repo, comanda_git in ((self.dosar, git), (cognito, lambda *a: self.git("-C", str(cognito), *a))):
+                for rel in (".claude/worktrees/sarcina-2", "Coada/stare/3/copie"):
+                    comanda_git("worktree", "add", "--detach", "-q", str(repo / rel))
+            (cognito / "cod.py").write_text("din lucrare\n")
+            (self.dosar / "străin.txt").write_text("în afara copiei\n")
+            s = self.d.sarcina("1")
+            self.assertEqual(self.d.fisiere_doar_citire(s, st), (["atelier: străin.txt"], []))
+            (self.dosar / "străin.txt").unlink()
+            self.assertEqual(self.d.publica(s, st), 0)
+            self.assertEqual(st["faza"], "publicat")
+            self.assertEqual(self.git("-C", str(cognito), "show", "main:cod.py"), "din lucrare")
 
     def test_200_schimbari_in_claude_se_publica_sau_opresc_lucrarea(self):
         git = self.depozit_cognito("")
@@ -3919,6 +4069,64 @@ Path(tinta, "1-start.png").write_bytes(b"png")
     def sarcina_fel(self, nr, antet):
         (self.d.coada / f"{nr}-proba.md").write_text(f"Dosar: {self.dosar}\n{antet}\n# Probă\n", encoding="utf-8")
         return self.d.sarcina(nr)
+
+    def test_354_codex_are_model_explicit_la_productie_si_verificare(self):
+        shutil.copy(Path(dirijor.__file__).with_name("modele.json"), self.d.echipa / "modele.json")
+        for tip, antet in (("verificare", ""), ("productie", "Sursa: src\nPagini: 1-2\n")):
+            s = self.sarcina_fel("1", f"Lucrător: codex\nTip: {tip}\nProfil: p\n{antet}")
+            self.assertEqual(s.model_din, "tabel")
+            self.assertTrue(s.model)
+            for sesiune in (None, "sesiune-codex"):
+                argv, _ = s.cli_verificare(self.dosar, "Probă", [], self.dosar / "schema.json", sesiune)
+                self.assertEqual(argv[argv.index("-m") + 1], s.model)
+
+    def test_354_eligibili_foloseste_cotele_comparabile_si_verifica_ambele_ferestre(self):
+        acum = 1797248861.0740962
+        sesiune_claude = {"ramas": 73, "reset": 1797250800}
+        saptamana_claude = {"ramas": 60, "reset": 1797753600}
+        saptamana_codex = {"ramas": 82, "reset": 1797705860}
+        codex = dirijor.cota("CodexBar", saptamana=saptamana_codex, citita=acum - 223)
+        claude = dirijor.cota("CodexBar", sesiune=sesiune_claude, saptamana=saptamana_claude, citita=acum - 215)
+        self.sarcina_fel("349", "Eligibili: codex, claude\nFel: cod\n")
+        self.sarcina_fel("350", "Eligibili: claude, codex\nFel: raport\n")
+        tablou = {"actualizat": acum, "coada": {"verificata": True},
+                  "agenti": [{"agent": "codex", "cote": codex}, {"agent": "claude", "cote": claude}]}
+
+        def estimeaza(rulari, profil, la, minute_trecute=0):
+            limite = ((0.289, 8.171), (6.0, 17.0), (0.0, 3.0)) if profil.lucrator == "codex" else (
+                (1.772, 13.141), (1.0, 6.0), (0.0, 1.0))
+            return {k: {"interval": v, "mediana": sum(v) / 2}
+                    for k, v in zip(("minute", "sesiune", "saptamana"), limite)}
+
+        with patch.object(self.d, "tablou_salvat", return_value=tablou), \
+                patch.object(dirijor.estimari, "estimeaza", side_effect=estimeaza):
+            for numai_saptamana, sesiune, ales in (
+                    (True, None, "codex"),
+                    (False, None, "claude"),
+                    (False, {"ramas": 50, "reset": acum + 600}, "codex"),
+                    (False, {"ramas": 10, "reset": acum + 600}, "claude")):
+                with self.subTest(numai_saptamana=numai_saptamana, sesiune=sesiune):
+                    codex.update(doar_saptamanala=numai_saptamana, sesiune=sesiune)
+                    self.assertEqual(self.d.atribuie_automat(acum), ["349", "350"])
+                    for nr in ("349", "350"):
+                        self.assertEqual(self.d.citeste_stare(nr)["atribuire"]["agent"], ales)
+                        self.d.salveaza(nr, {})
+
+    def test_354_cota_codex_din_jurnal_identifica_fereastra_dupa_durata(self):
+        cale = self.dosar / "sessions"
+        cale.mkdir()
+        acum = time.time()
+        (cale / "sesiune.jsonl").write_text(json.dumps({
+            "timestamp": dirijor.ora_locala(acum).isoformat(),
+            "payload": {"rate_limits": {"limit_id": "codex", "secondary": None,
+                                        "primary": {"used_percent": 18, "window_minutes": 10080,
+                                                    "resets_at": acum + 86400}}},
+        }))
+        with patch.dict(os.environ, {"CODEX_HOME": str(self.dosar)}):
+            cota = dirijor.cota_codex()
+        self.assertTrue(cota["doar_saptamanala"])
+        self.assertIsNone(cota["sesiune"])
+        self.assertEqual(cota["saptamana"]["ramas"], 82)
 
     def test_153_felul_alege_modelul_din_tabel_iar_antetul_bate_tabelul(self):
         self.tabel_modele({"claude": {"explicatii": {"model": "sonnet", "efort": "low"}},
