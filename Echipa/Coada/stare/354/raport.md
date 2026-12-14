@@ -1,0 +1,10 @@
+1. Făcut. Dirijorul verifică dacă ramura țintă conține commitul înainte de publicare. Folosește fast-forward când poate și merge cu titlul lucrării dacă ramurile au avansat separat. Conflictul oprește publicarea la „De decis”. În Tyto-nou ținta este `interfata-noua`.
+2. Făcut. Paza din ambele depozite ignoră copiile străine. Atelierul ignoră și în Git `.claude/worktrees/`. Proba a publicat cu alte copii prezente în ambele depozite.
+3. Făcut. Mesajele de recuperare spun să fie închise Tyto, Tyto nou și Cognito. Probele verifică noul text.
+4. Făcut. Ambele lucrări aveau estimări. Codex raporta doar o cotă săptămânală (82%), dar dirijorul cerea și cota de 5 ore. Când sursa confirmă o singură fereastră, comparația cu Claude folosește reseturile săptămânale. Probele păstrează verificarea cotei de 5 ore acolo unde se aplică.
+5. Făcut. Codex primește explicit modelul `gpt-6.2-sol` din tabel și la producție și verificare, inclusiv la reluare.
+6. Făcut. Textul din 12.12 și varianta structurată declanșează reluarea după o pauză de cinci minute la prima încercare. Limita explicită a contului urmează resetul cotei.
+Comenzile rămân aceleași. După rezolvarea unui conflict de integrare, `reia N` continuă publicarea. Copiile Codex fără commit se comit selectiv direct când dosarul comun este deja pe ramura țintă.
+Fișiere atinse în copie — `.gitignore`, `Echipa/{dirijor.py,test_dirijor.py,test_import_json_copie.py,modele.json,Atelier.md}`. `Consum.tsv`, `Jurnal.md` și `Stare.md` aveau modificări preexistente.
+Pentru Octopus — adaugă `.claude/worktrees/` în `Cognito/.gitignore`. În `_comun.md`, actualizează regula de publicare automată: „Dirijorul aduce commitul copiei prin fast-forward sau prin merge cu titlul lucrării dacă ramurile au avansat separat. Publică după verificarea commitului pe ramura țintă. La conflict lucrarea rămâne la «De decis».”
+Probe pe copii cu `python3 -m unittest discover`. Echipa înainte 415 probe (4 omise). După 425 probe (4 omise), inclusiv fast-forward, ramură avansată, conflict și reluare. În Sistem au trecut 102 probe. `git diff --check` a trecut.
