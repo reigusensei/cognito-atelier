@@ -2,7 +2,7 @@ Lucrător: claude
 Fel: cod
 Efort: medium
 Prioritate: sistem
-Depinde de: 367
+Depinde de: 396
 Dosar: ~/Desktop/Medicina/Cognito
 
 # Sarcina 389: încrederea în răspuns („sigur” / „ghicesc”) la grile, înregistrată și folosită la „Doar greșelile”
