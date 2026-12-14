@@ -1,4 +1,4 @@
-Eligibili: claude, codex
+Lucrător: codex
 Fel: import
 Efort: medium
 Scrie în Sistem: da

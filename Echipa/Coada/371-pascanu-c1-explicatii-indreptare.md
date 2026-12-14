@@ -1,4 +1,4 @@
-Lucrător: claude
+Lucrător: codex
 Fel: explicatii
 Efort: high
 Dosar: ~/Desktop/Medicina/Cognito
