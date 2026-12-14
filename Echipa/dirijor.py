@@ -518,10 +518,14 @@ def worktree_git(top):
             yield Path(campuri["worktree"]), campuri["HEAD"], campuri.get("branch", "")
 
 
+class PublicareGitImposibila(RuntimeError):
+    """Git nu poate identifica sau compara stările necesare publicării."""
+
+
 def stramos_git(top, stramos, tinta):
     r = comanda("git", "-C", str(top), "merge-base", "--is-ancestor", stramos, tinta, timeout=60)
     if r.returncode not in (0, 1):
-        raise RuntimeError(f"Git nu poate compara {stramos} cu {tinta}: {r.stderr.strip()}")
+        raise PublicareGitImposibila(f"Git nu poate compara {stramos} cu {tinta}: {r.stderr.strip()}")
     return r.returncode == 0
 
 
@@ -545,6 +549,9 @@ def aduce_commit_git(top, commit, ramura, mesaj):
                     git_depozit(cale, "merge", "--abort")
                 if conflicte[0]:
                     raise RuntimeError(f"conflict la integrarea pe `{ramura}`: " + ", ".join(conflicte)) from e
+                baza_comuna = comanda("git", "-C", str(cale), "merge-base", baza, commit, timeout=60)
+                if baza_comuna.returncode == 1:
+                    raise PublicareGitImposibila(f"Commitul {commit[:9]} și `{ramura}` nu au o bază comună.") from e
                 raise
 
         if cale is not None:
@@ -575,7 +582,8 @@ def ramura_commitului(top, commit, ramuri, dupa_cale):
         return next(iter(ramuri))                       # commitul este deja în ambele ramuri
     if dupa_cale:
         return dupa_cale
-    raise RuntimeError(f"Nu se poate stabili ramura commitului {commit[:9]} între " + " și ".join(sorted(ramuri)))
+    raise PublicareGitImposibila(f"Nu se poate stabili ramura commitului {commit[:9]} între "
+                                + " și ".join(sorted(ramuri)))
 
 
 def ramura_dosarului(top):
@@ -1670,10 +1678,14 @@ def opreste_procesele(gaseste, ragaz=None):
         time.sleep(0.1)
 
 
+def linie_verdict_lucrator(text):
+    linii = [x.strip().strip("*`_ ") for x in (text or "").splitlines() if x.strip()]
+    return LINIE_REZULTAT.fullmatch(linii[-1]) if linii else None
+
+
 def verdict_lucrator(text):
     """(True, "") la „REZULTAT: făcut” pe ultima linie nevidă; altfel (False, motivul)."""
-    linii = [x.strip().strip("*`_ ") for x in (text or "").splitlines() if x.strip()]
-    m = LINIE_REZULTAT.fullmatch(linii[-1]) if linii else None
+    m = linie_verdict_lucrator(text)
     if not m:
         return False, "Răspunsul nu se încheie cu „REZULTAT: făcut” sau „REZULTAT: nefăcut — motivul”."
     if m[1].casefold() == "făcut":
@@ -6107,8 +6119,13 @@ class Dirijor:
             if stare.get("stare_stricata"):
                 raise ValueError(stare["stare_stricata"])
             faza = stare.get("faza")
-            if fara_commit and not (faza == "neconfirmat" and stare.get("commit", {}).get("esuat")):
+            imposibila = self.publicare_imposibila(stare) if faza == "neconfirmat" else None
+            if fara_commit and not (faza == "neconfirmat" and "rezultat" in stare
+                                    and (imposibila or stare.get("commit", {}).get("esuat"))):
                 raise ValueError(f"Sarcina {nr} nu așteaptă o decizie despre commit.")
+            if imposibila and not fara_commit:
+                raise ValueError(f"Sarcina {nr}: publicarea copiei este imposibilă. {imposibila} "
+                                 "Alege „Fără commit” sau „Închide…”.")
             if faza == "publicat":
                 rezultat = self.marcaj(nr).parent / "rezultat.md"
                 text = rezultat.read_text(encoding="utf-8") if rezultat.is_file() else ""
@@ -6121,6 +6138,15 @@ class Dirijor:
                              motiv="Publicată fără „REZULTAT: făcut”; redeschisă cu reia --forteaza.")
                 stare.pop("terminat", None)
                 faza = "neconfirmat"
+            if imposibila and fara_commit:
+                commit = stare.setdefault("commit", {})
+                commit.pop("esuat", None)
+                commit.update(sarit=True, doar_raport=True)
+                for camp in ("publicare_git", "motiv", "fara_scrieri", "amanare", "eroare"):
+                    stare.pop(camp, None)
+                stare["faza"] = faza = "produs"
+                self.salveaza(nr, stare)
+                print(f"Sarcina {nr}: raportul se publică fără commitul copiei.")
             if faza == "neconfirmat" and stare.get("commit", {}).get("esuat") and "rezultat" in stare:
                 # Lucrul și construirea sunt gata: se reia doar commitul (sarcina 58). --forteaza: cu fișierele
                 # deja modificate înainte (sau pe altă ramură); --fara-commit: publicată fără commit.
@@ -6196,16 +6222,24 @@ class Dirijor:
                 self.salveaza(nr, stare)
                 print(f"Sarcina {nr}: se publică fără o nouă scriere în date.")
                 faza = "produs"
-            if faza == "neconfirmat" and forteaza and "produs" in (stare.get("eroare", {}).get("faza"),
-                                                                   stare.get("oprita_de_andrei", {}).get("faza")):
-                # Sarcina 68: lucrul era gata când a picat publicarea; după control se reia doar publicarea.
-                # Sarcina 160: la fel când Andrei a oprit-o în timpul publicării.
-                for camp in ("motiv", "fara_scrieri", "amanare", "eroare", "oprita_de_andrei"):
-                    stare.pop(camp, None)
-                stare["faza"] = "produs"
-                self.salveaza(nr, stare)
-                print(f"Sarcina {nr}: reiau publicarea.")
-                faza = "produs"
+            if faza == "neconfirmat" and forteaza:
+                rezultat = stare.get("rezultat")
+                verdict = linie_verdict_lucrator(rezultat) if isinstance(rezultat, str) else None
+                are_raport = verdict and (self.cale_raport(nr).is_file() or stare.get("raport_din_jurnalul_copiei")
+                                          or stare.get("copie") and self.raport_in_copie(nr, stare["copie"]).is_file())
+                if are_raport and verdict[1].casefold() == "nefăcut":
+                    _, motiv = verdict_lucrator(rezultat)
+                    stare["motiv"] = motiv
+                    self.salveaza(nr, stare)
+                    raise ValueError(motiv)
+                if are_raport or "produs" in (stare.get("eroare", {}).get("faza"),
+                                             stare.get("oprita_de_andrei", {}).get("faza")):
+                    # Se reia doar publicarea, inclusiv după o oprire în timpul ei (68, 160).
+                    for camp in ("motiv", "fara_scrieri", "amanare", "eroare", "oprita_de_andrei"):
+                        stare.pop(camp, None)
+                    stare["faza"] = faza = "produs"
+                    self.salveaza(nr, stare)
+                    print(f"Sarcina {nr}: reiau publicarea.")
             if faza == "neconfirmat":
                 fara_scrieri = stare.get("fara_scrieri") or self.fara_scrieri_prin_tip(nr)
                 if not fara_scrieri and not forteaza:
@@ -7134,8 +7168,10 @@ class Dirijor:
         cu_tot = commit.get("cu_tot", False)
         mesaj = f"{self.titlu(s.nr)} (sarcina {s.nr})"
 
-        def esuat(motiv, fisiere=()):
+        def esuat(motiv, fisiere=(), imposibil=False):
             commit["esuat"] = {"depozit": top, "motiv": motiv, "fisiere": list(fisiere), "codex": True}
+            if imposibil:
+                commit["esuat"]["imposibil"] = True
             stare.update(faza="neconfirmat", fara_scrieri=True, motiv=(
                 f"Lucrul e gata, dar n-am adus din copie ({c['cale']}) în {top}: {motiv}"
                 + (" Fișiere în joc: " + ", ".join(fisiere[:8]) + ("…" if len(fisiere) > 8 else "") + "."
@@ -7146,6 +7182,11 @@ class Dirijor:
 
         try:
             fisiere, date = self.schimbarile_copiei(c)
+        except (OSError, RuntimeError, subprocess.SubprocessError, KeyError, TypeError, ValueError) as e:
+            return esuat(f"Copia nu se poate compara cu starea de la pornire: {' '.join(str(e).split())}",
+                         imposibil=True)
+
+        try:
             permise = self.permise_codex(s, top)
 
             def permis(f):
@@ -8047,10 +8088,14 @@ class Dirijor:
                 for oid in sorted(commituri):
                     aduce_commit_git(top, oid, ramura, mesaj)
         except (OSError, RuntimeError, subprocess.SubprocessError) as e:
-            stare["publicare_git"] = {"depozit": top, "ramura": ramura, "commit": oid}
-            stare.update(faza="neconfirmat", fara_scrieri=True, motiv=(
-                f"Lucrarea e gata, dar integrarea pe `{ramura}` în {top} a eșuat. "
-                f"{' '.join(str(e).split())} După rezolvare: `reia {s.nr}`."))
+            imposibil = isinstance(e, PublicareGitImposibila)
+            motiv = (f"Lucrarea e gata, dar integrarea pe `{ramura}` în {top} a eșuat. "
+                     f"{' '.join(str(e).split())}")
+            stare["publicare_git"] = {"depozit": top, "ramura": ramura, "commit": oid,
+                                     "imposibil": imposibil, "motiv": motiv}
+            optiuni = (" Alege „Fără commit” sau „Închide…”." if imposibil
+                       else f" După rezolvare: `reia {s.nr}`.")
+            stare.update(faza="neconfirmat", fara_scrieri=True, motiv=motiv + optiuni)
             self.salveaza(s.nr, stare)
             print(stare["motiv"], flush=True)
             return 1
@@ -8060,6 +8105,7 @@ class Dirijor:
 
     def publica(self, s, stare):
         dosar = self.marcaj(s.nr).parent
+        doar_raport = stare.get("commit", {}).get("doar_raport")
         if stare.get("copie") and s.text_liber:
             # Sarcina 184: raportul scris în jurnalul copiei trece în jurnalul echipei, înaintea orei și a commiturilor.
             self.muta_jurnalul_copiei(s, stare)
@@ -8098,7 +8144,7 @@ class Dirijor:
                 self.salveaza(s.nr, stare)
                 print(stare["motiv"], flush=True)
                 return 1
-        if s.construieste and s.text_liber:
+        if s.construieste and s.text_liber and not doar_raport:
             cod = self.publica_commituri(s, stare, doar_aplicatii=True)
             if cod is not None:
                 return cod
@@ -8112,14 +8158,15 @@ class Dirijor:
             cod = self.comite_codex(s, stare)
             if cod is not None:
                 return cod
-        cod = self.publica_commituri(s, stare)
-        if cod is not None:
-            return cod
-        if s.construieste and s.text_liber:
-            self.capturi(s, stare)
-            cod = self.pornirea(s, stare)
+        if not doar_raport:
+            cod = self.publica_commituri(s, stare)
             if cod is not None:
                 return cod
+            if s.construieste and s.text_liber:
+                self.capturi(s, stare)
+                cod = self.pornirea(s, stare)
+                if cod is not None:
+                    return cod
         # Sarcina 67 (defectele 2 și 3): o promovare sau o aplicare întreruptă ori neîncheiată nu se publică.
         # Sarcina se oprește („De decis”), iar cele dependente nu pornesc; după control, `reia N --forteaza`
         # o publică fără o nouă scriere (cu avertismentul în rezultat), sau `inchide N`.
@@ -10301,6 +10348,11 @@ class Dirijor:
             motiv = motiv if len(motiv) <= 160 else motiv[:160].rsplit(" ", 1)[0] + "…"
             if fel == "aproba":
                 punct(fel, nr, f"- `{self.eticheta(nr)}` așteaptă aprobarea: {st['motiv']}", motiv=st["motiv"])
+            elif fel == "publicare_imposibila":
+                motiv = self.publicare_imposibila(st)
+                punct(fel, nr, f"- `{self.eticheta(nr)}`: publicarea copiei este imposibilă. {motiv} "
+                      f"Din panou: „Fără commit” (`reia {nr} --fara-commit`) sau „Închide…”.",
+                      motiv=motiv, fel_salvare="copie")
             elif fel == "publicare_git":
                 punct(fel, nr, f"- `{self.eticheta(nr)}`: {st['motiv']}")
             elif fel == "commit":
@@ -10370,11 +10422,27 @@ class Dirijor:
         return ["**De decis de Andrei:** nimic."] if not puncte else ["**De decis de Andrei:**", "", *puncte]
 
     @staticmethod
+    def publicare_imposibila(st):
+        git = st.get("publicare_git") or {}
+        commit = st.get("commit", {}).get("esuat") or {}
+        motiv = git.get("motiv") or st.get("motiv", "")
+        # Stările scrise înainte de sarcina 362 păstrează doar textul erorii.
+        if git and (git.get("imposibil") or "Git nu poate compara " in motiv
+                    or "Nu se poate stabili ramura commitului " in motiv):
+            return motiv.partition(" După rezolvare:")[0]
+        motiv = commit.get("motiv", "")
+        if commit.get("imposibil") or "deci nu se mai poate compara cu pornirea" in motiv:
+            return motiv
+        return None
+
+    @staticmethod
     def fel_oprita(st):
         """Felul deciziei pentru o sarcină oprită („neconfirmat”), sau None dacă nu e oprită. Același pentru
         „De decis” și pentru panou (sarcina 69: panoul judecă pe starea de acum, nu pe tablou.json)."""
         if st.get("faza") != "neconfirmat" or st.get("aprobare_in_asteptare") or st.get("stare_stricata"):
             return None
+        if Dirijor.publicare_imposibila(st):
+            return "publicare_imposibila"
         if st.get("publicare_git"):
             return "publicare_git"
         if st.get("prag_pilot", {}).get("aproba"):
@@ -11512,10 +11580,10 @@ ACTIUNI_PANOU = {
     "ciorna": {"fel": None},
     "confirma_agent": {"fel": None},
     "aproba": {"fel": ("aproba",)},
-    "reia": {"fel": ("reia", "construire", "commit", "pornire")},
+    "reia": {"fel": ("reia", "construire", "commit", "pornire", "publicare_git")},
     "reia_forteaza": {"fel": ("oprita", "commit", "eroare", "pornire")},
-    "fara_commit": {"fel": ("commit",)},
-    "inchide": {"fel": ("reia", "construire", "oprita", "eroare", "antet", "pornire")},
+    "fara_commit": {"fel": ("commit", "publicare_imposibila")},
+    "inchide": {"fel": ("reia", "construire", "oprita", "eroare", "antet", "pornire", "publicare_imposibila")},
     # Sarcina 160: oprirea unei singure lucrări care rulează și rotirea jurnalului la cerere (implicit proba).
     "opreste_lucrarea": {"fel": None},
     "roteste_jurnalul": {"fel": None},

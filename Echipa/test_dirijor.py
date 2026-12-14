@@ -2739,6 +2739,90 @@ Path("Lucru/verdict.json").write_text("verdict")
         self.assertEqual((self.dosar / "Lucru/verdict.json").read_text(), "verdict")
         self.assertIn("`Lucru/verdict.json`", self.d.cale_raport("2").read_text())
 
+    def test_362_reia_dupa_control_publica_agentul_terminat_o_singura_data(self):
+        self.sarcina("1", "claude")
+        with patch.object(self.d, "pas_de_scriere", return_value=0):
+            self.assertEqual(self.d.ruleaza("1"), 0)
+        st = self.d.citeste_stare("1")
+        st.update(faza="neconfirmat", motiv="Oprită după verificare")
+        self.d.salveaza("1", st)
+        self.d.cale_raport("1").write_text("Raportul agentului\n")
+        panou = dirijor.Panou(self.d, "probă", 8747)
+        cerere = {"actiune": "reia_forteaza", "sarcina": "1"}
+        self.assertEqual(panou.argumente(cerere), ["reia", "1", "--forteaza"])
+        with patch.object(self.d, "adauga") as adauga:
+            self.d.reia("1", forteaza=True)
+        adauga.assert_called_once_with(["1"])
+        self.assertEqual(self.d.citeste_stare("1")["faza"], "produs")
+        self.assertEqual(self.d.ruleaza("1"), 0)
+        self.assertEqual(self.d.citeste_stare("1")["faza"], "publicat")
+        self.assertEqual(len(self.apeluri()), 1)
+
+    def test_362_reia_dupa_control_distinge_verdictul_de_lucrul_intrerupt(self):
+        for nr, rezultat in (("1", "REZULTAT: nefăcut — lipsesc dovezile"), ("2", "Lucru în curs")):
+            with self.subTest(nr=nr):
+                self.sarcina(nr, "claude")
+                self.d.salveaza(nr, {"faza": "neconfirmat", "rezultat": rezultat, "sesiune": "sesiune-claude"})
+                self.d.cale_raport(nr).write_text("Raport\n")
+                with patch.object(self.d, "adauga") as adauga:
+                    if nr == "1":
+                        with self.assertRaisesRegex(ValueError, "lipsesc dovezile"):
+                            self.d.reia(nr, forteaza=True)
+                        adauga.assert_not_called()
+                        self.assertEqual(self.d.citeste_stare(nr)["faza"], "neconfirmat")
+                    else:
+                        self.d.reia(nr, forteaza=True)
+                        adauga.assert_called_once_with([nr])
+                        st = self.d.citeste_stare(nr)
+                        self.assertNotIn("faza", st)
+                        self.assertEqual(st["sesiune"], "sesiune-claude")
+
+    def test_362_copia_cu_head_mutat_poate_publica_raportul_sau_fi_inchisa(self):
+        git = self.depozit_cognito(r'Path("Echipa/cod.py").write_text("cod din copie\n")')
+        self.sarcina("1", "codex", extra="Schimbă: Echipa/cod.py\n")
+        with patch.object(self.d, "pas_de_scriere", return_value=0):
+            self.assertEqual(self.d.ruleaza("1"), 0)
+        st = self.d.citeste_stare("1")
+        copie = st["copie"]["cale"]
+        self.d.raport_in_copie("1", st["copie"]).write_text("Raport din copie\n")
+        self.git("-C", copie, "commit", "-qam", "HEAD mutat")
+        self.assertEqual(self.d.ruleaza("1"), 1)
+        self.assertIn("publicarea copiei este imposibilă", "\n".join(self.d.de_decis()))
+        panou = dirijor.Panou(self.d, "probă", 8747)
+        self.assertEqual(panou.argumente({"actiune": "inchide", "sarcina": "1", "motiv": "Înlocuită"}),
+                         ["inchide", "1", "--motiv=Înlocuită"])
+        for actiune in ("reia", "reia_forteaza"):
+            with self.assertRaises(ValueError):
+                panou.argumente({"actiune": actiune, "sarcina": "1"})
+        self.assertEqual(panou.argumente({"actiune": "fara_commit", "sarcina": "1"}), ["reia", "1", "--fara-commit"])
+        # Aceeași alegere trebuie să fie disponibilă pentru opririle deja înregistrate.
+        st = self.d.citeste_stare("1")
+        st["commit"]["esuat"].pop("imposibil")
+        self.d.salveaza("1", st)
+        self.assertEqual(self.d.feluri_de_decis("1"), {"publicare_imposibila"})
+        with patch.object(self.d, "adauga"):
+            self.d.reia("1", fara_commit=True)
+        self.assertEqual(self.d.ruleaza("1"), 0)
+        self.assertEqual(self.d.cale_raport("1").read_text(), "Raport din copie\n")
+        self.assertEqual(git("show", "main:Echipa/cod.py"), "cod\n")
+        self.assertEqual(len(self.apeluri()), 1)
+
+    def test_362_commitul_fara_baza_comuna_poate_publica_raportul(self):
+        git = self.depozit_cognito("")
+        self.sarcina("1", "claude")
+        arbore = git("rev-parse", "HEAD^{tree}").strip()
+        oid = git("commit-tree", arbore, "-m", "Istoric separat").strip()
+        git("branch", "worktree-s1", oid)
+        self.assertEqual(self.d.ruleaza("1"), 1)
+        self.assertEqual(self.d.feluri_de_decis("1"), {"publicare_imposibila"})
+        self.assertIn("nu au o bază comună", "\n".join(self.d.de_decis()))
+        with patch.object(self.d, "adauga"):
+            self.d.reia("1", fara_commit=True)
+        with patch.object(self.d, "publica_commituri") as integrare:
+            self.assertEqual(self.d.ruleaza("1"), 0)
+        integrare.assert_not_called()
+        self.assertEqual(self.d.citeste_stare("1")["faza"], "publicat")
+
     def test_354_publicarea_aduce_commitul_copiei_pe_main(self):
         git = self.depozit_cognito("")
         for nr, ramura, diverge, conflict in (("1", "worktree-sarcina-1", False, False),
@@ -2761,6 +2845,7 @@ Path("Lucru/verdict.json").write_text("verdict")
                 st = self.d.citeste_stare(nr)
                 if conflict:
                     self.assertEqual(st["faza"], "neconfirmat")
+                    self.assertEqual(self.d.feluri_de_decis(nr), {"publicare_git"})
                     self.assertIn("conflict", st["motiv"])
                     self.assertIn("Echipa/cod.py", "\n".join(self.d.de_decis()))
                     self.assertEqual(git("rev-parse", "main").strip(), main)

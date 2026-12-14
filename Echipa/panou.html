@@ -164,6 +164,8 @@ button:focus-visible, textarea:focus-visible, summary:focus-visible {
   max-height: 11em;
   overflow: auto;
 }
+.rand-actiune { flex: 1 0 100%; min-width: 0; overflow-wrap: anywhere; }
+.banda > p { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .lista { display: grid; gap: 14px; }
 .fisa {
@@ -354,6 +356,7 @@ button:focus-visible, textarea:focus-visible, summary:focus-visible {
   padding: 12px 0;
   border-top: 1px solid var(--linie);
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 12px;
   align-items: center;
@@ -445,7 +448,7 @@ dialog .butoane { display: flex; justify-content: flex-end; gap: 12px; margin-to
       <button id="buton-coada" class="principal" type="button" disabled>…</button>
     </div>
   </header>
-  <div id="mesaj" hidden></div>
+  <div id="mesaj" role="status" hidden></div>
   <nav id="panou-pagini" aria-label="Pagini" hidden>
     <a id="pagina-coada" href="#coada">Coada</a>
     <a id="pagina-statistici" href="#statistici">Statistici</a>
@@ -470,6 +473,7 @@ dialog .butoane { display: flex; justify-content: flex-end; gap: 12px; margin-to
   <div class="jurnal-rand">
     <p class="sec mic">Jurnalul echipei: intrările mai vechi de 7 zile se mută în arhivă doar când ceri tu.</p>
     <button id="buton-jurnal" type="button">Arhivează jurnalul acum</button>
+    <div id="mesaj-jurnal" class="rand-actiune" role="status" hidden></div>
   </div>
   </div>
   <section id="statistici" aria-labelledby="titlu-statistici" hidden>
@@ -494,7 +498,7 @@ dialog .butoane { display: flex; justify-content: flex-end; gap: 12px; margin-to
 <script nonce="__NONCE__">
 "use strict";
 const COD = "__COD_PANOU__";
-let date = null, ocupat = false;
+let date = null, ocupat = false, revizieActiune = 0;
 
 function el(tag, atribute, ...copii) {
   const e = document.createElement(tag);
@@ -568,6 +572,10 @@ const DECIZII = {
     butoane: [["Reia instalarea", "reia", true], ["Închide…", "inchide"]] }),
   pornire: d => ({ text: "„" + titlu(d) + "” e gata și instalată, dar proba care pornește aplicația a picat. Vezi la Detalii ce a văzut; poți repeta proba sau publica totuși.",
     butoane: [["Reia proba", "reia", true], ["Publică totuși", "reia_forteaza"], ["Închide…", "inchide"]] }),
+  publicare_imposibila: d => ({ text: "Publicarea copiei pentru „" + titlu(d) + "” este imposibilă. "
+    + simplu(d.motiv) + " Poți publica raportul fără commitul copiei sau poți închide lucrarea.",
+    butoane: [["Fără commit", "fara_commit"], ["Închide…", "inchide"]] }),
+  publicare_git: d => ({ text: simplu(d.text), butoane: [["Reia commitul", "reia", true]] }),
   commit: d => {
     const s = salvare(d);
     const fisiere = d.fisiere?.length ? " Fișiere în joc: " + d.fisiere.join(", ") + "." : "";
@@ -616,17 +624,18 @@ function deFacut() {
   if (!lista.length) return [el("p", { class: "gol" }, "Nimic. Coada merge singură.")];
   return lista.map(d => {
     const fel = (DECIZII[d.fel] || (() => ({ text: simplu(d.text) })))(d);
+    const raspuns = el("div", { class: "rand-actiune", role: "status", hidden: true });
     const butoane = (fel.butoane || []).map(([eticheta, actiune, principal]) =>
       el("button", { type: "button", class: principal ? "principal" : null,
-                     onclick: () => actiune === "roteste_jurnalul" ? arhiveaza() : cere(actiune, d) }, eticheta));
+                     onclick: () => actiune === "roteste_jurnalul" ? arhiveaza(raspuns) : cere(actiune, d, raspuns) }, eticheta));
     for (const agent of (d.fel === "atribuire" ? d.eligibili : [])) {
       butoane.push(el("button", { type: "button", class: agent === d.propus ? "principal" : null,
-        onclick: () => cere("confirma_agent", { ...d, agent }) }, "Alege " + NUME_AGENT[agent]));
+        onclick: () => cere("confirma_agent", { ...d, agent }, raspuns) }, "Alege " + NUME_AGENT[agent]));
     }
     const rezumat = d.fel === "atribuire" ? el("div", {}, el("p", {}, fel.text), intervaleAtribuire(d)) : el("p", {}, fel.text);
     return el("div", { class: "fisa de-facut" },
       el("div", { class: "rand" }, rezumat, butoane.length ? el("div", { class: "butoane" }, butoane) : null),
-      el("details", {}, el("summary", {}, "Detalii"), el("p", {}, simplu(d.text))));
+      raspuns, el("details", {}, el("summary", {}, "Detalii"), el("p", {}, simplu(d.text))));
   });
 }
 
@@ -804,20 +813,23 @@ function coada() {
   const ruleaza = joburi.filter(j => j.stare === "Running");
   const urmeaza = joburi.filter(j => j.stare !== "Running" && !["Failed", "Killed", "Success", "DependencyFailed"].includes(j.stare)
                                      && !String(j.stare).startsWith("oprită") && !String(j.stare).startsWith("Failed"));
-  const rand = (j, dreapta, cuSfat = true) => el("li", {},
-    el("div", {}, el("span", {}, titlu(j)), cuSfat ? sfatLucrare(j) : null), dreapta);
+  const rand = (j, dreapta, cuSfat = true) => {
+    const raspuns = el("div", { class: "rand-actiune", role: "status", hidden: true });
+    return el("li", {}, el("div", {}, el("span", {}, titlu(j)), cuSfat ? sfatLucrare(j) : null),
+              dreapta(j, raspuns), raspuns);
+  };
   // Sarcina 160: doar lucrarea asta se oprește; paza datelor și veghea nu au buton.
-  const oprire = j => /^[0-9]+[a-z]?$/.test(String(j.sarcina || "")) && !String(j.eticheta || "").endsWith(" · paza datelor")
-    ? el("button", { type: "button", onclick: () => cere("opreste_lucrarea", j) }, "Oprește") : null;
+  const oprire = (j, raspuns) => /^[0-9]+[a-z]?$/.test(String(j.sarcina || "")) && !String(j.eticheta || "").endsWith(" · paza datelor")
+    ? el("button", { type: "button", onclick: () => cere("opreste_lucrarea", j, raspuns) }, "Oprește") : null;
   const coloana = (nume, elemente, gol, nota = null) => el("div", { class: "fisa" }, el("h3", {}, nume),
     elemente.length ? el("ul", {}, elemente) : el("p", { class: "gol" }, gol), nota);
   return [
-    coloana("Rulează acum", ruleaza.map(j => rand(j, oprire(j))), "Nimic."),
-    coloana("Urmează", urmeaza.map(j => rand(j, el("span", { class: "sec mic" }, STARI_JOB[j.stare] || j.stare))), "Nimic la rând.",
+    coloana("Rulează acum", ruleaza.map(j => rand(j, oprire)), "Nimic."),
+    coloana("Urmează", urmeaza.map(j => rand(j, () => el("span", { class: "sec mic" }, STARI_JOB[j.stare] || j.stare))), "Nimic la rând.",
             sfarsitCoada()),
-    coloana("Ciorne", (date.ciorne || []).map(c => rand(c, c.alegere_agent
+    coloana("Ciorne", (date.ciorne || []).map(c => rand(c, (c, raspuns) => c.alegere_agent
       ? el("span", { class: "sec mic" }, "Alege agentul la «De făcut de tine»")
-      : el("button", { type: "button", onclick: () => cere("ciorna", c) }, "Pornește"), false)),
+      : el("button", { type: "button", onclick: () => cere("ciorna", c, raspuns) }, "Pornește"), false)),
             "Nicio ciornă."),
   ];
 }
@@ -913,18 +925,23 @@ function deseneaza() {
   document.querySelectorAll("main button").forEach(b => { b.disabled = ocupat; });
 }
 
-function mesaj(text, detaliu, eroare) {
-  const m = document.getElementById("mesaj");
+function mesaj(text, detaliu, eroare, m = document.getElementById("mesaj")) {
   m.hidden = false;
-  m.className = "banda" + (eroare ? " eroare" : "");
-  m.replaceChildren(el("p", {}, text), detaliu ? el("pre", {}, detaliu) : null);
+  m.classList.add("banda");
+  m.classList.toggle("eroare", eroare);
+  m.replaceChildren(el("p", {}, text), ...(detaliu ? [el("pre", {}, detaliu)] : []));
 }
 
 async function incarca() {
+  const revizie = revizieActiune;
   try {
     const r = await fetch("/date", { cache: "no-store" });
     if (!r.ok) throw new Error(r.status);
-    date = await r.json();
+    const tablou = await r.json();
+    if (ocupat || revizie !== revizieActiune) return;
+    date = tablou;
+    document.getElementById("mesaj").hidden = true;
+    document.getElementById("mesaj-jurnal").hidden = true;
     deseneaza();
   } catch (e) {
     document.getElementById("actualizat").textContent = "Panoul nu răspunde: dirijorul e oprit sau se repornește.";
@@ -938,7 +955,9 @@ const INTREBARI = {
   ciorna: c => ["Pornești „" + titlu(c) + "”?", "Ciorna trece în coadă și pornește când îi vine rândul."],
   confirma_agent: d => ["Alegi " + NUME_AGENT[d.agent] + " pentru „" + titlu(d) + "”?",
     "Lucrarea intră la rând și pornește când este pregătită și coada e pornită."],
-  reia: d => d.fel === "commit"
+  reia: d => d.fel === "publicare_git"
+    ? ["Reîncerci publicarea pentru „" + titlu(d) + "”?", "Se reia aducerea commitului pe ramura unde se publică lucrarea."]
+    : d.fel === "commit"
     ? ["Reîncerci salvarea pentru „" + titlu(d) + "”?", "Se reia salvarea în istoric pentru " + salvare(d).ce + "."]
     : ["Reiei „" + titlu(d) + "”?", "Sarcina intră din nou la rând."],
   reia_forteaza: d => d.fel === "commit"
@@ -948,13 +967,14 @@ const INTREBARI = {
     : d.fel === "eroare" && d.fara_scrieri
     ? ["Reiei „" + titlu(d) + "”?", "Nu a apucat să schimbe nimic; intră din nou la rând."]
     : ["Reiei „" + titlu(d) + "” după control?", "Fă asta doar după ce ai văzut în jurnal că ce a apucat să schimbe nu strică nimic."],
-  fara_commit: d => ["Mergi mai departe fără commit la „" + titlu(d) + "”?", salvare(d).sarit],
+  fara_commit: d => ["Mergi mai departe fără commit la „" + titlu(d) + "”?",
+    d.fel === "publicare_imposibila" ? "Se publică raportul fără commitul copiei." : salvare(d).sarit],
   aproba: d => ["Aprobi pragul pentru „" + titlu(d) + "”?", d.motiv + " Scrie pe scurt de ce:"],
   inchide: d => ["Închizi „" + titlu(d) + "”?", "Nu se mai lucrează la ea. Scrie pe scurt de ce:"],
   opreste_lucrarea: j => ["Oprești „" + titlu(j) + "”?", "Se oprește doar lucrarea asta, iar agentul ei se eliberează; restul cozii merge mai departe. "
     + "Ajunge la «De făcut de tine»: dacă apucase să lucreze, te uiți întâi în jurnal, apoi o reiei sau o închizi."],
 };
-function cere(actiune, obiect) {
+function cere(actiune, obiect, raspuns) {
   if (ocupat) return;
   const [intrebare, detaliu] = INTREBARI[actiune](obiect);
   const dlg = document.getElementById("confirma");
@@ -969,54 +989,49 @@ function cere(actiune, obiect) {
   motiv.value = "";
   dlg.returnValue = "";
   dlg.onclose = () => {
+    ocupat = false;
     if (dlg.returnValue !== "da") return;
-    if (cereMotiv && !motiv.value.trim()) { mesaj("Scrie motivul pentru a continua.", null, true); return; }
+    if (cereMotiv && !motiv.value.trim()) { mesaj("Scrie motivul pentru a continua.", null, true, raspuns); return; }
     trimite({ actiune, sarcina: obiect.sarcina || null, motiv: cereMotiv ? motiv.value : null,
               ...(actiune === "roteste_jurnalul" ? { proba: false } : {}),
-              ...(actiune === "confirma_agent" ? { agent: obiect.agent } : {}) }, intrebare);
+              ...(actiune === "confirma_agent" ? { agent: obiect.agent } : {}) },
+            "Se rulează… " + intrebare.replace(/\?$/, ""), raspuns);
   };
   dlg.showModal();
+  ocupat = true;
   (cereMotiv ? motiv : document.getElementById("confirma-da")).focus();
 }
 // Sarcina 160: „Arhivează jurnalul acum” cere întâi proba (nu schimbă nimic), arată ce s-ar muta, apoi confirmarea.
 INTREBARI.roteste_jurnalul = () => ["Arhivezi jurnalul acum?",
   "Intrările mai vechi de 7 zile trec în arhivă (nu se pierde nimic). Refuză singură dacă lucrează cineva sau dacă jurnalul s-a schimbat în ultimele 2 minute."];
-async function arhiveaza() {
+async function arhiveaza(raspuns) {
+  const rezultat = await trimite({ actiune: "roteste_jurnalul", proba: true }, "Se verifică ce s-ar muta…", raspuns);
+  if (rezultat?.ok && !/s-ar muta 0 intrări|nimic de mutat/.test(rezultat.text))
+    cere("roteste_jurnalul", { detaliu: rezultat.text }, raspuns);
+}
+document.getElementById("buton-jurnal").onclick = () => arhiveaza(document.getElementById("mesaj-jurnal"));
+async function trimite(cerere, descriere, raspuns) {
   if (ocupat) return;
   ocupat = true;
-  if (date) deseneaza();
-  mesaj("Se verifică ce s-ar muta…", null, false);
-  let x = {}, r = null;
-  try {
-    r = await fetch("/actiune", { method: "POST", cache: "no-store",
-      headers: { "Content-Type": "application/json", "X-Cod-Panou": COD }, body: JSON.stringify({ actiune: "roteste_jurnalul", proba: true }) });
-    x = await r.json().catch(() => ({}));
-  } catch (e) {
-    x = { eroare: "panoul nu răspunde" };
-  }
-  ocupat = false;
-  if (date) deseneaza();
-  if (!r || !r.ok || !x.ok) { mesaj("Proba arhivării n-a mers:", x.text || x.eroare || (r && r.status), true); return; }
-  document.getElementById("mesaj").hidden = true;
-  if (/s-ar muta 0 intrări|nimic de mutat/.test(x.text || "")) { mesaj("Nimic de arhivat acum.", x.text, false); return; }
-  cere("roteste_jurnalul", { detaliu: x.text });
-}
-document.getElementById("buton-jurnal").onclick = () => arhiveaza();
-async function trimite(cerere, descriere) {
-  ocupat = true;
-  if (date) deseneaza();
-  mesaj("Se rulează… " + descriere.replace(/\?$/, ""), null, false);
+  revizieActiune++;
+  const butoane = [...document.querySelectorAll("main button:not(:disabled)")];
+  butoane.forEach(b => { b.disabled = true; });
+  mesaj(descriere, null, false, raspuns);
+  let ok = false, text;
   try {
     const r = await fetch("/actiune", { method: "POST", cache: "no-store",
       headers: { "Content-Type": "application/json", "X-Cod-Panou": COD }, body: JSON.stringify(cerere) });
     const x = await r.json().catch(() => ({}));
-    if (r.ok) mesaj(x.ok ? "Gata." : "Dirijorul a refuzat sau a eșuat:", x.text, !x.ok);
-    else mesaj("Nu s-a făcut: " + (x.eroare || r.status), null, true);
+    ok = r.ok && x.ok === true;
+    text = x.text || x.eroare || (ok ? "Gata." : "Răspuns HTTP " + r.status);
   } catch (e) {
-    mesaj("Panoul nu răspunde; acțiunea poate să nu fi plecat.", null, true);
+    text = "Panoul nu răspunde. Acțiunea poate să nu fi plecat.";
+  } finally {
+    ocupat = false;
+    butoane.forEach(b => { b.disabled = false; });
   }
-  ocupat = false;
-  await incarca();
+  mesaj((ok ? "reușit: " : "a picat: ") + text, null, !ok, raspuns);
+  return { ok, text };
 }
 
 incarca();
