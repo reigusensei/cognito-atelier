@@ -7539,10 +7539,76 @@ class Dirijor:
             raise RuntimeError(f"git worktree remove: {(r.stderr or r.stdout).strip()[:200]}")
         comanda("git", "-C", c["top"], "worktree", "prune", timeout=120)
 
+    def aduce_lucru_din_copie(self, nr, stare):
+        """Păstrează fișierele ignorate din Lucru/ înainte de publicare, inclusiv fără commit."""
+        c = stare.get("copie")
+        if not c or c.get("stearsa"):
+            return []
+        cale, top = Path(c["cale"]).resolve(), Path(c["top"]).resolve()
+        lucru = cale / "Lucru"
+        aduse = c.get("lucru_adus", {})
+        if cale == top or lucru.is_symlink() or not lucru.is_dir():
+            return list(aduse.values())
+        ignorate = git_depozit(cale, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--",
+                              "Lucru/").split("\0")
+        with lacat(self.stari / "lucru-publicare.lock"):
+            for rel in filter(None, ignorate):
+                sursa, tinta = cale / rel, top / rel
+                if rel in aduse or sursa.is_symlink() or sursa.parent.resolve() != sursa.parent or not sursa.is_file():
+                    continue
+                if tinta.parent.resolve() != tinta.parent:
+                    raise OSError(f"Destinația fișierului {rel} trece printr-o legătură.")
+                tinta.parent.mkdir(parents=True, exist_ok=True)
+                nume = self.copiaza_fisier_lucru(sursa, tinta, nr)
+                if nume is not None:
+                    aduse[rel] = nume.relative_to(top).as_posix()
+                    c["lucru_adus"] = aduse
+                    self.salveaza(nr, stare)
+        return list(aduse.values())
+
+    @staticmethod
+    def copiaza_fisier_lucru(sursa, tinta, nr):
+        """Un fișier comun diferit și cel puțin la fel de nou păstrează numele inițial."""
+        amprenta = amprenta_fisier(sursa)
+        mtime = sursa.stat().st_mtime_ns
+        destinatie = tinta
+        numar = 1
+        temporar = tinta.with_name(f".cognito-{uuid4().hex}.tmp")
+        try:
+            while True:
+                try:
+                    existent = destinatie.lstat()
+                except FileNotFoundError:
+                    existent = None
+                if existent is not None and stat.S_ISREG(existent.st_mode):
+                    if amprenta_fisier(destinatie) == amprenta:
+                        return None if destinatie == tinta else destinatie
+                    if destinatie == tinta and existent.st_mtime_ns < mtime:
+                        shutil.copy2(sursa, temporar)
+                        try:
+                            acum = destinatie.lstat()
+                        except FileNotFoundError:
+                            continue
+                        if acum == existent and acum.st_ctime_ns == existent.st_ctime_ns:
+                            temporar.replace(destinatie)
+                            return destinatie
+                        continue
+                if existent is None:
+                    shutil.copy2(sursa, temporar)
+                    try:
+                        os.link(temporar, destinatie)
+                        return destinatie
+                    except FileExistsError:
+                        continue
+                prefix = tinta.name if numar == 1 else f"{tinta.name}.{numar}"
+                destinatie = tinta.with_name(f"{prefix}.din-copie-{nr}")
+                numar += 1
+        finally:
+            temporar.unlink(missing_ok=True)
+
     def inchide_copia(self, nr, stare):
-        """După publicare (sau la o reluare de la capăt): dosarele noi din Lucru/ ale copiei (ignorate de Git, deci
-        nu sunt aduse de commit) trec în Lucru/ real, dacă acolo nu există deja; apoi copia se șterge. O greșeală
-        nu oprește nimic: copia rămâne, cu motivul în stare."""
+        """Păstrează intrările noi din Lucru/ rămase în copie, inclusiv la reluarea de la capăt.
+        O greșeală la curățenie lasă copia disponibilă, cu motivul în stare."""
         c = stare.get("copie")
         if not c or c.get("stearsa"):
             return
@@ -8126,10 +8192,16 @@ class Dirijor:
             return self.opreste_scrierea(s, stare, (
                 f"Datele au picat verificarea după {pas} (vezi `Echipa/PAUZA`); sarcina nu s-a publicat.")
                 + dupa_control)
+        fisiere_lucru = self.aduce_lucru_din_copie(s.nr, stare) if s.text_liber else []
         if avertismente := stare.get("avertismente_antet"):
             stare["rezultat"] = ("## Avertismente de antet\n\n" +
                                  "\n".join(f"- {a}" for a in avertismente) + "\n\n" + stare["rezultat"])
         continut = stare["rezultat"].rstrip() + "\n"
+        nota_lucru = ""
+        if fisiere_lucru:
+            nota_lucru = "Fișiere păstrate din copie în dosarul comun: " + ", ".join(
+                f"`{f}`" for f in fisiere_lucru) + "."
+            continut = nota_lucru + "\n\n" + continut
         rezultate = {"rezultat.md": continut}
         if s.tip == "apis-local":
             raport = json.loads(continut)
@@ -8163,10 +8235,15 @@ class Dirijor:
         if s.tip == "apis-local":
             stare["pentru_andrei"] = (f"Au apărut {len(raport['candidati'])} termeni noi propuși pentru Apis; "
                                       "îi vei vedea după verificare.")
-        if stare.get("raport_nou") and not self.cale_raport(s.nr).is_file():
+        cale_raport = self.cale_raport(s.nr)
+        if stare.get("raport_nou") and not cale_raport.is_file():
             # Sarcina 318: fără raport.md, raportul e răspunsul final al lucrării.
-            scrie(self.cale_raport(s.nr), "(Lucrarea n-a scris raport.md; acesta e răspunsul ei final.)\n\n"
+            scrie(cale_raport, "(Lucrarea n-a scris raport.md; acesta e răspunsul ei final.)\n\n"
                   + continut)
+        elif nota_lucru and cale_raport.is_file():
+            text_raport = cale_raport.read_text(encoding="utf-8")
+            if nota_lucru not in text_raport.splitlines():
+                scrie(cale_raport, text_raport.rstrip() + "\n\n" + nota_lucru + "\n")
         if "raport_inregistrat" not in stare:
             try:
                 self.inregistreaza_raportul(s, stare)

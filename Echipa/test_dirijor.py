@@ -2669,6 +2669,76 @@ else:
         self.addCleanup(os.environ.pop, "COGNITO_PROBA_LUCRU", None)
         return git
 
+    def test_360_publicarea_pastreaza_fisierele_ignorate_din_lucru(self):
+        git = self.depozit_cognito("""
+from pathlib import Path
+import os
+
+comun = Path(os.environ["COGNITO_PROBA_LUCRU"]).parent
+for baza in (Path.cwd(), comun):
+    (baza / "Lucru/verdicte").mkdir(parents=True)
+    (baza / "Lucru/verdicte/identic.json").write_text("identic")
+for nume in ("nou", "conflict", "actualizat"):
+    (Path("Lucru/verdicte") / (nume + ".json")).write_text("din copie")
+for nume, moment in (("conflict", 200), ("actualizat", 50)):
+    copie = Path("Lucru/verdicte") / (nume + ".json")
+    tinta = comun / copie
+    tinta.write_text("din comun")
+    os.utime(copie, (100, 100))
+    os.utime(tinta, (moment, moment))
+Path("Lucru/legat/din-legatura").write_text("direct în comun")
+Path(os.environ["COGNITO_RAPORT"]).write_text("Raportul lucrării.\\n")
+""")
+        with (self.dosar / ".git/info/exclude").open("a") as f:
+            f.write("Lucru/*\n")
+        lucru = self.dosar / "Lucru"
+        (lucru / "legat").mkdir(parents=True)
+        (lucru / ".gitkeep").touch()
+        git("add", "-f", "Lucru/.gitkeep")
+        git("commit", "-qm", "Păstrează dosarul Lucru în copie")
+        self.sarcina("1", "codex")
+        self.assertEqual(self.d.ruleaza("1"), 0)
+        stare = self.d.citeste_stare("1")
+        self.assertTrue(stare["copie"]["stearsa"])
+        self.assertFalse(Path(stare["copie"]["cale"]).exists())
+        verdicte = lucru / "verdicte"
+        self.assertEqual({f.name: f.read_text() for f in verdicte.iterdir()}, {
+            "nou.json": "din copie", "identic.json": "identic", "actualizat.json": "din copie",
+            "conflict.json": "din comun", "conflict.json.din-copie-1": "din copie",
+        })
+        self.assertEqual((lucru / "legat/din-legatura").read_text(), "direct în comun")
+        for cale in (self.d.cale_raport("1"), self.d.marcaj("1").parent / "rezultat.md"):
+            raport = cale.read_text()
+            for f in ("nou.json", "actualizat.json", "conflict.json.din-copie-1"):
+                self.assertIn(f"`Lucru/verdicte/{f}`", raport)
+            self.assertNotIn("identic.json", raport)
+            self.assertNotIn("din-legatura", raport)
+
+    def test_360_fara_commit_pastreaza_lucrul_si_lipsa_lui_nu_schimba_raportul(self):
+        self.depozit_cognito("")
+        with (self.dosar / ".git/info/exclude").open("a") as f:
+            f.write("Lucru/*\n")
+        self.sarcina("1", "codex")
+        self.assertEqual(self.d.ruleaza("1"), 0)
+        self.assertFalse((self.dosar / "Lucru").exists())
+        self.assertNotIn("Fișiere păstrate din copie", self.d.cale_raport("1").read_text())
+
+        (self.dosar / "lucru.py").write_text("""
+from pathlib import Path
+
+Path("Echipa/cod.py").write_text("schimbare fără acord pentru commit")
+Path("Lucru").mkdir()
+Path("Lucru/verdict.json").write_text("verdict")
+""")
+        self.sarcina("2", "codex")
+        self.assertEqual(self.d.ruleaza("2"), 1)
+        self.assertFalse((self.dosar / "Lucru").exists())
+        with patch.object(self.d, "adauga"):
+            self.d.reia("2", fara_commit=True)
+        self.assertEqual(self.d.ruleaza("2"), 0)
+        self.assertEqual((self.dosar / "Lucru/verdict.json").read_text(), "verdict")
+        self.assertIn("`Lucru/verdict.json`", self.d.cale_raport("2").read_text())
+
     def test_354_publicarea_aduce_commitul_copiei_pe_main(self):
         git = self.depozit_cognito("")
         for nr, ramura, diverge, conflict in (("1", "worktree-sarcina-1", False, False),

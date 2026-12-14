@@ -221,6 +221,7 @@ După `REZULTAT: făcut`, dirijorul aduce commiturile copiei de lucru pe `main`,
 `interfata-noua` în Tyto-nou. Dacă ramurile au lucrări diferite, face un merge cu titlul lucrării.
 Verifică dacă ramura țintă conține commitul înainte de publicare. La conflict, copia rămâne disponibilă,
 iar lucrarea apare la „De decis”. După rezolvarea conflictului, `reia N` continuă publicarea.
+Și la „Fără commit”, dirijorul păstrează înainte de curățenie fișierele ignorate, noi sau modificate din `Lucru/`, le numește în raport și folosește sufixul `.din-copie-N` dacă fișierul comun diferit este cel puțin la fel de nou.
 Paza ignoră copiile din `.claude/worktrees/` și din `Echipa/Coada/stare/*/copie`.
 
 Modelul Codex din `Echipa/modele.json` este dat explicit și la producție și verificare.
