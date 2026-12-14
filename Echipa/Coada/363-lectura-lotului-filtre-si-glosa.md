@@ -3,6 +3,7 @@ Fel: cod
 Efort: high
 Prioritate: sistem
 Dosar: ~/Desktop/Medicina/Cognito
+Rezolvă: 78a21d2f, 988f215c
 
 # Sarcina 363: Lectura lotului Apis: o singură listă în ordinea lui Apis, filele Piese / Definiții / Cifre / Nume / Liste ca filtre, fișa modulară pe element; „Glosă neclară” reparat
 

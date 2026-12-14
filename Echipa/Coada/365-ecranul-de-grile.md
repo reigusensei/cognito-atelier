@@ -4,6 +4,7 @@ Efort: high
 Prioritate: sistem
 Depinde de: 363
 Dosar: ~/Desktop/Medicina/Cognito
+Rezolvă: 6ec4b0c8, 9590ca42, 7c91069c, 188c6b81, ba9bacf5, 358ada63, 38d01e5f, 83f2dead
 
 # Sarcina 365: Ecranul de Grile: cele patru stări vizibile fără scroll, verdict clar, explicația sub verdict, rangul explicat, fișa Apis ca popover și ca ecran de Dicționar
 

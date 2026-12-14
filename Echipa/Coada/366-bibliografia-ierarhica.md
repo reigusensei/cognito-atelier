@@ -4,6 +4,7 @@ Efort: medium
 Prioritate: sistem
 Depinde de: 365
 Dosar: ~/Desktop/Medicina/Cognito
+Rezolvă: 0ceba72e
 
 # Sarcina 366: Start: alegerea bibliografiei pe Materie → Carte → Capitol, în locul listei plate
 
