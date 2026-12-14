@@ -1,0 +1,11 @@
+Am verificat 96 de grile, cu paginile 21–40 din Pașcanu 2005 și opțiunile dintr-o copie SQLite în /tmp. Am rescris 54 de explicații în șase loturi și am păstrat 42.
+Cap. II, `Lucru/explicatii/pascanu2005-c2.json` — 25 rescrise, 23 păstrate: g001–002, g004, g008–011, g013–014, g016–017, g023, g025, g027–030, g033, g035, g042, g045, g047–048.
+Cap. III, `Lucru/explicatii/pascanu2005-c3.json` — 29 rescrise, 19 păstrate: g001–002, g004, g007–009, g012, g014–015, g017–018, g021, g025–026, g028, g035, g038, g047–048.
+Am controlat pe scan valorile, formulele de la p. 31, figurile 5 și 7–9 și subtitlul „Marcajul T”, omis de OCR. Inventarul de semnalări este la `Texte/Pascanu 2005/Semnalari.tsv`.
+c2:g032, p. 26, oferă 40 kb ca exemplu de sondă. c2:g041, p. 29, numește „sonde” cei cinci fluorocromi din schema SKY. [Schröck și colab.](https://pubmed.ncbi.nlm.nih.gov/8662537/)
+c2:g043–044, p. 29, atribuie imprecis excesul de roșu în deleție și nu explicitează rezultatul normal CGH pentru un transfer echilibrat. Explicațiile folosesc raportul de doză și diferența față de codul de origine SKY. [CGH](https://pubmed.ncbi.nlm.nih.gov/8444465/) · [SKY](https://pubmed.ncbi.nlm.nih.gov/8662537/)
+c3:g008, p. 31, lasă valoarea 1,75 între intervalele date. c3:g049, p. 32, numește FRAXE situsul Xq27.3. Explicația precizează FRAXA la Xq27.3 și FRAXE la Xq28. [GeneReviews](https://www.ncbi.nlm.nih.gov/sites/books/NBK1384/) · [Localizarea situsurilor](https://pmc.ncbi.nlm.nih.gov/articles/PMC10754333/)
+c3:g033 și g037, p. 38, nu stabilesc cauzalitatea sau originea parentală fără un reper distinctiv. Explicațiile precizează ce concluzie permite fiecare observație.
+c3:g040 și g044, p. 39, dau indicațiile fără detalii despre subtipurile trisomiei 21 sau monitorizarea moleculară în LMC. [AAP](https://pubmed.ncbi.nlm.nih.gov/35490285/) · [European LeukemiaNet](https://pmc.ncbi.nlm.nih.gov/articles/PMC12310532/)
+Verificări trecute — JSON, 96 de ID-uri și ordinea identice cu Git, potrivirea celor cinci variante și a paginilor pentru fiecare grilă, `git diff --check`. g011 din cap. III lipsea deja din fișierul de explicații.
+Datele au fost doar citite. Nu sunt necesare schimbări de protocol. Verificarea editorială și importul urmează fluxul existent.
