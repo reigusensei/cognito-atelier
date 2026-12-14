@@ -2788,6 +2788,31 @@ else:
         self.addCleanup(os.environ.pop, "COGNITO_PROBA_LUCRU", None)
         return git
 
+    def test_397_publica_fisierele_deja_comise(self):
+        git = self.depozit_cognito('Path("Echipa/cod.py").write_text("schimbat\\n")\n'
+                                   'Path(os.environ["COGNITO_RAPORT"]).write_text("Raportul lucrării.\\n")\n')
+        self.sarcina("1", "codex", extra="Schimbă: Echipa/cod.py\n")
+        comite_copia = self.d.comite_copia
+
+        def comite_dupa_octopus(s, stare):
+            (self.d.echipa / "cod.py").write_text("schimbat\n")
+            git("add", "Echipa/cod.py")
+            git("commit", "-qm", "Octopus")
+            (self.dosar / "notite.txt").write_text("altă lucrare\n")
+            git("add", "notite.txt")
+            return comite_copia(s, stare)
+
+        with patch.object(self.d, "comite_copia", side_effect=comite_dupa_octopus):
+            self.assertEqual(self.d.ruleaza("1"), 0)
+        stare = self.d.citeste_stare("1")
+        self.assertEqual(stare["faza"], "publicat")
+        self.assertIsNone(stare["commit"]["gata"][str(self.dosar.resolve())]["commit"])
+        self.assertEqual(git("log", "-1", "--format=%s", "--", "Echipa/cod.py").strip(), "Octopus")
+        self.assertEqual(git("diff", "--cached", "--name-only").splitlines(), ["notite.txt"])
+        raport = self.d.cale_raport("1").read_text().splitlines()
+        self.assertIn("Raportul lucrării.", raport)
+        self.assertEqual(raport.count("nimic nou de comis: fișierele erau deja în Git"), 1)
+
     def test_360_publicarea_pastreaza_fisierele_ignorate_din_lucru(self):
         git = self.depozit_cognito("""
 from pathlib import Path

@@ -167,6 +167,10 @@ class ProbeMcp(unittest.TestCase):
             self.assertEqual(nume in citiri, u["annotations"]["readOnlyHint"], nume)
             self.assertEqual(nume in actiuni, u["description"].startswith("ACȚIUNE"), nume)
             self.assertFalse(u["inputSchema"]["additionalProperties"])
+        schema = unelte["reia"]["inputSchema"]
+        self.assertEqual(schema["required"], ["sarcina"])
+        for camp in ("fara_commit", "forteaza"):
+            self.assertEqual(schema["properties"][camp]["type"], "boolean")
         self.assertEqual(-32602, self.cere("tools/call", {"name": "bash", "arguments": {}})["error"]["code"])
         self.assertEqual(-32601, self.cere("resources/list")["error"]["code"])
         self.trimite({"jsonrpc": "2.0", "id": 99, "method": "tools/call"})      # fără nume: eroare, nu cădere
@@ -671,6 +675,43 @@ class ProbeComunicare(unittest.TestCase):
         self.assertFalse(scrie("b", "de la b")[0])
         self.assertTrue(scrie("a", "iar de la a")[0])
         self.assertNotIn("iar de la a", self.jurnal.read_text())
+
+    def test_397_reia_prin_punte(self):
+        dosar = self.m.instaleaza_punte(self.dosar / "punte", cod="c" * 40)
+        liste = json.loads((dosar / "unelte.json").read_text())["tools"]
+        reia = next(u for u in liste if u["name"] == "reia")
+        for camp in ("fara_commit", "forteaza"):
+            self.assertEqual(reia["inputSchema"]["properties"][camp]["type"], "boolean")
+
+        punte = self.m.ServerPunte(self.dosar / "nu.sock", self.c, "c" * 40, leaga=False)
+        self.addCleanup(punte.server_close)
+
+        def cere(unealta, **argumente):
+            r = punte.raspunde(json.dumps({"cod": "c" * 40, "unealta": unealta,
+                                         "argumente": {"sarcina": "8", **argumente}}).encode())
+            return r["rezultat"]["isError"]
+
+        with patch.object(self.c, "reimprospateaza"), patch.object(self.c.panou, "reimprospateaza"), \
+             patch.object(self.c.d, "feluri_de_decis", return_value={"commit"}) as decizii, \
+             patch.object(self.c.panou, "executa", return_value=(True, "Gata.")) as executa:
+            for unealta, optiuni, asteptate in (
+                ("reia", {}, []),
+                ("reia", {"fara_commit": False, "forteaza": False}, []),
+                ("reia", {"fara_commit": True}, ["--fara-commit"]),
+                ("reia", {"forteaza": True}, ["--forteaza"]),
+                ("reia", {"fara_commit": True, "forteaza": True}, ["--fara-commit", "--forteaza"]),
+                ("reia_dupa_control", {}, ["--forteaza"]),
+            ):
+                with self.subTest(unealta=unealta, optiuni=optiuni):
+                    self.assertFalse(cere(unealta, **optiuni))
+                    executa.assert_called_with(["reia", "8", *asteptate])
+            executa.reset_mock()
+            self.assertTrue(cere("reia", fara_commit="true"))
+            self.assertTrue(cere("reia", forteaza=1))
+            decizii.return_value = {"reia"}
+            self.assertTrue(cere("reia", fara_commit=True))
+            self.assertTrue(cere("reia", forteaza=True))
+            executa.assert_not_called()
 
     def test_un_singur_octopus_prin_punte(self):
         cod = "c" * 40

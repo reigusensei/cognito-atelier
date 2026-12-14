@@ -4,7 +4,7 @@
 Server MCP prin stdio (JSON-RPC 2.0, un mesaj JSON pe linie), doar cu biblioteca standard.
 - Unelte de citit: `stare`, `sarcina`, `jurnal`.
 - Unelte de acțiune: aceleași ca butoanele panoului, prin aceeași listă fixă (`Panou.argumente` din dirijor.py,
-  care rulează doar `dirijor.py porneste|opreste|ciorna N|reia N [--forteaza]|inchide N --motiv …|
+  care rulează doar `dirijor.py porneste|opreste|ciorna N|reia N [--fara-commit] [--forteaza]|inchide N --motiv …|
   opreste-lucrarea N|roteste-jurnalul [--proba]`), plus `sarcina_noua`, singura scriere proprie: o ciornă nouă în
   Echipa/Coada/ciorne/, numai dacă dirijorul o poate citi ca sarcină, fără suprascriere; nu o pornește.
 Nicio unealtă nu rulează comenzi libere și nu atinge Sistem/.
@@ -243,8 +243,12 @@ UNELTE = [
              "motiv": {"type": "string", "maxLength": dirijor.LIMITA_MOTIV}},
             ("sarcina", "agent"), citire=False),
     unealta("reia", "Reia",
-            "Reia o sarcină care așteaptă „reia” sau construirea (`dirijor.py reia N`).",
-            {"sarcina": NR}, ("sarcina",), citire=False),
+            "Reia o sarcină care așteaptă o decizie de reluare (`dirijor.py reia N`).",
+            {"sarcina": NR,
+             "fara_commit": {"type": "boolean", "description": "Publică fără commit când sarcina așteaptă "
+                             "această decizie (`--fara-commit`)."},
+             "forteaza": {"type": "boolean", "description": "Reia după control, cu `--forteaza`."}},
+            ("sarcina",), citire=False, distructiva=True),
     unealta("reia_dupa_control", "Reia după control",
             "Reia o sarcină oprită, care poate avea scrieri, după ce Andrei a controlat-o (`dirijor.py reia N "
             "--forteaza`).", {"sarcina": NR}, ("sarcina",), citire=False, distructiva=True),
@@ -580,6 +584,12 @@ class Cognito:
     # --- acțiuni -----------------------------------------------------------------------------
     def actiune(self, nume, argumente):
         cerere = {"actiune": ACTIUNI[nume]}
+        if nume == "reia":
+            forteaza = argumente.get("forteaza", False)
+            if argumente.get("fara_commit"):
+                cerere.update(actiune="fara_commit", forteaza=forteaza)
+            elif forteaza:
+                cerere["actiune"] = "reia_forteaza"
         if "sarcina" in argumente:
             cerere["sarcina"] = numar(argumente["sarcina"])
         if "motiv" in argumente:

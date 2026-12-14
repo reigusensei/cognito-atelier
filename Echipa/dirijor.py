@@ -483,6 +483,14 @@ def git_depozit(top, *args, timeout=120):
     return r.stdout
 
 
+def comite_fisiere_adaugate(top, mesaj, cai):
+    """Comite numai căile lucrării deja adăugate în index. None dacă sunt deja în Git."""
+    if not git_depozit(top, "diff", "--cached", "--name-only", "-z", "--", *cai):
+        return None
+    git_depozit(top, "commit", "-q", "--only", "-m", mesaj, "--", *cai)
+    return git_depozit(top, "rev-parse", "HEAD").strip()
+
+
 def cale_copie_lucrare(cale):
     """Căile rezervate copiilor de lucru ale agenților și dirijorului."""
     return (cale.startswith(".claude/worktrees/") or
@@ -7073,13 +7081,15 @@ class Dirijor:
                         self.salveaza(s.nr, stare)
                         continue
                     git_depozit(top, "add", "-A", "--", *schimbate)
-                    git_depozit(top, "commit", "-q", "--only", "-m", mesaj, "--", *schimbate)
-                    gata[top] = {"commit": git_depozit(top, "rev-parse", "HEAD").strip(), "fisiere": len(schimbate),
-                                 "ramura": acum["ramura"]}
+                    oid = comite_fisiere_adaugate(top, mesaj, schimbate)
+                    gata[top] = {"commit": oid, "fisiere": len(schimbate), "ramura": acum["ramura"]}
+                    if oid is None:
+                        c["nimic_de_comis"] = True
             except (OSError, RuntimeError, subprocess.SubprocessError) as e:
                 return esuat(top, f"git a refuzat ({' '.join(str(e).split())}).")
             self.salveaza(s.nr, stare)
-            print(f"Commit în {top} ({acum['ramura']}): {len(schimbate)} fișiere, „{mesaj}”.", flush=True)
+            if oid:
+                print(f"Commit în {top} ({acum['ramura']}): {len(schimbate)} fișiere, „{mesaj}”.", flush=True)
         c.pop("esuat", None)
         self.salveaza(s.nr, stare)
         return None
@@ -7360,7 +7370,21 @@ class Dirijor:
                 if not pe_tinta:
                     murdare = set(stare_depozit(top)["fisiere"]) | set(self.ignorate_claude(top, c))
                     de_verificat = [f for f in de_adus if f in murdare]
-                luate = [f for f in de_verificat if amprenta_fisier(Path(top) / f) != self.amprenta_la_pornire(c, f)]
+                luate, deja_sterse = [], set()
+                for f in de_verificat:
+                    comun, sursa = Path(top) / f, Path(c["cale"]) / f
+                    amprenta = amprenta_fisier(comun)
+                    if amprenta == self.amprenta_la_pornire(c, f):
+                        continue
+                    if pe_tinta and amprenta != "dosar" and amprenta == amprenta_fisier(sursa):
+                        acelasi_mod = amprenta == LIPSA or not (
+                            (comun.lstat().st_mode ^ sursa.lstat().st_mode) & stat.S_IXUSR)
+                        if acelasi_mod and not git_depozit(
+                                top, "status", "--porcelain", "--untracked-files=all", "--ignored", "--", f):
+                            if amprenta == LIPSA:
+                                deja_sterse.add(f)     # calea nu mai există nici în index
+                            continue
+                    luate.append(f)
                 if luate and not cu_tot:
                     return esuat("fișiere de adus au fost schimbate între timp și în dosarul comun; nu suprascriu munca "
                                  "altcuiva.", luate)
@@ -7382,6 +7406,8 @@ class Dirijor:
                         if arbore != vechi else None
                     if oid:
                         git_depozit(cale, "update-ref", "refs/worktree/cognito-publicare", oid)
+                    else:
+                        commit["nimic_de_comis"] = True
                     gata[top] = {"commit": oid, "fisiere": len(de_adus), "din_copie": True}
                     commit.pop("esuat", None)
                     self.salveaza(s.nr, stare)
@@ -7405,10 +7431,11 @@ class Dirijor:
                         temporar = tinta.with_name(f".{tinta.name}.{uuid4().hex}.tmp")
                         shutil.copy2(sursa, temporar)
                         temporar.replace(tinta)
-                obisnuite = [f for f in de_adus if f not in in_claude]
+                obisnuite = [f for f in de_adus if f not in in_claude and f not in deja_sterse]
                 in_claude = [f for f in in_claude if os.path.lexists(Path(top) / f)
                              or git_depozit(top, "ls-files", "--", f)]
                 de_comis = obisnuite + in_claude
+                oid = None
                 for incercare in range(50):
                     try:
                         if obisnuite:
@@ -7416,20 +7443,22 @@ class Dirijor:
                         if in_claude:
                             git_depozit(top, "add", "-f", "-A", "--", *in_claude)
                         if de_comis:
-                            git_depozit(top, "commit", "-q", "--only", "-m", mesaj, "--", *de_comis)
+                            oid = comite_fisiere_adaugate(top, mesaj, de_comis)
                         break
                     except RuntimeError as e:
                         # Un commit al altcuiva chiar acum (index.lock): se așteaptă, nu e o oprire.
                         if "index.lock" not in str(e) or incercare == 49:
                             raise
                         time.sleep(0.2)
-                gata[top] = {"commit": git_depozit(top, "rev-parse", "HEAD").strip() if de_comis else None,
-                             "fisiere": len(de_adus), "din_copie": True}
+                gata[top] = {"commit": oid, "fisiere": len(de_adus), "din_copie": True}
+                if oid is None and (de_comis or deja_sterse):
+                    commit["nimic_de_comis"] = True
         except (OSError, RuntimeError, subprocess.SubprocessError, KeyError, TypeError, ValueError) as e:
             return esuat(f"git sau copia au refuzat ({' '.join(str(e).split())}).")
         commit.pop("esuat", None)
         self.salveaza(s.nr, stare)
-        print(f"Adus din copie și comis în {top}: {len(de_adus)} fișiere, „{mesaj}”.", flush=True)
+        if oid:
+            print(f"Adus din copie și comis în {top}: {len(de_adus)} fișiere, „{mesaj}”.", flush=True)
         return None
 
     def muta_jurnalul_copiei(self, s, stare):
@@ -7918,14 +7947,16 @@ class Dirijor:
                     self.salveaza(s.nr, stare)
                     return None
                 git_depozit(top, "add", "-A", "--", *schimbate)
-                git_depozit(top, "commit", "-q", "--only", "-m", mesaj, "--", *schimbate)
-                gata[top] = {"commit": git_depozit(top, "rev-parse", "HEAD").strip(), "fisiere": len(schimbate),
-                             "ramura": acum["ramura"]}
+                oid = comite_fisiere_adaugate(top, mesaj, schimbate)
+                gata[top] = {"commit": oid, "fisiere": len(schimbate), "ramura": acum["ramura"]}
+                if oid is None:
+                    c["nimic_de_comis"] = True
         except (OSError, RuntimeError, subprocess.SubprocessError, KeyError, TypeError) as e:
             return esuat(f"git a refuzat ({' '.join(str(e).split())}).")
         c.pop("esuat", None)
         self.salveaza(s.nr, stare)
-        print(f"Commit în {top} ({acum['ramura']}): {len(schimbate)} fișiere, „{mesaj}”.", flush=True)
+        if oid:
+            print(f"Commit în {top} ({acum['ramura']}): {len(schimbate)} fișiere, „{mesaj}”.", flush=True)
         return None
 
     def electron(self, top):
@@ -8418,6 +8449,8 @@ class Dirijor:
                                  "\n".join(f"- {a}" for a in avertismente) + "\n\n" + stare["rezultat"])
         continut = stare["rezultat"].rstrip() + "\n"
         note_raport = []
+        if stare.get("commit", {}).get("nimic_de_comis"):
+            note_raport.append("nimic nou de comis: fișierele erau deja în Git")
         if nota := self.nota_semnalari(stare):
             note_raport.append(nota)
         if fisiere_lucru:
@@ -11952,7 +11985,10 @@ class Panou:
         if actiune == "reia_forteaza":
             return ["reia", nr, "--forteaza"]
         if actiune == "fara_commit":
-            return ["reia", nr, "--fara-commit"]
+            forteaza = cerere.get("forteaza", False)
+            if not isinstance(forteaza, bool):
+                raise ValueError("forteaza e adevărat sau fals.")
+            return ["reia", nr, "--fara-commit"] + (["--forteaza"] if forteaza else [])
         motiv = " ".join(str(cerere.get("motiv") or "").split())
         if not motiv:
             raise ValueError("Aprobarea cere motivul." if actiune == "aproba" else "Închiderea cere motivul.")
