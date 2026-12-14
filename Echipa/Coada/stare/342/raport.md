@@ -1,0 +1,6 @@
+- Am scris definiția cerută în `/tmp/profil-pascanu-toata-cartea.json`.
+- `profil adauga` a confirmat „OK: adăugat pascanu2005-toata-cartea.”
+- `profil arata` a întors 425 de cerințe și 457 de itemi, cu sursa integrală `pascanu2005`.
+- Verificarea în citire a găsit 456 de grile verificate și active, plus o grilă înlocuită. Toate sunt din Pașcanu.
+- `verifica` a trecut toate verificările (2 surse, 220 secțiuni, 651 cerințe, 685 itemi, 20 profiluri, 661 explicații).
+- Fișierul schimbat în Cognito este `Sistem/cognito.db`. Meniul aplicației nu a fost verificat vizual.
