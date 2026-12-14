@@ -1,0 +1,7 @@
+Sarcina 395: blocul „Date de examen” pe toate fișele lecturii lotului (commit c40430c pe `interfata-noua`, în `Tyto-nou`).
+Cauza: în `fisaModulara` (`nou.html`), fișele de capcană și cele de completare (`comp != null`) se închideau înaintea blocului de date. Pe filele Cifre, Nume și Liste se vedeau doar datele de felul filei (`r.date`). Lotul 7, cu „micronucleu” ca fișă de completare, pierdea astfel ambele date de tip nume.
+Reparația: blocul se calculează o singură dată, din datele legate de element (`LEGIDX`) la care se adaugă `r.date`, inclusiv cele legate de categorie, și se pune pe orice fișă: normală, de completare sau de capcană. Pe filele de date, cele de felul filei sunt evidențiate (`p.dh`, bară în culoarea de accent), iar celelalte rămân vizibile.
+Test: numărarea „fila = testul” din `test_nou.cjs` socotește acum doar `.datel p.dh`. Am adăugat 4 probe noi pe cazul din raportul 367: lotul 7 activat în copie, „micronucleu”, pe filele Toate, Nume și celelalte. Pe versiunea veche a `nou.html`, toate 4 pică.
+Teste trecute: `test_nou.cjs` 211/211, `test_grile.cjs` 104/104, `test_paritate.cjs` 3/3, `test_registru.py` 137/137. Am rulat `test_grile` și `test_registru` dintr-o copie în /tmp/w395, cu `Sistem/` alături, pentru că în worktree lipsește `../Sistem`. `./construieste-nou.sh --fara-instalare` a reușit.
+Fișiere: `nou.html`, `test_nou.cjs`. `Sistem/` neatins; datele de test au fost copii în /tmp.
+Deschis: instalarea, după 396. Proba Electron și geometria rămân pentru dirijor.
