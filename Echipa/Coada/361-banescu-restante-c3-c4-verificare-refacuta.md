@@ -1,8 +1,8 @@
 Lucrător: codex
-Tip: verificare
 Efort: medium
 Dosar: ~/Desktop/Medicina/Cognito
 Depinde de: 360
+Schimbă: Lucru/explicatii-verificare/banescu2015-restante-c3-c4.json
 
 # Sarcina 361: Verificarea explicațiilor celor 14 grile restante din capitolele 3–4 din Bănescu 2015 (refacerea lui 332, al cărei fișier de verdicte s-a pierdut)
 
