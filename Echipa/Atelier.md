@@ -4,6 +4,8 @@ Atelierul stă în `~/Desktop/Medicina/Atelier`, lângă Cognito, cu marcajul `A
 
 Claude, Codex și agy primesc drept de lucru în atelier. Rapoartele se scriu în `Atelier/Echipa/Jurnal.md`. În Cognito rămân marcajul `MUTAT_IN_ATELIER.md` și pauza, cu drepturile de scriere scoase. Lucrările pe copii de date își primesc propriul dosar privat.
 
+Aplicații: Tyto, construită de `Aplicatia/construieste.sh`, și Cognito (fost Tyto nou), construită de `../Tyto-nou/construieste-nou.sh` (antetul `Construiește: tyto-nou` sau `cognito`).
+
 ## Import pe copii
 
 Pune `Scrie în Sistem: da` și `Date separate: cognito.db, lexic.json, registru_apis.json, date.json` în antet. Enumeră numai fișierele folosite și include registrul Apis când comanda îl citește pentru verificare. Pentru exclusiv SQLite, merge și `Bază separată: da`. Agentul folosește interpretorul indicat și lansează scripturile de date cu `--dosar .`.

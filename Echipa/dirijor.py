@@ -253,9 +253,11 @@ RAMURA_PRINCIPALA = "main"                           # unde trebuie să fie munc
 # Construirea și instalarea aplicațiilor le face dirijorul, în afara sandboxului (sarcina 46): „Construiește: …” în
 # antet. Scripturile se pot înlocui în probe cu variabilele de mediu din a treia coloană (fără instalări reale).
 CAMP_CONSTRUIRE = "Construiește"
-CONSTRUIRI = {"tyto": ("tyto",), "tyto-nou": ("tyto-nou",), "ambele": ("tyto", "tyto-nou")}
+# Sarcina 343: aplicația din ../Tyto-nou se numește „Cognito” (lucrarea 341); cheia „tyto-nou” rămâne, „cognito” e
+# sinonimul ei în antet (după cheia „tyto-nou”, ca s-o găsească întâi campuri_construire).
+CONSTRUIRI = {"tyto": ("tyto",), "tyto-nou": ("tyto-nou",), "cognito": ("tyto-nou",), "ambele": ("tyto", "tyto-nou")}
 APLICATII = {"tyto": ("Tyto", "Aplicatia/construieste.sh", "COGNITO_CONSTRUIESTE_TYTO"),
-             "tyto-nou": ("Tyto nou", "../Tyto-nou/construieste-nou.sh", "COGNITO_CONSTRUIESTE_TYTO_NOU")}
+             "tyto-nou": ("Cognito", "../Tyto-nou/construieste-nou.sh", "COGNITO_CONSTRUIESTE_TYTO_NOU")}
 # Sarcina 46b: scriptul construiește cu --fara-instalare (fără lacătul datelor) și spune unde („construit: …”);
 # înlocuirea din /Applications o face dirijorul, cu banda de date ținută. În probe, alt folder prin variabilă.
 CONSTRUIT = re.compile(r"^construit: (.+\.app)\s*$", re.M)
@@ -1271,7 +1273,7 @@ class Pauza(RuntimeError):
 TYTO_DETALIU = threading.local()
 
 
-TYTO_PROCESE = ("Tyto", "Tyto nou")
+TYTO_PROCESE = ("Tyto", "Tyto nou", "Cognito")
 
 
 def tyto_deschis():
@@ -1295,8 +1297,8 @@ def tyto_deschis():
 
 
 def motiv_tyto(stare):
-    baza = ("Nu pot verifica dacă Tyto și Tyto nou sunt închise" if stare is None
-            else "Tyto sau Tyto nou este deschis")
+    baza = ("Nu pot verifica dacă Tyto, Tyto nou și Cognito sunt închise" if stare is None
+            else "Tyto, Tyto nou sau Cognito este deschis")
     detalii = getattr(TYTO_DETALIU, "text", "")
     return baza + (f" ({detalii})" if detalii else "")
 
@@ -3997,7 +3999,7 @@ class Dirijor:
                 return []
             scriu = [nr for nr, s in plan.items() if s.date != "sqlite" and self.scrie_in_date(s)]
             if scriu and (tyto := tyto_deschis()) is not False:
-                motiv = "Închide Tyto și Tyto nou" if tyto else motiv_tyto(tyto)
+                motiv = "Închide Tyto, Tyto nou și Cognito" if tyto else motiv_tyto(tyto)
                 raise RuntimeError(motiv + ": sarcinile " + ", ".join(scriu) + " scriu în Sistem/.")
             status = self.porneste_daemon()
             self.pregateste_grupuri(status)
@@ -6608,8 +6610,8 @@ class Dirijor:
         return Path(os.environ.get(variabila) or (self.radacina / relativ)).resolve()
 
     def construieste(self, s, stare):
-        """Construiește și instalează aplicațiile din „Construiește:”, după „REZULTAT: făcut”, cu Tyto și
-        Tyto nou închise și, la înlocuirea din /Applications, cu banda de date ținută (sarcina 46b).
+        """Construiește și instalează aplicațiile din „Construiește:”, după „REZULTAT: făcut”, cu Tyto,
+        Tyto nou și Cognito închise și, la înlocuirea din /Applications, cu banda de date ținută (sarcina 46b).
         None când toate sunt gata; altfel codul de ieșire al jobului (75: așteaptă Tyto
         închis, iar veghea o reia; 1: scriptul a picat, sarcina merge la „De decis”)."""
         dosar = self.marcaj(s.nr).parent
@@ -9566,7 +9568,7 @@ class Dirijor:
                 if tyto is None:
                     return motiv_tyto(tyto), "Verifică accesul veghei la lista de procese.", None
                 if tyto:
-                    return "Scrierile sau instalările așteaptă", "Închide Tyto și Tyto nou.", None
+                    return "Scrierile sau instalările așteaptă", "Închide Tyto, Tyto nou și Cognito.", None
             etichete = {self.eticheta(nr) for nr in candidate}
             tinute = {(j.get("label") or "").removesuffix(SUFIX_SCRIERE) for j in jobs
                        if any(fel in j["status"] for fel in ("Stashed", "Paused", "Locked"))}
@@ -9960,16 +9962,16 @@ class Dirijor:
                   motiv=motiv_tyto(tyto))
         if tyto:
             for nr in scriu:
-                punct("tyto_scrie", nr, f"- **Închide Tyto și Tyto nou:** „{self.titlu(nr)}” scrie în date "
+                punct("tyto_scrie", nr, f"- **Închide Tyto, Tyto nou și Cognito:** „{self.titlu(nr)}” scrie în date "
                       "și așteaptă să le închizi; după ea pornesc și sarcinile care depind de ea.")
             for nr in instalari:
-                punct("inchide_tyto", nr, f"- **Închide Tyto și Tyto nou:** după „{self.titlu(nr)}” se "
+                punct("inchide_tyto", nr, f"- **Închide Tyto, Tyto nou și Cognito:** după „{self.titlu(nr)}” se "
                       "instalează aplicația din nou. Restul cozii merge mai departe.")
         for nr, st in sorted(stari.items(), key=lambda x: cheie_nr(x[0])):
             if tyto and self.asteapta_construirea(st):
                 aplicatii = " și ".join(APLICATII[a][0] for a in CONSTRUIRI.get(
                     self.campuri_construire(nr), ()) if a not in st["construire"].get("gata", []))
-                punct("inchide_tyto", nr, f"- **Închide Tyto și Tyto nou** (de la {ora_scurta(st['construire']['asteapta'])}"
+                punct("inchide_tyto", nr, f"- **Închide Tyto, Tyto nou și Cognito** (de la {ora_scurta(st['construire']['asteapta'])}"
                       f"): după „{self.titlu(nr)}” se instalează {aplicatii or 'aplicația'} din nou. "
                       "Restul cozii merge mai departe.")
         for nr, c in self.citeste_coordonare("copii").items():
