@@ -20,11 +20,12 @@ const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const {pagina, date} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
 class Node {
+  classList = { add() {}, toggle() {} };
   constructor() { this.copii = []; this.textContent = ""; }
   append(x) { this.copii.push(x); }
   replaceChildren(...copii) { this.copii = copii; }
   setAttribute() {}
-  addEventListener() {}
+  addEventListener(nume, apel) { this[nume] = apel; }
   text() { return [this.textContent, ...this.copii.map(c => c instanceof Node ? c.text() : c)].join(" "); }
 }
 const noduri = new Map();
@@ -37,7 +38,9 @@ const document = {
   querySelectorAll: () => [],
 };
 const cereri = [];
-const context = {Node, document, setInterval() {},
+const evenimente = {};
+const context = {Node, document, setInterval() {}, location: {hash: ""},
+  addEventListener: (nume, apel) => { evenimente[nume] = apel; },
   fetch: async (url, optiuni) => {
     cereri.push([url, optiuni?.method || "GET"]);
     return {ok: true, json: async () => date};
@@ -69,6 +72,64 @@ class SfatPanou(unittest.TestCase):
         self.d = dirijor.Dirijor(Path(dosar.name))
         self.d.stari.mkdir(parents=True)
         self.acum = estimari.moment("2026-12-13T21:40")
+
+    @unittest.skipUnless(shutil.which("node"), "Proba paginii cere Node.")
+    def test_393_pagina_implicita_si_detaliile(self):
+        titlu = "O explicație completă care păstrează și ultimele cuvinte ale unui titlu lung"
+        date = {
+            "agenti": [
+                {"agent": "codex", "nume": "Codex", "cote": {"sesiune": {"ramas": 73}},
+                 "acum": {"stare": "lucreaza", "sarcina": "17", "titlu": titlu, "eticheta": "17-proba"}},
+                {"agent": "claude", "nume": "Claude", "acum": {"stare": "lucreaza", "sarcina": "18",
+                                                             "titlu": "Sarcina 18: tokeni în ramură"}},
+            ],
+            "gata_azi": ["Textul nou este în aplicație.", "Titlul vechi a fost îndreptat. "
+                         "Consum estimat 8 k de tokeni, cotă rămasă 2 k (20%). Capitolele pot porni."],
+            "de_facut_andrei": ["Închide Cognito ca să putem instala aplicația.", "În Terminal: `open /tmp/commit.txt`"],
+            "de_decis": [{"fel": "commit", "sarcina": "19", "titlu": "Verificarea", "id_decizie": "0123456789ab"}],
+            "coada": {"joburi": [{"sarcina": "20", "titlu": "Explicații pentru bancă", "stare": "Locked",
+                                  "dependente": [{"sarcina": "17", "titlu": titlu}]}]},
+            "sfat": {"marimi": {}, "lucrari": {"17-proba": {"estimari": {"minute": {"interval": [10, 30]}}}}},
+        }
+        proba = DOM[:DOM.index("setImmediate")] + r"""
+setImmediate(async () => {
+  const nod = id => document.getElementById(id);
+  assert.equal(nod("vedere-andrei").hidden, false);
+  assert.equal(nod("vedere-coada").hidden, true);
+  assert.equal(nod("pagina-statistici").hidden, true);
+  const acum = nod("acum-andrei").text();
+  assert.ok(acum.includes(date.agenti[0].acum.titlu));
+  assert.match(acum, /sub o oră/);
+  assert.match(acum, /încă nu știm când termină/);
+  assert.deepEqual(nod("gata-azi").copii.map(x => x.text().trim()),
+    ["Textul nou este în aplicație.", "Titlul vechi a fost îndreptat. Capitolele pot porni."]);
+  const [instalare, terminal] = nod("de-facut-andrei").copii;
+  assert.equal(instalare.text().trim(), date.de_facut_andrei[0]);
+  assert.equal(terminal.text().trim(), "Copiază comanda pentru Terminal");
+  let copiata;
+  context.navigator = {clipboard: {writeText: async comanda => { copiata = comanda; }}};
+  await terminal.copii[0].copii[0].click();
+  assert.equal(copiata, "open /tmp/commit.txt");
+  assert.doesNotMatch([acum, nod("gata-azi").text(), nod("de-facut-andrei").text()].join(" "),
+    /token|estimat|abater|commit|ramur|worktree|\bpp\b|\b(?:17|18|19|20)\b/i);
+
+  context.location.hash = "#detalii";
+  evenimente.hashchange();
+  assert.equal(nod("vedere-andrei").hidden, true);
+  assert.equal(nod("vedere-coada").hidden, false);
+  assert.match(nod("de-facut").text(), /19 · Verificarea.*Reia commitul/);
+  assert.match(nod("coada").text(), /20 · Explicații pentru bancă.*Așteaptă 17 · O explicație completă/);
+  assert.match(nod("agenti").text(), /73%/);
+  assert.match(nod("agenti").text(), /necunoscută/);
+  context.location.hash = "";
+  evenimente.hashchange();
+  assert.equal(nod("vedere-andrei").hidden, false);
+  assert.equal(nod("vedere-coada").hidden, true);
+});
+"""
+        r = subprocess.run(["node", "-e", proba], capture_output=True, text=True, timeout=15,
+                           input=json.dumps({"pagina": dirijor.PAGINA_PANOU.read_text(), "date": date}))
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "Proba paginii cere Node.")
     def test_cardul_de_decis_descrie_fisierele_si_actiunile(self):
@@ -249,7 +310,6 @@ setImmediate(() => {
         proba = DOM[:DOM.index("setImmediate")].replace(
             'cereri.push([url, optiuni?.method || "GET"]);', 'cereri.push([url, optiuni?.body]);'
         ) + r"""
-Node.prototype.addEventListener = function(nume, apel) { this[nume] = apel; };
 Node.prototype.focus = function() {};
 Node.prototype.showModal = function() {};
 setImmediate(() => {

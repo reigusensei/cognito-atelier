@@ -1122,7 +1122,7 @@ sys.exit(1)
         job = next(j for j in p.tasks.values() if j.get("label") == "135-lot")
         self.assertFalse(job.get("dependencies"))
 
-    def test_147_repaus_se_anunta_o_data_dupa_cinci_minute(self):
+    def test_147_repaus_apare_la_octopus_dupa_cinci_minute(self):
         (self.d.stari / "automat").touch()
         date = {"groups": {"date": {"status": "Running"}, "veghe": {"status": "Running"}},
                 "tasks": {"1": {"label": "veghe", "status": {"Running": {}}}}}
@@ -1133,10 +1133,10 @@ sys.exit(1)
             with patch("dirijor.time.time", return_value=401):
                 self.assertEqual([d["fel"] for d in self.decizii(date)], ["repaus"])
                 self.assertEqual([d["fel"] for d in self.decizii(date)], ["repaus"])
-            self.assertEqual(anunta.call_count, 1)
+            self.assertEqual(self.d._tablou["de_facut_andrei"], [])
             date["groups"]["date"]["status"] = "Paused"
             self.assertEqual(self.d.urmareste_repausul(date, acum=410)["buton"], "porneste")
-            self.assertEqual(anunta.call_count, 2)
+            anunta.assert_not_called()
             date["tasks"]["2"] = {"label": "1-proba", "status": {"Running": {}}}
             self.assertIsNone(self.d.urmareste_repausul(date, acum=411))
 
@@ -1261,6 +1261,12 @@ sys.exit(1)
         self.assertIn("`123456abcdef` Revizia pilot · blocată · la gemini.", pagina)
         self.assertIn("Coada Pueue", pagina)
         self.assertEqual(initial, cale.read_text(encoding="utf-8"))
+        self.assertEqual(self.d._tablou["de_facut_andrei"], [])
+        fisa["evenimente"].append({"stare": "predat", "urmatorul_pas": "Alege explicația."})
+        cale.write_text(json.dumps(fisa), encoding="utf-8")
+        with patch.object(self.d, "pueue", return_value='{"groups": {}, "tasks": {}}'):
+            pagina = self.d.stare().read_text(encoding="utf-8")
+        self.assertEqual(self.d._tablou["de_facut_andrei"], ["Spune în chat ce decizi despre „Revizia pilot”."])
 
     def pachet_verificare(self, mod, *, imagine=True, worker="agy", cheie="AC", semnale=(), aplica="OK", id_="id",
                           antet="", nr="1"):
@@ -2138,7 +2144,7 @@ else:
         self.assertTrue(stare["motiv"].startswith("Oprită de Andrei la "), stare["motiv"])
         self.assertEqual(("in_lucru", True), (stare["oprita_de_andrei"]["faza"], stare["oprita_de_andrei"]["de_andrei"]))
         self.assertEqual("oprita", self.d.fel_oprita(stare))
-        self.assertTrue(any("a fost oprită de tine cât lucra" in x for x in self.d.de_decis()))
+        self.assertTrue(any("a fost oprită de Andrei cât lucra" in x for x in self.d.de_decis()))
         with self.assertRaisesRegex(ValueError, "nu rulează acum"):
             self.d.opreste_lucrarea("1")
         with self.assertRaisesRegex(ValueError, "nu rulează acum"):
@@ -2618,8 +2624,9 @@ else:
             self.assertIn("asteapta", stare["construire"])
             self.assertEqual(self.construiri(), [])
             decis = "\n".join(self.d.de_decis())
-            self.assertIn("**Închide Tyto, Tyto nou și Cognito**", decis)
-            self.assertIn("se instalează Cognito din nou", decis)
+            self.assertIn("Închide Tyto, Tyto nou și Cognito ca să se poată instala aplicația.", decis)
+            punct = next(d for d in self.decizii(None) if d["fel"] == "inchide_tyto")
+            self.assertIn("se instalează Cognito din nou", punct["text"])
             (self.d.stari / "automat").touch()
             with patch.object(self.d, "adauga") as adauga:
                 self.assertEqual(self.d.planifica(), ["3"])     # restul cozii merge
@@ -3401,6 +3408,7 @@ Path("Lucru/verdict.json").write_text("verdict")
             "- `2-proba` așteaptă de 1 min: agentul codex lucrează la 1-proba."])
         tablou = json.loads((self.d.stari / "tablou.json").read_text())
         self.assertEqual([a["sarcina"] for a in tablou["asteptari"]], ["1", "2"])
+        self.assertEqual(self.d.dependente_panou("2"), [{"sarcina": "1", "titlu": "Probă"}])
         self.assertFalse((self.d.stari / "9/asteptare.json").exists())
         # Planificarea notează de ce nu pornesc: dependența nepublicată.
         (self.d.stari / "automat").touch()
@@ -3779,8 +3787,8 @@ Path(tinta, "1-start.png").write_bytes(b"png")
                       sectiune[1])
         self.assertIn("| GPT/Codex | lucrează la „Panoul nou de control” (`8-proba`)", pagina)
         tablou = json.loads((self.d.stari / "tablou.json").read_text())
-        self.assertEqual({"actualizat", "pauza", "de_decis", "agenti", "banda_date", "ultimele_lucrari", "coada",
-                          "incercari", "asteptari", "spatiu_stari", "octopus"}, set(tablou))   # octopus: 318
+        self.assertEqual({"actualizat", "pauza", "de_decis", "de_facut_andrei", "gata_azi", "agenti", "banda_date",
+                          "ultimele_lucrari", "coada", "incercari", "asteptari", "spatiu_stari", "octopus"}, set(tablou))
         codex = next(a for a in tablou["agenti"] if a["agent"] == "codex")
         self.assertEqual((codex["acum"]["stare"], codex["acum"]["sarcina"], codex["acum"]["titlu"]),
                          ("lucreaza", "8", "Panoul nou de control"))
@@ -3790,12 +3798,83 @@ Path(tinta, "1-start.png").write_bytes(b"png")
                          "Tyto nou arată explicațiile. Nu ai nimic de făcut.")
         self.assertEqual([j["eticheta"] for j in tablou["coada"]["joburi"]], ["8-proba"])
         self.assertEqual(tablou["de_decis"], [])
-        # Ce așteaptă decizia lui Andrei ajunge și în tablou.
+        # Ce așteaptă controlul lui Octopus ajunge și în tablou.
         self.d.salveaza("9", {"faza": "neconfirmat", "motiv": "x", "fara_scrieri": True})
         with patch.object(self.d, "pueue", side_effect=pueue):
             self.d.stare()
         tablou = json.loads((self.d.stari / "tablou.json").read_text())
         self.assertEqual([(x["fel"], x["sarcina"]) for x in tablou["de_decis"]], [("reia", "9")])
+        self.assertEqual(tablou["de_facut_andrei"], [])
+
+    def test_393_gata_azi_sunt_randurile_lucrarilor_publicate_in_ora_bucurestiului(self):
+        acum = datetime(2026, 12, 14, 0, 5, tzinfo=dirijor.FUS)
+        stari = {nr: {"faza": "publicat", "publicat_la": acum.timestamp() - sec, "pentru_andrei": rand}
+                 for nr, sec, rand in [("1", 301, "De ieri."), ("2", 200, "Mai veche."),
+                                       ("3", 100, "Nimic nou."), ("4", 90, "Mai nouă."),
+                                       ("5", 80, "(fără rând pentru Andrei)"), ("6", 50, "Închisă.")]}
+        stari["6"]["inchisa"] = True
+        self.d._tablou = {}
+        self.d.ultimele_lucrari(stari, acum.timestamp())
+        self.assertEqual(self.d._tablou["gata_azi"], ["Mai nouă.", "Mai veche."])
+
+    def test_393_instalarea_merge_la_andrei_si_commitul_la_octopus(self):
+        self.sarcina("1", extra="Construiește: cognito")
+        self.sarcina("2")
+        self.d.salveaza("1", {"faza": "produs", "construire": {"asteapta": time.time()}})
+        self.d.salveaza("2", {"faza": "neconfirmat", "commit": {"esuat": {
+            "depozit": str(self.dosar), "codex": True, "motiv": "istoricul a avansat"}}})
+        self.d._tablou = {}
+        with patch.object(dirijor, "tyto_deschis", return_value=True), patch.object(dirijor, "anunta", return_value=True) as anunta:
+            stare = "\n".join(self.d.de_decis())
+            puncte = {d["fel"]: d for d in self.d._tablou["de_decis"]}
+        andrei, octopus = stare.split("**De decis de Octopus**")
+        self.assertIn("**De făcut de Andrei**", andrei)
+        self.assertIn("Închide Tyto, Tyto nou și Cognito", andrei)
+        self.assertNotIn("commit", andrei)
+        self.assertIn("Reia commitul", octopus)
+        self.assertIsNone(puncte["commit"]["pentru_andrei"])
+        self.assertTrue(puncte["commit"]["id_decizie"])
+        anunta.assert_called_once_with("Cognito: de făcut de tine", puncte["inchide_tyto"]["pentru_andrei"])
+
+    def test_393_octopus_poate_trimite_un_punct_si_absenta_se_masoara_de_la_ultima_actiune(self):
+        from mcp_cognito import Cognito, EroareUnealta
+
+        self.sarcina("1")
+        self.d.salveaza("1", {"faza": "neconfirmat", "motiv": "oprită la jumătate"})
+        backend = Cognito(self.d.radacina)
+        inceput = time.time()
+        o_zi = dirijor.OCTOPUS_ASTEPTARE
+        liberi = patch.object(Dirijor, "urmareste_agentii_liberi", return_value=[])
+        liberi.start()
+        self.addCleanup(liberi.stop)
+
+        def verifica(acum):
+            with patch.object(dirijor.time, "time", return_value=acum):
+                punct, = self.decizii(None)
+                return punct
+
+        punct = verifica(inceput)
+        self.assertIsNone(verifica(inceput + o_zi - 1)["pentru_andrei"])
+        self.d.ia_octopus("octopus", acum=inceput + 600)
+        self.assertIsNone(verifica(inceput + o_zi)["pentru_andrei"])
+        self.assertIn("Cere în chat", verifica(inceput + 600 + o_zi)["pentru_andrei"])
+        mesaj = {"catre": "andrei", "subiect": "Pentru Andrei " + punct["id_decizie"],
+                 "text": "Alege în chat ce explicație păstrăm."}
+        context = {"octopus": True, "sesiune": "octopus"}
+        with patch.object(dirijor.time, "time", return_value=inceput + 601 + o_zi):
+            with self.assertRaisesRegex(EroareUnealta, "Identitatea octopus"):
+                backend.jurnal_scrie({**mesaj, "de": "octopus"}, {})
+            with self.assertRaisesRegex(EroareUnealta, "pe un rând"):
+                backend.jurnal_scrie({**mesaj, "text": "Primul rând.\nAl doilea rând."}, context)
+            self.assertIsNone(verifica(inceput + 601 + o_zi)["pentru_andrei"])
+            self.assertTrue(backend.jurnal_scrie(mesaj, context)["ok"])
+        self.assertEqual(verifica(inceput + 602 + o_zi)["pentru_andrei"], mesaj["text"])
+        self.d.salveaza("1", {"faza": "publicat"})
+        self.assertEqual(self.decizii(None), [])
+        self.d.salveaza("1", {"faza": "neconfirmat", "motiv": "altă oprire"})
+        ulterior = verifica(inceput + 603 + o_zi)
+        self.assertNotEqual(ulterior["id_decizie"], punct["id_decizie"])
+        self.assertIsNone(ulterior["pentru_andrei"])
 
     def test_132_incercarile_lui_andrei_in_stare_si_in_tablou(self):
         sistem = self.dosar / "Sistem"
@@ -4568,7 +4647,7 @@ Path(tinta, "1-start.png").write_bytes(b"png")
         self.d.noteaza_cotele(cote, cote["claude"]["citita"])
         self.assertEqual([x["citita"] for x in self.d.citiri_cote()["claude"]], [1000 + 15 * 86400])
 
-    def test_153_agentul_liber_se_anunta_o_data_si_dispare(self):
+    def test_153_agentul_liber_apare_la_octopus_si_dispare(self):
         cote = {"claude": dirijor.cota("CodexBar", sesiune={"ramas": 80.0, "reset": None},
                                        saptamana={"ramas": 60.0, "reset": None}),
                 "codex": dirijor.cota("CodexBar", sesiune={"ramas": 40.0, "reset": None},
@@ -4581,19 +4660,14 @@ Path(tinta, "1-start.png").write_bytes(b"png")
             self.assertEqual(self.d.urmareste_agentii_liberi(acum=1000), [])
             self.assertEqual(self.d.urmareste_agentii_liberi(acum=1299), [])
             self.assertEqual([x["agent"] for x in self.d.urmareste_agentii_liberi(acum=1300)], ["claude", "agy"])
-            self.assertEqual(len(trimise), 2)
-            self.assertIn("Claude e liber", trimise[0])
-            self.assertIn("5 h: 80% · săpt.: 60%", trimise[0])
             self.assertEqual(len(self.d.urmareste_agentii_liberi(acum=1400)), 2)
-            self.assertEqual(len(trimise), 2)                                 # nu se repetă cât rămâne liber
             # Claude primește de lucru: punctul lui dispare; agy rămâne.
             self.d.salveaza("1", {"faza": "in_lucru", "lucrator": "claude", "inceput": 1450})
             self.assertEqual([x["agent"] for x in self.d.urmareste_agentii_liberi(acum=1500)], ["agy"])
-            # Liber din nou: o perioadă nouă, anunțată după alte 5 minute.
+            # Liber din nou: o perioadă nouă, afișată după alte 5 minute.
             self.d.salveaza("1", {"faza": "publicat", "lucrator": "claude"})
             self.assertEqual([x["agent"] for x in self.d.urmareste_agentii_liberi(acum=1600)], ["agy"])
             self.assertEqual([x["agent"] for x in self.d.urmareste_agentii_liberi(acum=1900)], ["claude", "agy"])
-            self.assertEqual(len(trimise), 3)
             # La limită nu e liber.
             self.d.noteaza_limita("agy", time.time() + 3600, "1")
             self.assertEqual([x["agent"] for x in self.d.urmareste_agentii_liberi(acum=2000)], ["claude"])
@@ -4601,10 +4675,11 @@ Path(tinta, "1-start.png").write_bytes(b"png")
             self.tabel_modele({}, {"minute": 5, "sesiune": 90, "saptamana": 30})
             self.assertEqual(self.d.urmareste_agentii_liberi(acum=2100), [])
             self.tabel_modele({})
-            # „De decis”: punctul apare, fără a doua notificare din anunta_decizii.
+            # Punctul apare pentru Octopus, fără notificare pentru Andrei.
             self.assertEqual([(d["fel"], d["agent"]) for d in self.decizii(None) if d["fel"] == "agent_liber"],
                              [("agent_liber", "claude")])
-            self.assertEqual(len(trimise), 3)
+            self.assertEqual(trimise, [])
+            self.assertEqual(self.d._tablou["de_facut_andrei"], [])
             punct = next(d for d in self.d._tablou["de_decis"] if d["fel"] == "agent_liber")
             self.assertIn("Claude e liber de la", punct["text"])
             self.assertEqual(punct["cota"], "5 h: 80% · săpt.: 60%")
@@ -5571,15 +5646,15 @@ class ProbePanou(unittest.TestCase):
     def test_anuntul_pleaca_o_singura_data(self):
         trimise = []
         with patch.object(self.m, "anunta", side_effect=lambda titlu, text: trimise.append(text) or True):
-            a = {"fel": "oprita", "sarcina": "7", "text": "**7** e oprită"}
-            b = {"fel": "inchide_tyto", "sarcina": "9", "text": "Închide `Tyto`"}
+            a = {"fel": "aproba", "sarcina": "7", "pentru_andrei": "**Aprobă** în chat"}
+            b = {"fel": "inchide_tyto", "sarcina": "9", "pentru_andrei": "Închide `Tyto`"}
             self.d.anunta_decizii([a])
             self.d.anunta_decizii([a, b])
             self.d.anunta_decizii([a, b])
-            self.assertEqual(["7 e oprită", "Închide Tyto"], trimise)
+            self.assertEqual(["Aprobă în chat", "Închide Tyto"], trimise)
             self.d.anunta_decizii([b])
             self.d.anunta_decizii([a, b])                               # a ieșit și a revenit: se anunță din nou
-            self.assertEqual(["7 e oprită", "Închide Tyto", "7 e oprită"], trimise)
+            self.assertEqual(["Aprobă în chat", "Închide Tyto", "Aprobă în chat"], trimise)
 
     def test_cotele_din_codexbar_si_rezerva(self):
         cb = self.dosar / "codexbar"

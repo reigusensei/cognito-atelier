@@ -1033,6 +1033,8 @@ RAPOARTE_SEPARATE = True                    # lucrările pornite de acum; cele p
 JURNAL_SCRIERI = "jurnal-scrieri.json"      # ce s-a scris sub lacăt: amprentele intrărilor și ultima stare a fișierului
 OCTOPUS_LOCK = "octopus.lock"
 OCTOPUS_EXPIRA = 30 * 60                    # secunde fără nicio acțiune după care lacătul lui Octopus se eliberează
+OCTOPUS_ASTEPTARE = 24 * 60 * 60
+SUBIECT_PENTRU_ANDREI = re.compile(r"Pentru Andrei ([0-9a-f]{12})")
 RANDURI_MESAJ = 8
 IDENTITATI = ("octopus", "codex", "agy", "claude-code")
 DESTINATARI = IDENTITATI + ("toti", "andrei")
@@ -5330,6 +5332,21 @@ class Dirijor:
         """Unealta `jurnal_scrie`: titlul îl pune ea (ora Bucureștiului, identitatea canonică); sub lacăt.
         Întoarce titlul și identificatorul intrării (ca în unealta `jurnal`)."""
         intrare = text_mesaj(de, catre, subiect, text, acum)
+        if de == "octopus" and destinatari_mesaj(catre) == "andrei":
+            marca = SUBIECT_PENTRU_ANDREI.fullmatch(subiect.strip())
+            if marca:
+                rand = text.strip()
+                if len(rand.splitlines()) != 1:
+                    raise ValueError("Scrie pentru Andrei o singură instrucțiune, pe un rând.")
+                with lacat(self.stari / "decizii-panou.lock"):
+                    puncte = self.citeste_coordonare("decizii_panou")
+                    punct = next((p for p in puncte.values() if p["id"] == marca[1]), None)
+                    if punct is None:
+                        raise ValueError("Punctul nu mai apare la Detalii. Actualizează panoul și verifică din nou.")
+                    numar = self._adauga_cu_id(intrare)
+                    punct["mesaj"] = rand
+                    self.salveaza_coordonare("decizii_panou", puncte)
+                return {"titlu": intrare.split("\n", 1)[0][3:], "intrare": numar}
         return {"titlu": intrare.split("\n", 1)[0][3:], "intrare": self._adauga_cu_id(intrare)}
 
     def jurnal_pentru(self, pentru, de_la=None, limita=20):
@@ -7472,17 +7489,22 @@ class Dirijor:
             print(f"Raportul din copie a trecut în jurnal ({cate_intrari(len(noi))}).", flush=True)
 
     # --- Un singur Octopus (sarcina 318) ---------------------------------------------------------------
-    def octopus_activ(self, acum=None):
-        """Lacătul lui Octopus (Coada/stare/octopus.lock), dacă n-a expirat: {sesiune, client, de_la, ultima}."""
+    def ultima_activitate_octopus(self):
+        """Ultima sesiune Octopus, inclusiv după expirarea lacătului."""
         try:
             date = obiect((self.stari / OCTOPUS_LOCK).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
-        acum = time.time() if acum is None else acum
         if not isinstance(date, dict) or not isinstance(date.get("ultima"), (int, float)) \
-                or not isinstance(date.get("de_la"), (int, float)) or acum - date["ultima"] >= OCTOPUS_EXPIRA:
+                or not isinstance(date.get("de_la"), (int, float)):
             return None
         return date
+
+    def octopus_activ(self, acum=None):
+        """Lacătul lui Octopus, dacă n-a expirat."""
+        date = self.ultima_activitate_octopus()
+        acum = time.time() if acum is None else acum
+        return date if date and acum - date["ultima"] < OCTOPUS_EXPIRA else None
 
     def ia_octopus(self, sesiune, client=None, preia=False, acum=None, doar_daca_e_al_ei=False):
         """(True, lacătul) dacă sesiunea ține acum lacătul (luat, păstrat sau, cu `preia`, mutat la ea); altfel
@@ -8004,7 +8026,7 @@ class Dirijor:
         if not titlu:
             return ""
         titlu = titlu[0].upper() + titlu[1:]
-        return titlu if len(titlu) <= 70 else titlu[:70].rsplit(" ", 1)[0] + "…"
+        return titlu
 
     def titlu_din_git(self, nr):
         """Sarcina 132: numele unei sarcini al cărei fișier a plecat din coadă, din ultima lui versiune în Git
@@ -10010,14 +10032,14 @@ class Dirijor:
                            if "verificari_primite" in fisa else "")
                 randuri.append(f"  - `{fisa['id']}` {subiect}{sarcina}{progres} · {stare}{la}.")
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
-            return [f"- Predări ({ora_sursa()}) — situație indisponibilă."]
+            return [f"- Predări ({ora_sursa()}) — situație indisponibilă."], []
         if not ordine:
-            return [f"- Predări ({ora_sursa()}) — nicio fișă."]
+            return [f"- Predări ({ora_sursa()}) — nicio fișă."], []
         if len(ordine) > 3:
             randuri.append(f"  - Alte fișe — {len(ordine) - 3}.")
         numar = len(ordine)
         substantiv = "fișă" if numar == 1 else "fișe"
-        return [f"- Predări ({ora_sursa()}) — {numar} {substantiv}.", *randuri]
+        return [f"- Predări ({ora_sursa()}) — {numar} {substantiv}.", *randuri], ordine
 
     def stari_sarcini(self):
         if self.baza_atelier:
@@ -10099,7 +10121,7 @@ class Dirijor:
             st = stari.get(nr, {})
             fel = self.fel_oprita(st)
             if fel:
-                return f"Sarcina {nr} așteaptă o decizie", "Vezi «De făcut de tine» în panou.", None
+                return f"Sarcina {nr} așteaptă o decizie", "Vezi «Deciziile cozii» în panou.", None
         ramase = [nr for nr in numere if stari.get(nr, {}).get("faza") != "publicat"]
         agenti = {stari.get(nr, {}).get("lucrator") or self.sarcina(nr).lucrator for nr in ramase}
         limite = [(agent, pana) for agent, pana in sorted(self.limite().items())
@@ -10123,13 +10145,9 @@ class Dirijor:
                     self.salveaza_coordonare("repaus", {})
                 return None
             inceput = vechi.get("inceput", acum)
-            repro = {"inceput": inceput, "motiv": list(motiv), "anuntat": False}
-            if vechi.get("motiv") == repro["motiv"]:
-                repro["anuntat"] = vechi.get("anuntat", False)
+            repro = {"inceput": inceput, "motiv": list(motiv)}
             mesaj, actiune, buton = motiv
             anunt = {"motiv": mesaj, "actiune": actiune, "buton": buton} if acum - inceput >= REPAUS_COADA else None
-            if anunt and not repro["anuntat"]:
-                repro["anuntat"] = anunta("Cognito: coada așteaptă", f"{mesaj}. {actiune}")
             if repro != vechi:
                 self.salveaza_coordonare("repaus", repro)
             return anunt
@@ -10159,8 +10177,8 @@ class Dirijor:
 
     def urmareste_agentii_liberi(self, acum=None):
         """Sarcina 153: agenții liberi de cel puțin `minute` minute, cu cota peste prag în ambele ferestre.
-        Fiecare perioadă liberă se anunță o singură dată; perioada se termină când agentul primește de lucru.
-        Modelul local nu se anunță. [{agent, nume, de_la, cota}]."""
+        Perioada se termină când agentul primește de lucru. Modelul local nu apare în listă.
+        [{agent, nume, de_la, cota}]."""
         if not self.stari.is_dir():
             return []
         acum = time.time() if acum is None else acum
@@ -10175,7 +10193,7 @@ class Dirijor:
                     continue
                 v = vechi.get(agent) if isinstance(vechi.get(agent), dict) else {}
                 de_la = v.get("de_la") if isinstance(v.get("de_la"), (int, float)) else acum
-                intrare = nou[agent] = {"de_la": de_la, "anuntat": bool(v.get("anuntat"))}
+                nou[agent] = {"de_la": de_la}
                 if acum - de_la < praguri["minute"] * 60:
                     continue
                 if cote is None:
@@ -10184,10 +10202,6 @@ class Dirijor:
                 if not text:
                     continue
                 rezultat.append({"agent": agent, "nume": nume, "de_la": de_la, "cota": text})
-                if not intrare["anuntat"]:
-                    intrare["anuntat"] = anunta("Cognito: agent liber",
-                                                f"{nume} e liber de la {ora_scurta(de_la, acum)}, cu cotă: {text}. "
-                                                "Îi dai ceva de lucru?")
             if nou != vechi:
                 self.salveaza_coordonare("liberi", nou)
         return rezultat
@@ -10360,15 +10374,19 @@ class Dirijor:
                 probleme.append((nr, "are o dependență circulară („Depinde de” se întoarce la ea)"))
         return sorted(probleme, key=lambda x: cheie_nr(x[0]))
 
-    def de_decis(self, pueue=None):
-        """„De decis de Andrei”. `pueue`: starea Pueue citită acum (None dacă nu se știe: fără alarmă de coadă)."""
-        puncte = []
+    def de_decis(self, pueue=None, predari=()):
+        """Punctele de control ale cozii și instrucțiunile trimise lui Andrei."""
         decizii = []                          # pentru tablou.json: {fel, sarcina, text}
 
         def punct(fel, nr, text, **extra):
-            puncte.append(text)
             decizii.append({"fel": fel, "sarcina": nr, "titlu": self.titlu(nr) if nr else None,
                             "text": text.removeprefix("- "), **extra})
+        for fisa in predari:
+            if fisa["la"] == "andrei" and fisa["stare"] != "depasita":
+                subiect = " ".join(fisa["subiect"].split())
+                nr = (fisa.get("legatura") or {}).get("sarcina")
+                punct("predare", nr, f"„{subiect}” · fișa `{fisa['id']}`. {fisa['urmatorul_pas']}",
+                      predare=fisa["id"], subiect=subiect)
         importuri = self.importuri_pendinte()
         if importuri:
             cale = self.stari / "import_recuperare.json"
@@ -10380,7 +10398,7 @@ class Dirijor:
             if detalii.get("importuri") == importuri and isinstance(motiv, str) and isinstance(actiune, str):
                 punct("import_pendinte", None, f"- **{motiv.rstrip('.')}.** {actiune} "
                       "Lucrările care scriu în date așteaptă. Jurnalul importului: `Sistem/.copii/` "
-                      f"({', '.join(importuri)}).")
+                      f"({', '.join(importuri)}).", aplicatii_deschise=motiv == motiv_tyto(True))
             else:
                 punct("import_pendinte", None, "- **Import de date în curs sau întrerupt.** "
                       "Ține Tyto, Tyto nou și Cognito închise până când dispare acest mesaj. Veghea recuperează importul.")
@@ -10414,7 +10432,7 @@ class Dirijor:
         if not getattr(self, "pueue_refuzat", False):
             for liber in self.urmareste_agentii_liberi():
                 punct("agent_liber", None, f"- **{liber['nume']} e liber de la {ora_scurta(liber['de_la'])}, cu cotă "
-                      f"multă** ({liber['cota']}). Îi dai ceva din `Echipa/De_facut.md` sau rămâne liber? "
+                      f"multă** ({liber['cota']}). Octopus alege dacă îi dă ceva din `Echipa/De_facut.md`. "
                       "(regula „Agentul liber”)", **liber)
         acum = time.time()
         limite = self.limite()
@@ -10507,7 +10525,8 @@ class Dirijor:
             motiv = " ".join(str(st.get("motiv", "")).split()).rstrip(".")
             motiv = motiv if len(motiv) <= 160 else motiv[:160].rsplit(" ", 1)[0] + "…"
             if fel == "aproba":
-                punct(fel, nr, f"- `{self.eticheta(nr)}` așteaptă aprobarea: {st['motiv']}", motiv=st["motiv"])
+                punct(fel, nr, f"- `{self.eticheta(nr)}` așteaptă aprobarea: {st['motiv']}", motiv=st["motiv"],
+                      fel_aprobare=st["prag_pilot"].get("fel"))
             elif fel == "publicare_imposibila":
                 motiv = self.publicare_imposibila(st)
                 punct(fel, nr, f"- `{self.eticheta(nr)}`: publicarea copiei este imposibilă. {motiv} "
@@ -10553,7 +10572,7 @@ class Dirijor:
                 punct(fel, nr, f"- `{self.eticheta(nr)}` {motiv}. După control: `reia {nr}`.",
                       moarta=True, motiv=st["motiv"])
             elif fel == "reia" and (st.get("oprita_de_andrei") or {}).get("de_andrei"):
-                punct("reia", nr, f"- `{self.eticheta(nr)}` a fost oprită de tine înainte să apuce să lucreze. "
+                punct("reia", nr, f"- `{self.eticheta(nr)}` a fost oprită de Andrei înainte să apuce să lucreze. "
                       f"Se reia cu `COGNITO_ROOT=$HOME/Desktop/Medicina/Cognito python3 $HOME/Desktop/Medicina/Atelier/Echipa/dirijor.py reia {nr}`.", de_andrei=True)
             elif fel == "reia":
                 punct("reia", nr, f"- `{self.eticheta(nr)}` a eșuat fără scrieri ({motiv}). "
@@ -10569,17 +10588,77 @@ class Dirijor:
                       f"un nou apel al agentului) sau `inchide {nr} --motiv \"…\"`.")
             elif (st.get("oprita_de_andrei") or {}).get("de_andrei"):
                 # Sarcina 160: Andrei a oprit-o din panou sau din MCP cât lucra.
-                punct("oprita", nr, f"- `{self.eticheta(nr)}` a fost oprită de tine cât lucra și poate avea "
+                punct("oprita", nr, f"- `{self.eticheta(nr)}` a fost oprită de Andrei cât lucra și poate avea "
                       f"scrieri. După control: `reia {nr} --forteaza` (continuă de unde a rămas) sau "
                       f"`inchide {nr} --motiv \"…\"`.", de_andrei=True)
             else:
                 punct("oprita", nr, f"- `{self.eticheta(nr)}` e oprită și poate avea scrieri: {motiv}"
                       f"{'' if motiv.endswith('…') else '.'} "
                       f"După control: `reia {nr} --forteaza` sau `inchide {nr} --motiv \"…\"`.")
-        self.tablou("de_decis", decizii)
+        for d in decizii:
+            d["pentru_andrei"] = self.instructiune_andrei(d)
         if not getattr(self, "pueue_refuzat", False):
-            self.anunta_decizii(decizii)
-        return ["**De decis de Andrei:** nimic."] if not puncte else ["**De decis de Andrei:**", "", *puncte]
+            self.repartizeaza_deciziile(decizii, acum)
+        self.tablou("de_decis", decizii)
+        andrei = [d for d in decizii if d.get("pentru_andrei")]
+        instructiuni = list(dict.fromkeys(d["pentru_andrei"] for d in andrei))
+        self.tablou("de_facut_andrei", instructiuni)
+        if not getattr(self, "pueue_refuzat", False):
+            self.anunta_decizii(andrei)
+        octopus = [f"- {d['text']}" + (f" · Cod pentru trimitere: `{d['id_decizie']}`." if d.get("id_decizie") else "")
+                   for d in decizii if d.get("id_decizie") or not d.get("pentru_andrei")]
+
+        def sectiune(titlu, randuri):
+            return [f"**{titlu}**", "", *randuri] if randuri else [f"**{titlu}** — Nimic."]
+
+        return [*sectiune("De făcut de Andrei", [f"- {r}" for r in instructiuni]), "",
+                *sectiune("De decis de Octopus", octopus)]
+
+    @staticmethod
+    def instructiune_andrei(d):
+        fel = d["fel"]
+        if fel == "inchide_tyto":
+            return "Închide Tyto, Tyto nou și Cognito ca să se poată instala aplicația."
+        if fel == "tyto_scrie":
+            return "Închide Tyto, Tyto nou și Cognito ca să putem actualiza datele."
+        if fel == "import_pendinte" and d.get("aplicatii_deschise"):
+            return "Ține Tyto, Tyto nou și Cognito închise până terminăm actualizarea datelor."
+        if fel == "aproba" and d.get("fel_aprobare") == "calitate":
+            return ("Spune în chat dacă vrei să continuăm cu celelalte capitole, deși prea puține explicații "
+                    "au trecut verificarea.")
+        if fel == "predare":
+            return f"Spune în chat ce decizi despre „{d['subiect']}”."
+        if fel == "date":
+            return "Datele au picat verificarea. Spune în chat dacă vrei să le refacem din ultima salvare."
+        return None
+
+    def repartizeaza_deciziile(self, decizii, acum):
+        """Ține evidența punctelor cât sunt deschise și folosește ultima activitate a lui Octopus la escaladare."""
+        if not self.stari.is_dir():
+            return
+        with lacat(self.stari / "decizii-panou.lock"):
+            vechi = self.citeste_coordonare("decizii_panou")
+            ultima = (self.ultima_activitate_octopus() or {}).get("ultima", 0)
+            curente = {}
+            for d in decizii:
+                # O limită de cont se rezolvă la ora deja afișată, fără o decizie.
+                if d.get("pentru_andrei") or d["fel"] == "limita_model":
+                    continue
+                cheie = f"{d['fel']}:{d['sarcina'] or d.get('agent') or ''}"
+                punct = vechi.get(cheie) or {"id": secrets.token_hex(6), "de_la": acum}
+                curente[cheie] = punct
+                d["id_decizie"] = punct["id"]
+                if punct.get("mesaj"):
+                    d["pentru_andrei"] = punct["mesaj"]
+                elif acum - max(punct["de_la"], ultima) >= OCTOPUS_ASTEPTARE:
+                    if d["fel"] == "agent_liber":
+                        d["pentru_andrei"] = f"Întreabă în chat ce poate face {d['nume']} în continuare."
+                    elif d["fel"] != "repaus" or d.get("buton"):
+                        despre = (f"lucrarea „{d['titlu']}”" if d["titlu"] and d["titlu"] != d["sarcina"]
+                                  else "lucrările în așteptare")
+                        d["pentru_andrei"] = f"Cere în chat ajutor cu {despre}."
+            if curente != vechi:
+                self.salveaza_coordonare("decizii_panou", curente)
 
     @staticmethod
     def publicare_imposibila(st):
@@ -10636,12 +10715,10 @@ class Dirijor:
             vechi = set(self.citeste_coordonare("anuntate", []))
         except (OSError, ValueError, TypeError):
             vechi = set()
-        # Repausul și agentul liber își țin singure anunțul (o dată pe perioadă).
-        curente = {f"{d['fel']}:{d['sarcina'] or ''}": d for d in decizii
-                   if d["fel"] not in ("repaus", "coada_blocata", "agent_liber", "limita_model")}
+        curente = {d.get("id_decizie") or f"{d['fel']}:{d.get('predare') or d['sarcina'] or ''}": d for d in decizii}
         pastrate = set(curente) & vechi
         for cheie, d in curente.items():
-            if cheie not in vechi and anunta("Cognito: de făcut de tine", text_simplu(d["text"])):
+            if cheie not in vechi and anunta("Cognito: de făcut de tine", text_simplu(d["pentru_andrei"])):
                 pastrate.add(cheie)
         if pastrate != vechi:
             self.salveaza_coordonare("anuntate", sorted(pastrate))
@@ -10996,7 +11073,7 @@ class Dirijor:
         autori = impartire.furnizori_lucrari(rulari, acum)
         cote_tablou = {a["agent"]: a["cote"] for a in date.get("agenti", [])
                        if isinstance(a, dict) and a.get("agent") and isinstance(a.get("cote"), dict)}
-        for job in sorted(joburi, key=lambda j: (j["stare"] != "Running", j["id"])):
+        for job in sorted(joburi, key=lambda j: (j["stare"] != "Running", j["id"] or 0)):
             stare = job["stare"]
             if stare in ("Failed", "Killed", "Success", "DependencyFailed") or stare.startswith(("oprită", "Failed")):
                 continue
@@ -11284,7 +11361,7 @@ class Dirijor:
             oprit = self.lucrul_agentului(agent, lucru[0], pueue) if lucru and verificabil else None
             if lucru and not verificabil:
                 acum_face = f"Ultima sarcină observată: „{self.titlu(lucru[0])}”. Activitate neverificată."
-                stare_agent = {"stare": "neverificata", "sarcina": lucru[0]}
+                stare_agent = {"stare": "neverificata", "sarcina": lucru[0], "titlu": self.titlu(lucru[0])}
             elif oprit:
                 acum_face = f"oprit la „{self.titlu(lucru[0])}” (`{self.eticheta(lucru[0])}`): " + (
                     "procesul nu mai rulează" if oprit == "prabusit" else "coada e pe pauză")
@@ -11333,7 +11410,8 @@ class Dirijor:
                 acum_face += " · " + " · ".join(l["text"] for l in limite_modele)
             randuri.append(f"| {nume} | {acum_face} | {ultima} | {tokeni} | {cota} |")
             agenti.append({"agent": agent, "nume": nume, "acum": stare_agent,
-                           "ultima": {"sarcina": nr, "eticheta": self.eticheta(nr), "faza": faza, "la": sfarsit,
+                           "ultima": {"sarcina": nr, "eticheta": self.eticheta(nr), "titlu": self.titlu(nr),
+                                      "faza": faza, "la": sfarsit,
                                       "model": model_folosit(stari[nr]), "model_din": stari[nr].get("model_din"),
                                       "fel": stari[nr].get("fel")}
                            if terminate else None,
@@ -11396,6 +11474,10 @@ class Dirijor:
                 continue
             vizibile.append((ora, nr, st, r, rand))
         vizibile.sort(key=lambda x: (x[0], x[3] is not None and x[3].get("fel") == "capitol"), reverse=True)
+        azi = ora_locala(acum).date()
+        self.tablou("gata_azi", [rand for ora, _, st, r, rand in vizibile
+                                if ora and ora_locala(ora).date() == azi and not st.get("inchisa")
+                                and str(rand or "").strip() not in ("", "(fără rând pentru Andrei)")])
         date, randuri = [], ["", "**Ultimele lucrări, pe scurt**", ""]
         for ora, nr, st, r, rand in vizibile[:ULTIMELE]:
             capitol = bool(r and r.get("fel") == "capitol")
@@ -11537,6 +11619,14 @@ class Dirijor:
             randuri.append(f"- Alte lucrări care așteaptă — {len(asteptari) - 8}.")
         return randuri + [""]
 
+    def dependente_panou(self, nr):
+        try:
+            s = self.sarcina(nr)
+        except (OSError, ValueError):
+            return []
+        return [{"sarcina": dep, "titlu": self.titlu(dep)} for dep in s.depinde
+                if self.citeste_stare(dep).get("faza") != "publicat"]
+
     def rezumat(self, pueue=None):
         acum = ora_locala_fara_fus()
         date_pueue, ora_pueue, pueue_viu, eroare_pueue = pueue or self.citeste_pueue()
@@ -11603,7 +11693,8 @@ class Dirijor:
                 randuri.append(f"- Avertisment la `{s.fisier.stem}`: {avertisment}")
             if motiv:
                 randuri.append(f"- `{s.fisier.stem}`: {motiv}.")
-        randuri += self.rezumat_predari()
+        randuri_predari, predari = self.rezumat_predari()
+        randuri += randuri_predari
         randuri += ["", *self.tablou_agenti(date_pueue if pueue_viu else None,
                                             verificabil=not acces_pueue_refuzat(eroare_pueue))]
         try:
@@ -11674,6 +11765,10 @@ class Dirijor:
                     if nr not in active:
                         joburi.append({"id": None, "eticheta": a["eticheta"], "sarcina": nr,
                                        "titlu": self.titlu(nr), "stare": a["motiv"] or "în așteptare"})
+            for j in joburi:
+                if (NUMAR.fullmatch(j["sarcina"]) and j["stare"] not in ("Running", "Failed", "Killed", "DependencyFailed")
+                        and not j["stare"].startswith(("oprită", "Failed"))):
+                    j["dependente"] = self.dependente_panou(j["sarcina"])
             self.tablou("coada", {"stare": stare_coada, "automat": (self.stari / "automat").exists(),
                                   "veghe": veghe, "blocata": blocata, "verificata": pueue_viu,
                                   "sursa": ora_pueue, "joburi": joburi})
@@ -11697,7 +11792,7 @@ class Dirijor:
                     randuri.append("  - Ultimele sarcini din tablou: " + ", ".join(
                         str(j.get("titlu") or j.get("eticheta") or "?") for j in joburi[:4]
                     ) + ".")
-        randuri[:0] = ["# Stare Cognito", "", *self.de_decis(pueue=date_pueue if pueue_viu else None), ""]
+        randuri[:0] = ["# Stare Cognito", "", *self.de_decis(pueue=date_pueue if pueue_viu else None, predari=predari), ""]
         randuri += self.rezumat_asteptari(time.time())
         randuri += self.rezumat_alegeri()
         tsv = self.sursa_consum()
@@ -11733,7 +11828,7 @@ class Dirijor:
 
 # --- Panoul de control (sarcina 47) ------------------------------------------------------------
 # Fiecare acțiune a paginii e o comandă fixă a dirijorului; pagina nu poate rula nimic altceva.
-# `fel` = felurile de la „De făcut de tine” pe care se poate face acțiunea (None: oricând).
+# `fel` = felurile de la „Deciziile cozii” pe care se poate face acțiunea (None: oricând).
 ACTIUNI_PANOU = {
     "porneste": {"fel": None},
     "opreste": {"fel": None},
@@ -11781,6 +11876,7 @@ class Panou:
                                 if d["fel"] not in ("tyto_scrie", "inchide_tyto", "tyto_neverificat")]
             if self.tyto_neverificat:
                 date["de_decis"].append(self.tyto_neverificat)
+            date["de_facut_andrei"] = [d["pentru_andrei"] for d in date["de_decis"] if d.get("pentru_andrei")]
             varsta = self.d.vechime_tablou()
             date["vechime_secunde"] = max(0, round(varsta)) if varsta is not None else None
         if self.d.baza_atelier:
@@ -11937,13 +12033,6 @@ class CererePanou(BaseHTTPRequestHandler):
                 pagina = PAGINA_PANOU.read_text(encoding="utf-8")
             except OSError:
                 return self.raspunde(500, {"eroare": "Lipsește panou.html."})
-            # Extinde antetul paginii cu o valoare care se actualizează odată cu tabloul.
-            pagina = pagina.replace('<p class="sec mic" id="incercari" hidden></p>',
-                                    '<p class="sec mic" id="incercari" hidden></p>'
-                                    '<p class="sec mic" id="spatiu-stari"></p>', 1)
-            pagina = pagina.replace("  antet();",
-                                    '  antet();\n  document.getElementById("spatiu-stari").textContent = '
-                                    'date.spatiu_stari?.text || "";', 1)
             pagina = pagina.replace("__COD_PANOU__", panou.cod).replace("__NONCE__", nonce)
             return self.raspunde(200, pagina.encode("utf-8"), "text/html; charset=utf-8", nonce)
         if cale == "/date":

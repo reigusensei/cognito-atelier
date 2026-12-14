@@ -179,7 +179,7 @@ const context = vm.createContext({ assert, Node: Nod, document, tablou, fetch: a
   return raspuns;
 } });
 vm.runInContext(pagina.match(/<script nonce="__NONCE__">([\s\S]*?)<\/script>/)[1].split("\nincarca();")[0], context);
-vm.runInContext('date = tablou; deseneaza = () => document.getElementById("de-facut").replaceChildren(...deFacut()); deseneaza()', context);
+vm.runInContext('date = tablou; deseneaza = () => document.getElementById("de-facut").replaceChildren(...deciziileCozii()); deseneaza()', context);
 const trimite = (cerere, nod) => vm.runInContext("trimite(cerere, 'Se rulează…', punct)",
   Object.assign(context, { cerere, punct: nod }));
 const lista = document.getElementById("de-facut");

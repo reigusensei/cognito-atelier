@@ -79,7 +79,7 @@ spațiul ocupat de `Echipa/Coada/stare/` și ultima curățenie care a prelucrat
 
 Include configurările în planul mutării. Exemplele folosesc căile implicite de pe Mac-ul lui Andrei.
 Legătura directă permite `stare`, `sarcina` și `jurnal`. Puntea din Claude Desktop este legătura
-lui Octopus pentru acțiuni. Andrei are aceleași acțiuni în panou. `stare` arată ultima versiune
+lui Octopus pentru acțiuni. Acțiunile cozii sunt la **Detalii** în panou. `stare` arată ultima versiune
 salvată a tabloului și vechimea ei. Panoul și comanda `dirijor.py stare` actualizează tabloul.
 
 **Codex** — în `~/.codex/config.toml`, actualizează intrarea existentă din `mcp_servers`.
@@ -203,6 +203,18 @@ fără nicio acțiune. Panoul și `Stare.md` arată sesiunea activă. Tot lacăt
 `octopus` (sarcina 336): `jurnal_scrie` din puntea lui Octopus îl ia dacă e liber, iar unei alte sesiuni îi
 răspunde „Altă sesiune Octopus e activă” și nu scrie nimic, nici sub alt nume.
 
+### Panoul Cognito
+
+Pagina de pornire arată **Acum**, **Gata azi** și **De făcut de tine**. Timpul rămas apare în cuvinte,
+iar lucrările publicate azi apar prin rândurile pentru Andrei, de la cele mai noi. La **Detalii**, Octopus
+vede comenzile cozii, numărul și titlul lucrărilor și al dependențelor, cotele și statisticile.
+
+`Stare.md` are listele **De făcut de Andrei** și **De decis de Octopus**. Pentru a trimite un punct
+lui Andrei, Octopus folosește `jurnal_scrie` cu `catre: andrei`, subiectul `Pentru Andrei COD` (codul
+afișat la **Detalii**) și o singură instrucțiune în română. Un punct rămas deschis de cel puțin 24 de ore
+apare și la Andrei dacă Octopus n-a mai avut activitate în acest timp. Pentru butonul de copiere a unei
+comenzi, scrie mesajul în forma ``În Terminal: `comandă` ``. După actualizare, panoul trebuie repornit.
+
 ### Împărțirea și estimările
 
 O lucrare din coadă cu `Eligibili:` pornește singură la agentul ales de `impartire.py`, când estimarea
@@ -214,7 +226,7 @@ Alegerea și motivul apar în `Stare.md` și în panou. Dirijorul alege doar cu 
 și mai nou de 30 de minute.
 
 La fiecare pornire, dirijorul scrie o estimare în `Coada/stare/estimari.jsonl`; la final scrie
-rezultatul. Panoul arată durata rămasă, cota, ora de 0% în ritmul de acum, sfârșitul cozii și bara de
+rezultatul. La **Detalii**, panoul arată durata rămasă, cota, ora de 0% în ritmul de acum, sfârșitul cozii și bara de
 progres. Abaterea vine din ultimele 20 de estimări măsurate. Sub cinci exemple, apare ca interval.
 
 ### Publicarea lucrărilor și reluarea

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cognito · agenții</title>
+<title>Panoul Cognito</title>
 <style>
 @font-face { font-family: "Manrope"; font-weight: 400; src: url(/fonturi/manrope-latin-400-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+2000-206F, U+20AC, U+2122; }
 @font-face { font-family: "Manrope"; font-weight: 400; src: url(/fonturi/manrope-latin-ext-400-normal.woff2) format("woff2"); unicode-range: U+0100-02AF, U+0218-021B, U+1E00-1EFF; }
@@ -417,9 +417,11 @@ dialog pre {
 dialog .butoane { display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px; }
 
 #panou-pagini { display: flex; gap: 20px; margin: 20px 0 0; }
-#panou-pagini[hidden] { display: none; }
+[hidden] { display: none !important; }
 #panou-pagini a { color: inherit; text-underline-offset: 4px; }
 #panou-pagini a[aria-current="page"] { font-weight: 700; }
+#antet-andrei h1::before { content: none; }
+#vedere-andrei h2 { font-family: var(--sans); text-transform: none; letter-spacing: normal; }
 .statistici-tabel { overflow-x: auto; margin: 12px 0 22px; }
 .statistici-tabel table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .statistici-tabel th, .statistici-tabel td { text-align: left; padding: 8px 12px; }
@@ -437,11 +439,32 @@ dialog .butoane { display: flex; justify-content: flex-end; gap: 12px; margin-to
 </head>
 <body>
 <main>
+  <header id="antet-andrei">
+    <h1>Cognito</h1>
+    <p id="mesaj-andrei" class="sec mic" role="status" hidden></p>
+  </header>
+  <nav id="panou-pagini" aria-label="Pagini">
+    <a id="pagina-andrei" href="#" aria-current="page">Pentru Andrei</a>
+    <a id="pagina-coada" href="#detalii">Detalii</a>
+    <a id="pagina-statistici" href="#statistici" hidden>Statistici</a>
+  </nav>
+
+  <div id="vedere-andrei">
+    <h2>Acum</h2>
+    <ul id="acum-andrei" class="lucrari fisa"><li>Se încarcă…</li></ul>
+    <h2>Gata azi</h2>
+    <ul id="gata-azi" class="lucrari fisa"></ul>
+    <h2 class="sectiune-decizii">De făcut de tine</h2>
+    <ul id="de-facut-andrei" class="lucrari fisa"></ul>
+  </div>
+
+  <div id="vedere-coada" hidden>
   <header>
     <div>
       <h1>Cognito · agenții</h1>
       <p class="sec mic" id="actualizat">Se încarcă…</p>
       <p class="sec mic" id="incercari" hidden></p>
+      <p class="sec mic" id="spatiu-stari"></p>
     </div>
     <div class="coada-stare">
       <span id="stare-coada"></span>
@@ -449,13 +472,7 @@ dialog .butoane { display: flex; justify-content: flex-end; gap: 12px; margin-to
     </div>
   </header>
   <div id="mesaj" role="status" hidden></div>
-  <nav id="panou-pagini" aria-label="Pagini" hidden>
-    <a id="pagina-coada" href="#coada">Coada</a>
-    <a id="pagina-statistici" href="#statistici">Statistici</a>
-  </nav>
-
-  <div id="vedere-coada">
-  <h2 class="sectiune-decizii">De făcut de tine</h2>
+  <h2 class="sectiune-decizii">Deciziile cozii</h2>
   <div id="de-facut" class="lista"></div>
 
   <h2>Agenții</h2>
@@ -522,6 +539,64 @@ function ora(ts) {
 }
 function simplu(text) { return String(text || "").replace(/\*\*/g, "").replace(/`/g, ""); }
 function titlu(x) { return x.titlu || x.eticheta || x.sarcina || "?"; }
+function titluDetalii(x) {
+  const nr = String(x.sarcina || "");
+  const nume = titlu(x);
+  return /^[0-9]+[a-z]?$/.test(nr) && nume !== nr ? nr + " · " + nume : nume;
+}
+
+function cuvinteSimple(text) {
+  return simplu(text)
+    .replace(/\b(?:sarcin[\p{L}]*|lucrarea)\s+#?[0-9]+[a-z]?\b/giu, "lucrarea")
+    .replace(/(^|\s)#[0-9]+[a-z]?\b/gi, "$1").trim()
+    .replace(/(?<![\p{L}\p{N}])(?:token\p{L}*|estim\p{L}*|abater\p{L}*|commit\p{L}*|ramur\p{L}*|worktree\p{L}*|git|pp)(?![\p{L}\p{N}])/giu, cuvant => {
+      if (/^(token|pp)/i.test(cuvant)) return "consum";
+      if (/^estim/i.test(cuvant)) return "aproximare";
+      if (/^abater/i.test(cuvant)) return "diferență";
+      if (/^(ramur|worktree)/i.test(cuvant)) return "versiune de lucru";
+      return "istoricul schimbărilor";
+    });
+}
+
+function timpRamas(x) {
+  const minute = date.sfat?.lucrari?.[x.eticheta]?.estimari?.minute?.interval;
+  if (!minute?.length || !minute.every(Number.isFinite)) return "încă nu știm când termină";
+  const aproximare = (minute[0] + minute[minute.length - 1]) / 2;
+  if (aproximare <= 10) return "mai durează câteva minute";
+  return aproximare < 60 ? "mai durează sub o oră" : "mai durează peste o oră";
+}
+
+function vedereAndrei() {
+  const indisponibila = date.panou?.nota_stare || date.coada?.verificata === false;
+  const acum = indisponibila ? ["Nu putem vedea acum cine lucrează."] : (date.agenti || []).map(a => {
+    const x = a.acum || {};
+    if (x.stare === "neverificata") return "Nu putem vedea acum dacă " + a.nume + " lucrează.";
+    if (x.stare !== "lucreaza") return a.nume + " nu lucrează acum.";
+    const nume = x.titlu && x.titlu !== x.sarcina && x.titlu !== x.eticheta ? " la „" + cuvinteSimple(x.titlu) + "”" : "";
+    return a.nume + " lucrează" + nume + " și " + timpRamas(x) + ".";
+  });
+  const lista = (id, randuri, gol) => document.getElementById(id).replaceChildren(
+    ...(randuri.length ? randuri.map(r => el("li", {}, r)) : [el("li", { class: "gol" }, gol)]));
+  lista("acum-andrei", acum, "Nu lucrează nimeni acum.");
+  const gata = (date.gata_azi || []).map(r => cuvinteSimple(
+    String(r || "").replace(/(^|[.!?]\s+)Consum estimat .*? de tokeni, cotă rămasă .*? \([^)]*%\)\.\s*/giu, "$1")));
+  lista("gata-azi", gata.filter(Boolean), "Încă nu s-a publicat nimic nou azi.");
+  lista("de-facut-andrei", [...new Set(date.de_facut_andrei || [])].map(instructiuneAndrei), "Nu ai nimic de făcut acum.");
+}
+
+function instructiuneAndrei(rand) {
+  const comanda = /^În Terminal:\s*`([^`]+)`$/i.exec(rand)?.[1];
+  if (!comanda) return cuvinteSimple(rand);
+  const status = el("p", { role: "status", class: "sec" });
+  return el("div", {}, el("button", { type: "button", onclick: async () => {
+    try {
+      await navigator.clipboard.writeText(comanda);
+      status.textContent = "Comanda a fost copiată. Lipește-o în Terminal.";
+    } catch (e) {
+      status.textContent = "Copierea nu a mers. Găsești comanda la Detalii.";
+    }
+  } }, "Copiază comanda pentru Terminal"), status);
+}
 const formatNumar = new Intl.NumberFormat("ro-RO", { maximumFractionDigits: 2 });
 function numar(n) { return formatNumar.format(n); }
 function interval(valori, format = numar) { return valori.map(format).join("–"); }
@@ -564,7 +639,7 @@ const DECIZII = {
   repaus: d => ({ text: d.motiv + ". " + d.actiune,
     butoane: d.buton ? [["Repornește coada", d.buton, true]] : [] }),
   tyto_neverificat: d => ({ text: simplu(d.text) }),
-  inchide_tyto: d => ({ text: "Închide Tyto și Tyto nou, ca să se instaleze versiunea nouă după „" + titlu(d) + "”. Restul cozii merge mai departe." }),
+  inchide_tyto: d => ({ text: "Închide Tyto, Tyto nou și Cognito, ca să se instaleze versiunea nouă după „" + titlu(d) + "”. Restul cozii merge mai departe." }),
   reia: d => ({ text: d.de_andrei ? "Ai oprit „" + titlu(d) + "” înainte să apuce să lucreze. O poți relua."
                                : "„" + titlu(d) + "” s-a oprit fără să schimbe nimic. O poți relua.",
     butoane: [["Reia", "reia", true], ["Închide…", "inchide"]] }),
@@ -602,13 +677,13 @@ const DECIZII = {
     butoane: [["Închide…", "inchide"]] }),
   // Sarcina 153: un agent stă liber de cel puțin 5 minute și are cotă multă în ambele ferestre.
   agent_liber: d => ({ text: (d.nume || d.agent) + " e liber de la " + ora(d.de_la) + " și are cotă multă (" + d.cota
-    + "). Îi dai ceva de lucru din «De făcut» sau rămâne liber? Spune în chat." }),
+    + "). Octopus decide dacă îi dă de lucru." }),
   // Sarcina 160: rotirea jurnalului e doar la cerere.
   jurnal: d => ({ text: "Arhivarea jurnalului s-a oprit fără să termine. Uită-te la Detalii; după control o pornești din nou.",
     butoane: [["Arhivează jurnalul acum", "roteste_jurnalul", true]] }),
   jurnal_vechi: d => ({ text: "Cineva a scris într-un jurnal vechi, scos la arhivare; scrierea nu e încă înapoi în jurnal.",
     butoane: [["Arhivează jurnalul acum", "roteste_jurnalul", true]] }),
-  tyto_scrie: d => ({ text: "Închide Tyto și Tyto nou: „" + titlu(d) + "” scrie în date și așteaptă să le închizi. Restul cozii merge mai departe." }),
+  tyto_scrie: d => ({ text: "Închide Tyto, Tyto nou și Cognito: „" + titlu(d) + "” scrie în date și așteaptă să le închizi. Restul cozii merge mai departe." }),
 };
 const NUME_AGENT = { claude: "Claude", codex: "Codex", agy: "Antigravity", ollama: "Ollama" };
 function intervaleAtribuire(d) {
@@ -619,7 +694,7 @@ function intervaleAtribuire(d) {
   });
 }
 
-function deFacut() {
+function deciziileCozii() {
   const lista = date.de_decis || [];
   if (!lista.length) return [el("p", { class: "gol" }, "Nimic. Coada merge singură.")];
   return lista.map(d => {
@@ -632,7 +707,11 @@ function deFacut() {
       butoane.push(el("button", { type: "button", class: agent === d.propus ? "principal" : null,
         onclick: () => cere("confirma_agent", { ...d, agent }, raspuns) }, "Alege " + NUME_AGENT[agent]));
     }
-    const rezumat = d.fel === "atribuire" ? el("div", {}, el("p", {}, fel.text), intervaleAtribuire(d)) : el("p", {}, fel.text);
+    const rezumat = el("div", {},
+      d.sarcina ? el("p", { class: "cine" }, titluDetalii(d)) : null,
+      el("p", {}, fel.text), d.fel === "atribuire" ? intervaleAtribuire(d) : null,
+      d.id_decizie ? el("p", { class: "sec mic" }, "Pentru Octopus · cod pentru trimitere: " + d.id_decizie) : null,
+      d.pentru_andrei ? el("p", { class: "sec mic" }, "Pentru Andrei — " + d.pentru_andrei) : null);
     return el("div", { class: "fisa de-facut" },
       el("div", { class: "rand" }, rezumat, butoane.length ? el("div", { class: "butoane" }, butoane) : null),
       raspuns, el("details", {}, el("summary", {}, "Detalii"), el("p", {}, simplu(d.text))));
@@ -650,26 +729,26 @@ function alegere(x) {
 function acumAgent(a) {
   const x = a.acum || {};
   if (x.stare === "neverificata" || date.panou?.nota_stare)
-    return [el("p", { class: "acum" }, "Activitate neverificată")];
+    return [el("p", { class: "acum" }, "Activitate neverificată" + (x.sarcina ? " · " + titluDetalii(x) : ""))];
   if (x.stare === "lucreaza") {
     const model = alegere(x);
     const afisataInCoada = (date.coada?.joburi || []).some(j => j.eticheta === x.eticheta && j.stare === "Running");
-    return [el("p", { class: "acum" }, "Lucrează la „" + titlu(x) + "”"),
+    return [el("p", { class: "acum" }, "Lucrează la „" + titluDetalii(x) + "”"),
             el("p", { class: "sec mic" }, "de la " + ora(x.de_la) + (x.banda === "date" ? ", scrie în date" : "") + model),
             afisataInCoada ? null : sfatLucrare(x)];
   }
   if (x.stare === "oprit") {
-    return [el("p", { class: "acum" }, "Oprit la „" + titlu(x) + "”"),
+    return [el("p", { class: "acum" }, "Oprit la „" + titluDetalii(x) + "”"),
             el("p", { class: "sec mic" }, x.motiv === "pauza" ? "coada e pe pauză" : "procesul nu mai rulează")];
   }
   if (x.stare === "limita") return [el("p", { class: "acum" }, "A atins limita; reia la " + ora(x.pana_la))];
   const u = a.ultima;
   return [el("p", { class: "acum" }, "Liber"),
-          u ? el("p", { class: "sec mic" }, "Ultima: " + String(u.eticheta || u.sarcina).replace(/^[0-9]+[a-z]?-/, "").replace(/-/g, " ")
+          u ? el("p", { class: "sec mic" }, "Ultima: " + titluDetalii(u)
                  + " · " + (FAZE[u.faza] || u.faza) + " la " + ora(u.la) + alegere(u)) : null];
 }
 function cota(eticheta, f, p) {
-  if (!f) return el("div", { class: "cota" }, el("p", { class: "sec mic" }, eticheta + " · fără citire"));
+  if (!Number.isFinite(f?.ramas)) return el("div", { class: "cota" }, el("p", { class: "sec mic" }, eticheta + " · necunoscută"));
   const ramas = Math.round(f.ramas);
   const reset = p?.reset ?? f.reset;
   const stari = date.sfat?.stari_cota || {};
@@ -688,7 +767,7 @@ function cota(eticheta, f, p) {
   }
   if (p?.abatere?.n) note.push("cota pe lucrare: " + abatereText(p.abatere, "pp"));
   return el("div", { class: "cota" },
-    el("div", { class: "eticheta" }, el("span", { class: "nume" }, eticheta + " · rămas la citire"),
+    el("div", { class: "eticheta" }, el("span", { class: "nume" }, eticheta),
        el("span", { class: "sec" }, reset ? "reset " + ora(reset) : "reset necunoscut")),
     el("div", { class: "cota-rand" },
       el("div", { class: "bara", role: "img", "aria-label": eticheta + ": " + ramas + "% rămas" },
@@ -707,7 +786,7 @@ function agenti() {
     if (a.agent === "ollama") jos = el("p", { class: "lipsa" }, "Model local, fără cotă.");
     else if (c.sesiune || c.saptamana) jos = [el("div", { class: "cote" }, ferestre),
       el("p", { class: "sec mic cota-sursa" }, "din " + (c.sursa || "?") + (c.citita ? ", citită " + ora(c.citita) : ""))];
-    else jos = el("p", { class: "lipsa" }, "Cota nu se vede. " + (c.lipsa ? simplu(c.lipsa) + "." : "Sursa nu a răspuns."));
+    else jos = el("p", { class: "lipsa" }, "Cotă necunoscută." + (c.lipsa ? " " + simplu(c.lipsa) + "." : ""));
     return el("div", { class: "fisa agent" + clasaStare },
       el("h3", {}, el("span", { class: "led", "aria-hidden": "true" }), a.nume),
       acumAgent(a), (a.limite_modele || []).map(l => el("p", { class: "sec mic" }, l.text)), jos);
@@ -736,6 +815,13 @@ function octopus() {
 
 // --- Coada --------------------------------------------------------------------------------------
 const STARI_JOB = { Queued: "la rând", Paused: "așteaptă (coada e oprită)", Stashed: "pusă deoparte", Locked: "așteaptă" };
+function asteptareJob(j) {
+  const stare = STARI_JOB[j.stare] || j.stare;
+  const dependente = (j.dependente || []).map(titluDetalii);
+  return el("span", { class: "sec mic" }, dependente.length && (stare === "așteaptă" || /^(?:amânată: )?dependențe:/.test(stare))
+    ? "Așteaptă " + dependente.join(", ")
+    : stare + (dependente.length ? " · așteaptă " + dependente.join(", ") : ""));
+}
 function sfatLucrare(j) {
   const fisa = date.sfat?.lucrari?.[j.eticheta];
   if (!fisa) return null;
@@ -815,7 +901,7 @@ function coada() {
                                      && !String(j.stare).startsWith("oprită") && !String(j.stare).startsWith("Failed"));
   const rand = (j, dreapta, cuSfat = true) => {
     const raspuns = el("div", { class: "rand-actiune", role: "status", hidden: true });
-    return el("li", {}, el("div", {}, el("span", {}, titlu(j)), cuSfat ? sfatLucrare(j) : null),
+    return el("li", {}, el("div", {}, el("span", {}, titluDetalii(j)), cuSfat ? sfatLucrare(j) : null),
               dreapta(j, raspuns), raspuns);
   };
   // Sarcina 160: doar lucrarea asta se oprește; paza datelor și veghea nu au buton.
@@ -825,10 +911,10 @@ function coada() {
     elemente.length ? el("ul", {}, elemente) : el("p", { class: "gol" }, gol), nota);
   return [
     coloana("Rulează acum", ruleaza.map(j => rand(j, oprire)), "Nimic."),
-    coloana("Urmează", urmeaza.map(j => rand(j, () => el("span", { class: "sec mic" }, STARI_JOB[j.stare] || j.stare))), "Nimic la rând.",
+    coloana("Urmează", urmeaza.map(j => rand(j, asteptareJob)), "Nimic la rând.",
             sfarsitCoada()),
     coloana("Ciorne", (date.ciorne || []).map(c => rand(c, (c, raspuns) => c.alegere_agent
-      ? el("span", { class: "sec mic" }, "Alege agentul la «De făcut de tine»")
+      ? el("span", { class: "sec mic" }, "Alege agentul la «Deciziile cozii»")
       : el("button", { type: "button", onclick: () => cere("ciorna", c, raspuns) }, "Pornește"), false)),
             "Nicio ciornă."),
   ];
@@ -838,7 +924,7 @@ function lucrari() {
   const l = date.ultimele_lucrari || [];
   if (!l.length) return [el("li", { class: "gol" }, "Nimic publicat încă.")];
   return l.map(x => el("li", {},
-    el("p", { class: "cine" }, ora(x.la) + " · " + (x.nume_agent || x.agent) + " · " + titlu(x)),
+    el("p", { class: "cine" }, ora(x.la) + " · " + (x.nume_agent || x.agent) + " · " + titluDetalii(x)),
     el("p", {}, simplu(x.pentru_andrei)),
     ...(x.raport ? [el("p", { class: "sec mic" }, "Raportul: " + x.raport)] : [])));
 }
@@ -864,6 +950,7 @@ function antet() {
   document.getElementById("actualizat").textContent = nota || (act
     ? "Actualizat la " + act.toLocaleTimeString("ro-RO") + (vechi ? " — datele sunt mai vechi de 3 minute" : "")
     : "Starea nu a fost scrisă încă.");
+  document.getElementById("spatiu-stari").textContent = date.spatiu_stari?.text || "";
   // Sarcina 132: încercările lui Andrei, doar ca număr (fără ținte și fără culori).
   const inc = date.incercari, p = document.getElementById("incercari");
   p.hidden = !inc;
@@ -877,16 +964,7 @@ function tabelStatistici(antet, randuri) {
       el("th", { scope: "row" }, nume), ...date.map(x => el("td", {}, x)))))));
 }
 
-function statistici() {
-  const d = date?.statistici;
-  if (!d) return;
-  const activa = globalThis.location?.hash === "#statistici";
-  document.getElementById("panou-pagini").hidden = false;
-  document.getElementById("vedere-coada").hidden = activa;
-  document.getElementById("statistici").hidden = !activa;
-  document.getElementById("pagina-statistici").setAttribute("aria-current", activa ? "page" : "false");
-  document.getElementById("pagina-coada").setAttribute("aria-current", activa ? "false" : "page");
-  if (!activa) return;
+function statistici(d) {
   const format = x => x == null ? "—" : numar(x);
   const din = (n, total) => format(n) + " din " + format(total);
   const distributie = d => [format(d.mediana), format(d.p95), format(d.n)];
@@ -909,12 +987,29 @@ function statistici() {
       din(v.arbitraj, v.grile) + " grile trimise la arbitraj."));
 }
 
-globalThis.addEventListener?.("hashchange", statistici);
+function pagina() {
+  const hash = globalThis.location?.hash;
+  const statisticiActive = hash === "#statistici" && !!date?.statistici;
+  const detalii = hash === "#detalii" || hash === "#coada" || hash === "#statistici";
+  document.getElementById("antet-andrei").hidden = detalii;
+  document.getElementById("vedere-andrei").hidden = detalii;
+  document.getElementById("vedere-coada").hidden = !detalii || statisticiActive;
+  document.getElementById("statistici").hidden = !statisticiActive;
+  document.getElementById("pagina-statistici").hidden = !detalii || !date?.statistici;
+  document.getElementById("pagina-andrei").setAttribute("aria-current", detalii ? "false" : "page");
+  document.getElementById("pagina-coada").setAttribute("aria-current", detalii && !statisticiActive ? "page" : "false");
+  document.getElementById("pagina-statistici").setAttribute("aria-current", statisticiActive ? "page" : "false");
+  if (statisticiActive) statistici(date.statistici);
+}
+
+globalThis.addEventListener?.("hashchange", pagina);
+pagina();
 
 function deseneaza() {
+  pagina();
+  vedereAndrei();
   antet();
-  statistici();
-  document.getElementById("de-facut").replaceChildren(...deFacut());
+  document.getElementById("de-facut").replaceChildren(...deciziileCozii());
   document.getElementById("agenti").replaceChildren(...agenti());
   rtk();
   octopus();
@@ -940,10 +1035,14 @@ async function incarca() {
     const tablou = await r.json();
     if (ocupat || revizie !== revizieActiune) return;
     date = tablou;
+    document.getElementById("mesaj-andrei").hidden = true;
     document.getElementById("mesaj").hidden = true;
     document.getElementById("mesaj-jurnal").hidden = true;
     deseneaza();
   } catch (e) {
+    const mesaj = document.getElementById("mesaj-andrei");
+    mesaj.textContent = "Panoul nu se poate actualiza acum.";
+    mesaj.hidden = false;
     document.getElementById("actualizat").textContent = "Panoul nu răspunde: dirijorul e oprit sau se repornește.";
   }
 }
@@ -972,7 +1071,7 @@ const INTREBARI = {
   aproba: d => ["Aprobi pragul pentru „" + titlu(d) + "”?", d.motiv + " Scrie pe scurt de ce:"],
   inchide: d => ["Închizi „" + titlu(d) + "”?", "Nu se mai lucrează la ea. Scrie pe scurt de ce:"],
   opreste_lucrarea: j => ["Oprești „" + titlu(j) + "”?", "Se oprește doar lucrarea asta, iar agentul ei se eliberează; restul cozii merge mai departe. "
-    + "Ajunge la «De făcut de tine»: dacă apucase să lucreze, te uiți întâi în jurnal, apoi o reiei sau o închizi."],
+    + "Octopus găsește punctul la «Deciziile cozii» și verifică jurnalul înainte de reluare sau închidere."],
 };
 function cere(actiune, obiect, raspuns) {
   if (ocupat) return;
