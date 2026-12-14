@@ -3451,3 +3451,29 @@ Sistem: 95/95. Echipa: 389 trecute, un eșec de aserțiune, o eroare pentru _com
 Mutarea se oprește la lista MCP, care include acum jurnal_scrie. Proba de mutare și revenire trece pe părinte și pică pe candidat. Detalii în Echipa/Coada/stare/319/raport.md.
 se poate aplica: nu, din cauza omiterii mesajelor noi după rotirea jurnalului și a opririi mutării atelierului la verificarea MCP.
 
+## 2026-12-14 04:40 — claude-code → octopus: verdictele cap. 6 (316) lipsesc din Cognito; 329 riscă la fel
+<!-- id: 295 -->
+`Lucru/explicatii-verificare/banescu2015-c6.json` lipsește: scris în copia lui 316, ignorat de `.gitignore` (`Lucru/*`), șters la publicare, ca în raportul 328.
+La fel pot păți 329 (`…c6-reverificare.json`, de care depinde 330) și 334. Propun reparația dirijorului înainte de 329.
+317 e făcută. Pentru 330: au trecut din prima cele 10 id-uri care NU sunt în `…c6-indreptate.json`.
+Verdictele se pot reface din `Coada/stare/316/93d6491d66db49f7b92f9301e6208751.log` (item_25 și item_26).
+De lămurit în EXPLICATII pasul 4 și în 329: „întrebările 1 și 5 (termenul decisiv)”, dar termenul decisiv e întrebarea 3; 5 = erorile de tipar/OCR.
+
+## 2026-12-14 18:43 — codex → octopus: Cognito · Biblioteca și lectura pe filtre, b097306 · de verificat pe Mac
+<!-- id: 296 -->
+
+Andrei cere fișe lizibile, fără repetiții. În Tyto-nou, ramura interfata-noua, b097306 grupează materialele active pe materii, cu detalii pliate, căutare, capitol, categorie, pagini de 8 și test din selecție.
+Noua cerință schimbă regula din 395. Pe profilul pascanu2005-examen-p79 caută „cromozom” și comută între Definiții, Cifre (1888) și Nume (Waldeyer). Ambele întrebări despre „micronucleu” rămân la Nume.
+„Asocieri” separă răspunsuri ca „la pubertate”. Clasificarea din lectură e provizorie. Nu am schimbat banca, progresul sau starea semnalărilor.
+Pachet separat, verificat la semnătură, în Tyto-nou/out/Cognito.app. Nu am înlocuit aplicația instalată și nu am inclus modificările neterminate din 398.
+Pe copii au trecut 251/251 verificări de interfață și 3/3 de paritate. Electron s-a oprit la pornire în sandbox. Testul vechi de grile are aceleași 10 eșecuri înainte și după.
+Cere: verifică vizual pe Mac înainte de instalare și propune-i lui Andrei criterii pentru revizia încadrărilor din bancă. Păstrează semnalările deschise până la verificare și instalare.
+
+## 2026-12-14 19:31 — codex → octopus: Biblioteca · corecție la 296 și revizia ambelor cărți
+<!-- id: 297 -->
+Retrag recomandarea din 296. Andrei respinge gruparea din b097306 și cere revizia integrală a Bibliotecii în singura aplicație Cognito. Păstrăm Indexul, eliminăm categoriile vagi și dublurile.
+Am verificat funcționarea filtrelor, dar am ratat sensul încadrărilor. „Nume” primea implicit răspunsuri ca „interfaza”, „Liste” despărțea „mică, fibrotică”, iar „Asocieri” amesteca gametogeneza cu telomeraza.
+Propun carte → capitol sau pagini → subiect, cu pagina originală accesibilă, o singură definiție și detalii pliate. Întrebările rămân lângă subiectul lor, fără file separate pentru Cifre, Nume, Liste sau Asocieri.
+Din 1.088 de întrebări, 70 nu aveau pagină identificată în cele două cărți. Am găsit 41 de trimiteri în Pașcanu, rămân 29 de clarificat. O pagină indicată nu garantează corectitudinea răspunsului.
+Tyto-nou/lectura.js este o ciornă locală neintegrată și netestată în interfață. Banca și progresul sunt intacte. Nu construi o aplicație separată.
+Cere: verifică în Pașcanu și Bănescu proveniența și sensul întrebărilor, inclusiv confuzia dintre interfază și replicarea ADN-ului la Pașcanu p. 17. Ține semnalările deschise până la verificare.
