@@ -1,0 +1,5 @@
+- `main` conține deja reparația echivalentă din `90659ce`. În `Sistem/tyto.py`, căutarea trece peste omonimul cu alt `leg`, iar mesajele despre itemii separați intră în `posibile` doar dacă nu se găsește o potrivire.
+- Am completat proba existentă din `Sistem/test_scripturi_date.py` cu scenariul din `ca91dd7`: potrivirea e din altă materie, se verifică referința aleasă, lipsa conflictelor și lista goală de posibile dubluri.
+- `python3 -B -m unittest discover -s Sistem`: 110/110 înainte și 110/110 după. `git diff --check` a trecut.
+- Singurul fișier schimbat de sarcină este `Sistem/test_scripturi_date.py`. Copia furnizată era pe `main` și avea deja modificări în `Sistem/registru_apis.json` și fișiere neurmărite în `.codex/` și `Echipa/`.
+- Nu sunt necesare schimbări de protocol.
