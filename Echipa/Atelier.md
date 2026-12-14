@@ -225,6 +225,84 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s Sistem -v
 
 Pentru proba nativă pe copie folosește o coadă de test, agenți simulați în `PATH`, `COGNITO_PANOU_PORT` pe un port liber și `--punte` pe o cale de probă scurtă. Verifică panoul, o ciornă, un rezultat vechi și citirea MCP, publică o lucrare în atelier și repetă verificarea după revenire.
 
+## Mutarea folderului Medicina
+
+Proba pe copie se rulează din Atelier cu `PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -m unittest Echipa.test_muta_medicina -v`.
+Proba nativă folosește un daemon și un port alese pentru copia temporară, cu agenți simulați.
+
+Andrei și Octopus fac mutarea din Terminal, după verificarea 340. Încheiați lucrările, importurile și
+instalările, apoi opriți coada. Închideți Tyto, Tyto nou, Claude Desktop și clienții care țin deschise
+dosarele ori scriu configurările. Rulați comenzile din directorul personal. Destinația trebuie să fie
+liberă și pe același volum.
+
+```sh
+cd "$HOME"
+medicina_veche="$HOME/Desktop"/Medicina
+medicina_noua="$HOME/Medicina"
+echipa_veche="$medicina_veche/Atelier/Echipa"
+echipa_noua="$medicina_noua/Atelier/Echipa"
+COGNITO_ROOT="$medicina_veche/Cognito" /usr/bin/python3 -B "$echipa_veche/dirijor.py" opreste
+inventar_medicina="$(mktemp -t cognito-mutare)"
+/usr/bin/python3 -B "$echipa_veche/muta_medicina.py" inventar --destinatie "$medicina_noua" > "$inventar_medicina"
+open -t "$inventar_medicina"
+/usr/bin/python3 -B "$echipa_veche/muta_medicina.py" muta --destinatie "$medicina_noua" --proba
+/usr/bin/python3 -B "$echipa_veche/muta_medicina.py" muta --destinatie "$medicina_noua"
+```
+
+Verificați inventarul înainte de ultima comandă, inclusiv lista „de verificat pe Mac”. Proba afișează
+joburile neîncepute fără să le scoată. Mutarea salvează inventarul, planul și copiile private
+`.inainte-de-mutare` în `Cognito/.git/cognito-mutare/`, scoate acele joburi din Pueue, repară legăturile
+Git, reîncarcă agentul launchd instalat și pornește veghea și panoul cu `porneste --fara-planificare`.
+Istoricul Pueue și rezultatele publicate rămân disponibile. Dacă agentul lipsește, pornește veghea
+detașată și scrie în `Atelier/Echipa/Coada/stare/mutare-veghe.log`.
+
+Alegeți numărul unei ciorne, numărul unei lucrări publicate înainte de mutare și o lucrare nouă de
+probă. Octopus pune lucrarea în coadă cu `Doar citire: da`, fără dependențe și fără scrieri în date sau în
+depozite. Introduceți numerele când le cere Terminalul. Așteptați publicarea în panou înainte de
+ultima comandă.
+
+```sh
+printf 'Ciornă existentă: '; read -r ciorna_medicina
+printf 'Rezultat vechi: '; read -r rezultat_medicina
+/usr/bin/python3 -B "$echipa_noua/muta_medicina.py" verifica --ciorna "$ciorna_medicina" --rezultat "$rezultat_medicina"
+printf 'Lucrare nouă doar pentru citire: '; read -r proba_medicina
+export COGNITO_ROOT="$medicina_noua/Cognito"
+/usr/bin/python3 -B "$echipa_noua/dirijor.py" adauga "$proba_medicina"
+open http://127.0.0.1:8747/
+/usr/bin/python3 -B "$echipa_noua/muta_medicina.py" verifica --ciorna "$ciorna_medicina" --rezultat "$rezultat_medicina" --publicata "$proba_medicina"
+```
+
+Legați din nou folderul Cognito din noul loc în Claude Desktop, în proiectul Cognito din claude.ai și
+în aplicația ChatGPT. În Claude Desktop verificați și citirea `stare` prin puntea afișată în
+`panou.log`. Verificați înregistrarea MCP în profilul agy folosit cu `agy mcp list`. Redeschideți
+aplicațiile și alegeți noul folder Cognito în Tyto și în Tyto nou, fiecare păstrând propria alegere.
+Reluați apoi planificarea obișnuită. Dirijorul va pune din nou la rând lucrările eligibile din Coada.
+
+```sh
+COGNITO_ROOT="$medicina_noua/Cognito" /usr/bin/python3 -B "$echipa_noua/dirijor.py" porneste
+```
+
+După o întrerupere, reluați aceeași comandă din dosarul în care se găsește scriptul. Pentru revenire
+după repornirea planificării, încheiați lucrările, opriți din nou coada și închideți aplicațiile și
+clienții. Dacă mutarea a fost întreruptă înainte de repornire, puteți trece direct la `revino`.
+
+```sh
+cd "$HOME"
+medicina_veche="$HOME/Desktop"/Medicina
+medicina_noua="$HOME/Medicina"
+medicina_curenta="$medicina_veche"
+if [ -d "$medicina_noua" ]; then medicina_curenta="$medicina_noua"; fi
+# Doar dacă ați repornit planificarea:
+# COGNITO_ROOT="$medicina_curenta/Cognito" /usr/bin/python3 -B "$medicina_curenta/Atelier/Echipa/dirijor.py" opreste
+/usr/bin/python3 -B "$medicina_curenta/Atelier/Echipa/muta_medicina.py" revino --destinatie "$medicina_noua"
+```
+
+Revenirea restaurează configurațiile din copiile private. Păstrează eventualele versiuni ulterioare
+ale configurărilor externe în fișiere `.dupa-mutare` și rezultatele publicate între timp în coadă.
+Editările apărute între timp în fișierele inventariate din depozite se reconciliază înainte de
+revenire. Repetați proba de citire și legarea manuală la vechiul loc, apoi reluați planificarea cu
+`dirijor.py porneste` de la vechea cale.
+
 ## Baza de coordonare a atelierului
 
 `COGNITO_ATELIER_DB=1` selectează `Echipa/Coada/stare/atelier.db`. Modul se oprește cu eroare dacă
