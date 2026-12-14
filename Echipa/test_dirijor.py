@@ -2466,6 +2466,118 @@ else:
         jurnal = self.dosar / "construiri"
         return jurnal.read_text().split() if jurnal.exists() else []
 
+    def jurnale_semnalari(self):
+        sistem = self.dosar / "Sistem"
+        sistem.mkdir(exist_ok=True)
+        semnalari, idei = (sistem / n for n in dirijor.JURNALE_SEMNALARI)
+        semnalari.write_text('{"id":"12345678-unu","text":"Inițial","la":"2026-12-01T10:00:00Z"}\n'
+                             '{"id":"12345678-unu","text":"Completare"}\n'
+                             '{"id":"altele-raman"}\n'
+                             'linie nevalidă\r\n', encoding="utf-8")
+        idei.write_text('{"id":"abcdefgh-doi","text":"Idee"}', encoding="utf-8")
+        return sistem, semnalari, idei
+
+    def test_rezolva_valideaza_iduri_si_prefixe_inainte_sa_porneasca(self):
+        _, _, idei = self.jurnale_semnalari()
+        self.sarcina(extra="Rezolvă: 12345678, abcdefgh-doi\n")
+        self.assertEqual(self.d.sarcina("1").rezolva,
+                         {"12345678": "12345678-unu", "abcdefgh-doi": "abcdefgh-doi"})
+        with idei.open("a", encoding="utf-8") as f:
+            f.write('\n{"id":"12345678-trei"}\n')
+        for id_, motiv in (("necunoscut", "necunoscut"), ("12345678", "ambiguu")):
+            with self.subTest(id=id_):
+                self.sarcina(extra=f"Rezolvă: {id_}\n")
+                with self.assertRaisesRegex(ValueError, f"Rezolvă: ID {motiv}"):
+                    self.d.ruleaza("1")
+        self.assertFalse((self.dosar / "apeluri").exists())
+
+    def scripturi_rezolvari(self):
+        for nume in ("tyto.py", "apis.py"):
+            if not (SISTEM / nume).is_file():
+                self.skipTest(FARA_SISTEM)
+            shutil.copyfile(SISTEM / nume, self.dosar / "Sistem" / nume)
+
+    def test_rezolva_dupa_instalare_scrie_istoricul_si_numarul(self):
+        sistem, semnalari, idei = self.jurnale_semnalari()
+        self.scripturi_rezolvari()
+        istoric = sistem / dirijor.ISTORIC_SEMNALARI
+        self.scripturi_construire(cod_tyto_nou=3)
+        with (self.dosar / ".git/info/exclude").open("a") as f:
+            f.write("Applications/\nout/\nconstruiri\nconstruiri-argumente\n")
+        dirijor.git_depozit(self.dosar, "add", "Sistem")
+        dirijor.git_depozit(self.dosar, "commit", "-qm", "Jurnale de probă")
+        self.sarcina("1", "codex", extra="Construiește: cognito\nRezolvă: 12345678, abcdefgh-doi\n")
+        with patch("dirijor.tyto_deschis", return_value=False):
+            self.assertEqual(self.d.ruleaza("1"), 1)
+            self.assertFalse(istoric.exists())
+            self.assertIn("Inițial", semnalari.read_text())
+            self.assertIn("abcdefgh-doi", idei.read_text())
+            self.scripturi_construire()
+            with patch.object(self.d, "adauga"):
+                self.d.reia("1")
+            self.assertEqual(self.d.ruleaza("1"), 0)
+        self.assertEqual(semnalari.read_bytes(), '{"id":"altele-raman"}\nlinie nevalidă\r\n'.encode())
+        self.assertEqual(idei.read_bytes(), b"")
+        randuri = [json.loads(linie) for linie in istoric.read_text().splitlines()]
+        self.assertEqual([r["text"] for r in randuri], ["Inițial", "Completare", "Idee"])
+        self.assertEqual([r["rezolvata_de"] for r in randuri], [1, 1, 1])
+        self.assertEqual(randuri[0]["semnalata_la"], "2026-12-01T10:00:00Z")
+        datetime.fromisoformat(randuri[0]["la"])
+        nota = "2 semnalări rezolvate au ieșit din listă la instalare."
+        self.assertIn(nota, self.d.cale_raport("1").read_text())
+        self.assertIn(nota, self.d.rapoarte()[0]["pentru_andrei"])
+        self.assertEqual(self.d.sarcina("1").rezolva["12345678"], "12345678-unu")
+
+    def test_rezolva_fara_construire_asteapta_instalarea_urmatoare(self):
+        sistem, semnalari, _ = self.jurnale_semnalari()
+        self.scripturi_rezolvari()
+        self.scripturi_construire()
+        istoric = sistem / dirijor.ISTORIC_SEMNALARI
+        self.sarcina("1", "claude", extra="Rezolvă: 12345678\n")
+        self.sarcina("2", "claude", dupa="1", extra="Construiește: cognito\n")
+        self.assertEqual(self.d.ruleaza("1"), 0)
+        self.assertFalse(istoric.exists())
+        self.assertIn("12345678-unu", semnalari.read_text())
+        with patch("dirijor.tyto_deschis", return_value=False):
+            self.assertEqual(self.d.ruleaza("2"), 0)
+        self.assertNotIn("12345678-unu", semnalari.read_text())
+        randuri = [json.loads(linie) for linie in istoric.read_text().splitlines()]
+        self.assertEqual([(r["rezolvata_de"], r["instalata_de"]) for r in randuri], [(1, 2), (1, 2)])
+        self.assertIn("O semnalare rezolvată a ieșit", self.d.citeste_stare("2")["pentru_andrei"])
+        self.assertEqual(self.d.rezolvari_pentru_instalare(self.d.sarcina("2")), {})
+
+    def test_rezolva_reluarea_dupa_arhivare_nu_dubleaza_istoricul(self):
+        sistem, semnalari, idei = self.jurnale_semnalari()
+        self.scripturi_rezolvari()
+        istoric = sistem / dirijor.ISTORIC_SEMNALARI
+        incarca = dirijor.runpy.run_path
+
+        def simuleaza_intreruperea(cale):
+            modul = incarca(cale)
+            if Path(cale).name == "apis.py":
+                scrie_atomic = modul["scrie_atomic"]
+
+                def scrie(tinta, text):
+                    self.assertTrue((sistem / "lexic.json.lock").is_file())
+                    if tinta == idei:
+                        raise OSError("Arhivare întreruptă")
+                    scrie_atomic(tinta, text)
+
+                modul["scrie_atomic"] = scrie
+            return modul
+
+        cereri = {"12345678-unu": 1, "abcdefgh-doi": 1}
+        with patch("dirijor.runpy.run_path", side_effect=simuleaza_intreruperea):
+            with self.assertRaisesRegex(OSError, "Arhivare întreruptă"):
+                dirijor.arhiveaza_semnalari(self.dosar, 2, cereri)
+        inainte = istoric.read_bytes()
+        self.assertNotIn("12345678-unu", semnalari.read_text())
+        self.assertIn("abcdefgh-doi", idei.read_text())
+        self.assertEqual(dirijor.arhiveaza_semnalari(self.dosar, 2, cereri), 2)
+        self.assertEqual(istoric.read_bytes(), inainte)
+        self.assertEqual(idei.read_bytes(), b"")
+        self.assertFalse((sistem / "lexic.json.lock").exists())
+
     def test_construiește_dupa_facut_cu_scriptul_dirijorului(self):
         self.scripturi_construire()
         os.environ["COGNITO_PROBA"] = "andrei"

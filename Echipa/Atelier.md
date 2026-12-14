@@ -6,6 +6,8 @@ Claude, Codex și agy primesc drept de lucru în atelier. Rapoartele se scriu î
 
 Aplicații: Tyto, construită de `Aplicatia/construieste.sh`, și Cognito (fost Tyto nou), construită de `../Tyto-nou/construieste-nou.sh` (antetul `Construiește: tyto-nou` sau `cognito`).
 
+`Rezolvă: id1, id2` acceptă ID-uri întregi sau prefixe unice de 8 caractere din semnalări și idei. După instalarea reușită, ori la prima instalare reușită după publicare când lipsește `Construiește:`, dirijorul le mută în `Sistem/semnalari-rezolvate.jsonl` și trece numărul în raportul instalării și în rândul pentru Andrei.
+
 ## Import pe copii
 
 Pune `Scrie în Sistem: da` și `Date separate: cognito.db, lexic.json, registru_apis.json, date.json` în antet. Enumeră numai fișierele folosite și include registrul Apis când comanda îl citește pentru verificare. Pentru exclusiv SQLite, merge și `Bază separată: da`. Agentul folosește interpretorul indicat și lansează scripturile de date cu `--dosar .`.

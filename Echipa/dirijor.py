@@ -6,7 +6,7 @@ from collections import Counter
 from contextlib import ExitStack, closing, contextmanager, nullcontext
 import csv
 import ctypes
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 import difflib
 import errno
@@ -19,6 +19,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import secrets
 import select
 import shlex
@@ -254,6 +255,9 @@ RAMURA_PRINCIPALA = "main"                           # unde trebuie să fie munc
 # Construirea și instalarea aplicațiilor le face dirijorul, în afara sandboxului (sarcina 46): „Construiește: …” în
 # antet. Scripturile se pot înlocui în probe cu variabilele de mediu din a treia coloană (fără instalări reale).
 CAMP_CONSTRUIRE = "Construiește"
+CAMP_REZOLVA = "Rezolvă"
+JURNALE_SEMNALARI = ("semnalari.jsonl", "idei.jsonl")
+ISTORIC_SEMNALARI = "semnalari-rezolvate.jsonl"
 # Sarcina 343: aplicația din ../Tyto-nou se numește „Cognito” (lucrarea 341); cheia „tyto-nou” rămâne, „cognito” e
 # sinonimul ei în antet (după cheia „tyto-nou”, ca s-o găsească întâi campuri_construire).
 CONSTRUIRI = {"tyto": ("tyto",), "tyto-nou": ("tyto-nou",), "cognito": ("tyto-nou",), "ambele": ("tyto", "tyto-nou")}
@@ -796,6 +800,58 @@ def scrie(cale, continut):
         os.fsync(f.fileno())
     # Păstrează fișierele existente în caz de întrerupere în timpul scrierii.
     temporar.replace(cale)
+
+
+def randuri_semnalari(cale):
+    """Păstrează și liniile fără JSON valid, ca rescrierea să le lase la locul lor."""
+    try:
+        with cale.open(encoding="utf-8", newline="") as intrare:
+            return [(linie, obiect(linie)) for linie in intrare]
+    except FileNotFoundError:
+        return []
+
+
+def arhiveaza_semnalari(radacina, instalare, cereri):
+    sistem = radacina / "Sistem"
+    # Tyto și scripturile din Sistem folosesc același lexic.json.lock, cu recuperarea lacătelor părăsite.
+    lacat_lexic = runpy.run_path(str(sistem / "tyto.py"))["lacat_lexic"]
+    scrie_atomic = runpy.run_path(str(sistem / "apis.py"))["scrie_atomic"]
+    try:
+        with lacat_lexic(radacina, reinnoieste=True):
+            istoric = sistem / ISTORIC_SEMNALARI
+            vechi = randuri_semnalari(istoric)
+            arhivate = {(r["jurnal"], r["id"]) for _, r in vechi
+                        if r.get("jurnal") in JURNALE_SEMNALARI and isinstance(r.get("id"), str)}
+            numarate = {r["id"] for _, r in vechi
+                        if r.get("instalata_de") == instalare and isinstance(r.get("id"), str)}
+            la = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            noi, rescrieri = [], {}
+            for nume in JURNALE_SEMNALARI:
+                cale = sistem / nume
+                ramase, scos = [], False
+                for linie, rand in randuri_semnalari(cale):
+                    id_ = rand.get("id")
+                    if not isinstance(id_, str) or id_ not in cereri:
+                        ramase.append(linie)
+                        continue
+                    scos = True
+                    if (nume, id_) not in arhivate:
+                        noi.append(json.dumps({**rand, "semnalata_la": rand.get("la"), "la": la, "jurnal": nume,
+                                               "rezolvata_de": cereri[id_], "instalata_de": instalare},
+                                              ensure_ascii=False) + "\n")
+                        numarate.add(id_)
+                if scos:
+                    rescrieri[cale] = "".join(ramase)
+            # Istoricul se scrie primul. Dacă o rescriere cade, reluarea găsește deja toate rândurile arhivate.
+            if noi:
+                text = "".join(linie for linie, _ in vechi)
+                separator = "\n" if text and not text.endswith("\n") else ""
+                scrie_atomic(istoric, text + separator + "".join(noi))
+            for cale, text in rescrieri.items():
+                scrie_atomic(cale, text)
+            return len(numarate)
+    except SystemExit as e:
+        raise RuntimeError(str(e)) from e
 
 
 def recupereaza_jurnalul(log, cale):
@@ -1748,6 +1804,7 @@ class Sarcina:
     verifica: str = ""
     timp_maxim: Optional[int] = None
     date: str = ""
+    rezolva: dict = field(default_factory=dict)
 
     @property
     def asteapta_agent(self):
@@ -3270,23 +3327,25 @@ class Dirijor:
                             "Text OCR", "Pagini", "Producător", "Sursa", "Părți", CAMP_SCRIERI,
                             CAMP_PRIORITATE, CAMP_CONSTRUIRE, CAMP_MODEL, CAMP_CONFIGURATII, CAMP_FISIERE,
                             CAMP_FEL, CAMP_DOAR_CITIRE, CAMP_BAZA_SEPARATA, CAMP_DATE_SEPARATE,
-                            CAMP_TIMP_MAXIM, CAMP_DATE, "Eligibili", "Verifică"):
+                            CAMP_TIMP_MAXIM, CAMP_DATE, CAMP_REZOLVA, "Eligibili", "Verifică"):
                     antet[camp] = valoare.strip()
         return antet
 
     def sarcina_din_fisier(self, nr, f, antet=None):
         antet = self.antet_sarcina(f) if antet is None else antet
+        rezolva = self.iduri_de_rezolvat(nr, f, antet[CAMP_REZOLVA]) if CAMP_REZOLVA in antet else {}
         verifica = antet.get("Verifică", "")
         if "Verifică" in antet and (not NUMAR.fullmatch(verifica) or verifica == nr):
             raise ValueError(f"Verifică cere numărul altei sarcini, în {f.name}.")
         if "Eligibili" not in antet:
-            return replace(self.interpreteaza_sarcina(nr, f, antet), verifica=verifica)
+            return replace(self.interpreteaza_sarcina(nr, f, antet), verifica=verifica, rezolva=rezolva)
         if "Lucrător" in antet or antet.get("Tip") == "comparatie":
             raise ValueError(f"Eligibili se dă în loc de Lucrător, la o sarcină cu un singur agent, în {f.name}.")
         agenti = tuple(x.strip() for x in antet["Eligibili"].split(","))
         if set(agenti) - set(FURNIZORI) or len(agenti) != len(set(agenti)):
             raise ValueError(f"Eligibili cere agenți cunoscuți și distincți, despărțiți prin virgulă, în {f.name}.")
-        optiuni = tuple(self.interpreteaza_sarcina(nr, f, {**antet, "Lucrător": a}) for a in agenti)
+        optiuni = tuple(replace(self.interpreteaza_sarcina(nr, f, {**antet, "Lucrător": a}), rezolva=rezolva)
+                        for a in agenti)
         confirmare = self.citeste_stare(nr).get("atribuire") or {}
         ales = next((o for o in optiuni if o.lucrator == confirmare.get("agent")), None)
         # O confirmare pregătită înaintea mutării ciornei se aplică abia după ce fișierul intră în coadă.
@@ -3295,6 +3354,30 @@ class Dirijor:
         return replace(ales or optiuni[0], optiuni_agent=optiuni, verifica=verifica,
                        lucrator=ales.lucrator if ales else "", model=ales.model if ales else "",
                        efort=ales.efort if ales else "")
+
+    def iduri_de_rezolvat(self, nr, fisier, camp):
+        prefixe = dict.fromkeys(x.strip() for x in camp.split(","))
+        if "" in prefixe:
+            raise ValueError(f"{CAMP_REZOLVA}: sunt necesare ID-uri despărțite prin virgulă, în {fisier.name}.")
+        # La reluare, intrările pot fi deja în istoric. Refolosim ID-urile validate la pornire.
+        validate = self.citeste_stare(nr).get("rezolva", {}) if fisier.parent == self.coada else {}
+        if prefixe.keys() == validate.keys():
+            return validate
+        try:
+            existente = {r["id"] for nume in JURNALE_SEMNALARI
+                         for _, r in randuri_semnalari(self.radacina / "Sistem" / nume)
+                         if isinstance(r.get("id"), str)}
+        except (OSError, UnicodeError) as e:
+            raise ValueError(f"{CAMP_REZOLVA}: jurnalele nu se pot citi ({e}), în {fisier.name}.") from e
+        rezultat = {}
+        for id_ in prefixe:
+            potriviri = ({id_} if id_ in existente else
+                         {x for x in existente if len(id_) == 8 and x.startswith(id_)})
+            if len(potriviri) != 1:
+                motiv = "ambiguu" if potriviri else "necunoscut"
+                raise ValueError(f"{CAMP_REZOLVA}: ID {motiv} „{id_}”, în {fisier.name}.")
+            rezultat[id_] = next(iter(potriviri))
+        return rezultat
 
     def interpreteaza_sarcina(self, nr, f, antet):
         tip = antet.get("Tip", "")
@@ -6759,6 +6842,45 @@ class Dirijor:
         _, relativ, variabila = APLICATII[aplicatie]
         return Path(os.environ.get(variabila) or (self.radacina / relativ)).resolve()
 
+    def incheie_rezolvarile(self, nr, stare):
+        """Cu banda de date ținută, termină și o arhivare întreruptă după instalare."""
+        construire = stare["construire"]
+        cereri = {}
+        for autor, iduri in construire["rezolvari"].items():
+            for id_ in iduri:
+                cereri.setdefault(id_, int(autor) if autor.isdecimal() else autor)
+        if "semnalari_rezolvate" not in construire:
+            inainte = stare.get("cognito_inainte")
+            top = Path(inainte["top"]) if inainte else None
+            cai = ("Sistem/" + nume for nume in (*JURNALE_SEMNALARI, ISTORIC_SEMNALARI))
+            if top == self.radacina.resolve() and "fisiere_inainte_de_arhivare" not in construire:
+                # La commitul Codex, scuzăm doar fișierele pe care nu le schimbase agentul înainte de arhivare.
+                modificate = stare_depozit(top)["fisiere"]
+                construire["fisiere_inainte_de_arhivare"] = [
+                    cale for cale in cai if modificate.get(cale) == inainte["fisiere"].get(cale)]
+                self.salveaza(nr, stare)
+            instalare = int(nr) if nr.isdecimal() else nr
+            construire["semnalari_rezolvate"] = arhiveaza_semnalari(self.radacina, instalare, cereri)
+            if curate := construire.pop("fisiere_inainte_de_arhivare", []):
+                construire["amprente_arhivare"] = {cale: amprenta_fisier(top / cale) for cale in curate}
+        # Bonul rămâne la instalare. Lucrarea publicată își mai poate salva starea când strânge copia.
+        construire["rezolvari_incheiate"] = construire.pop("rezolvari")
+        self.salveaza(nr, stare)
+
+    def rezolvari_pentru_instalare(self, s):
+        stari = self.stari_sarcini()
+        incheiate = {}
+        for st in stari.values():
+            for nr, iduri in st.get("construire", {}).get("rezolvari_incheiate", {}).items():
+                incheiate.setdefault(nr, set()).update(iduri)
+        cereri = {s.nr: list(s.rezolva.values())} if s.rezolva else {}
+        for nr, st in sorted(stari.items(), key=lambda x: cheie_nr(x[0])):
+            if st.get("faza") == "publicat":
+                iduri = [id_ for id_ in st.get("rezolva_amanat", []) if id_ not in incheiate.get(nr, ())]
+                if iduri:
+                    cereri[nr] = iduri
+        return cereri
+
     def construieste(self, s, stare):
         """Construiește și instalează aplicațiile din „Construiește:”, după „REZULTAT: făcut”, cu Tyto,
         Tyto nou și Cognito închise și, la înlocuirea din /Applications, cu banda de date ținută (sarcina 46b).
@@ -6784,6 +6906,14 @@ class Dirijor:
             self.salveaza(s.nr, stare)
             print(stare["motiv"] + f" Vezi {log}", flush=True)
             return 1
+
+        if "rezolvari" in construire:
+            nume = APLICATII[gata[-1]][0]
+            with self.banda_date(s.fisier.stem, f"semnalări după instalarea {nume}"):
+                if (tyto := tyto_deschis()) is not False:
+                    return asteapta(nume, tyto)
+                construire.pop("asteapta", None)
+                self.incheie_rezolvarile(s.nr, stare)
 
         for aplicatie in s.construieste:
             if aplicatie in gata:
@@ -6837,11 +6967,17 @@ class Dirijor:
                         cod = None
                     if cod == 0:
                         print(f"instalat: {tinta}", file=iesire, flush=True)
-            if cod != 0:
-                return picata(nume, cod, log)
-            gata.append(aplicatie)
-            construire["la"] = time.time()
-            self.salveaza(s.nr, stare)
+                if cod != 0:
+                    return picata(nume, cod, log)
+                gata.append(aplicatie)
+                construire["la"] = time.time()
+                if len(gata) == len(s.construieste) and (rezolvari := self.rezolvari_pentru_instalare(s)):
+                    construire["rezolvari"] = rezolvari
+                self.salveaza(s.nr, stare)
+                if "rezolvari" in construire:
+                    if (tyto := tyto_deschis()) is not False:
+                        return asteapta(nume, tyto)
+                    self.incheie_rezolvarile(s.nr, stare)
             print(f"Instalat: {nume}.", flush=True)
         return None
 
@@ -7738,9 +7874,10 @@ class Dirijor:
                 else:
                     # Sarcina 159: ce s-a scris în banda de date cât lucra o lucrare „doar citire” nu e al ei.
                     scuzate = set((stare.get("doar_citire") or {}).get("scuzate") or ())
+                    arhivare = stare.get("construire", {}).get("amprente_arhivare", {})
                     schimbate = sorted(f for f, h in acum["fisiere"].items()
                                        if inainte["fisiere"].get(f) != h and not f.startswith(NESOCOTITE_CODEX)
-                                       and f not in scuzate and f != jurnal)
+                                       and f not in scuzate and f != jurnal and arhivare.get(f) != h)
                     straine = [f for f in schimbate if not permis(f)]
                     atinse = [f for f in schimbate if f in inainte["fisiere"]]
                     if not cu_tot:
@@ -7939,6 +8076,9 @@ class Dirijor:
         randuri = [m[1].strip().strip("*_ ") for x in text.splitlines()
                    if (m := LINIE_ANDREI.fullmatch(x.strip().strip("*_` ")))]
         rand = randuri[-1] if randuri else ""
+        nota = self.nota_semnalari(st)
+        if nota and NIMIC_NOU.fullmatch(rand):
+            rand = ""
         gata = [APLICATII[a][0] for a in st.get("construire", {}).get("gata", [])]
         if gata:
             rand = (rand + " " if rand else "") + " și ".join(gata) + (" s-a" if len(gata) == 1 else " s-au") \
@@ -7948,7 +8088,18 @@ class Dirijor:
             rand = (rand + " " if rand else "") + (
                 "Capturile de ecran ale aplicației sunt în Echipa/Imagini." if all(c.get("ok") for c in capturi)
                 else "Proba cu capturi de ecran n-a mers de data asta, deci imaginile lipsesc; aplicația e instalată.")
+        if nota:
+            rand = nota + (" " + rand if rand else "")
         return rand or "(fără rând pentru Andrei)"
+
+    @staticmethod
+    def nota_semnalari(st):
+        n = st.get("construire", {}).get("semnalari_rezolvate")
+        if n is None:
+            return ""
+        if n == 1:
+            return "O semnalare rezolvată a ieșit din listă la instalare."
+        return f"{n} {'de ' if n >= 20 else ''}semnalări rezolvate au ieșit din listă la instalare."
 
     def rand_comparatie(self, cmp):
         ref, total = cmp["referinta"], len(cmp["referinta"])
@@ -8244,11 +8395,14 @@ class Dirijor:
             stare["rezultat"] = ("## Avertismente de antet\n\n" +
                                  "\n".join(f"- {a}" for a in avertismente) + "\n\n" + stare["rezultat"])
         continut = stare["rezultat"].rstrip() + "\n"
-        nota_lucru = ""
+        note_raport = []
+        if nota := self.nota_semnalari(stare):
+            note_raport.append(nota)
         if fisiere_lucru:
-            nota_lucru = "Fișiere păstrate din copie în dosarul comun: " + ", ".join(
-                f"`{f}`" for f in fisiere_lucru) + "."
-            continut = nota_lucru + "\n\n" + continut
+            note_raport.append("Fișiere păstrate din copie în dosarul comun: " + ", ".join(
+                f"`{f}`" for f in fisiere_lucru) + ".")
+        if note_raport:
+            continut = "\n\n".join(note_raport) + "\n\n" + continut
         rezultate = {"rezultat.md": continut}
         if s.tip == "apis-local":
             raport = json.loads(continut)
@@ -8287,10 +8441,11 @@ class Dirijor:
             # Sarcina 318: fără raport.md, raportul e răspunsul final al lucrării.
             scrie(cale_raport, "(Lucrarea n-a scris raport.md; acesta e răspunsul ei final.)\n\n"
                   + continut)
-        elif nota_lucru and cale_raport.is_file():
+        elif note_raport and cale_raport.is_file():
             text_raport = cale_raport.read_text(encoding="utf-8")
-            if nota_lucru not in text_raport.splitlines():
-                scrie(cale_raport, text_raport.rstrip() + "\n\n" + nota_lucru + "\n")
+            lipsesc = [nota for nota in note_raport if nota not in text_raport.splitlines()]
+            if lipsesc:
+                scrie(cale_raport, text_raport.rstrip() + "\n\n" + "\n\n".join(lipsesc) + "\n")
         if "raport_inregistrat" not in stare:
             try:
                 self.inregistreaza_raportul(s, stare)
@@ -8310,6 +8465,8 @@ class Dirijor:
                 print(f"Raportul din jurnal n-a putut fi comis: {stare['raport_necomis']}", flush=True)
             self.salveaza(s.nr, stare)
         stare.update(faza="publicat", publicat_la=time.time())
+        if s.rezolva and not s.construieste and not doar_raport:
+            stare["rezolva_amanat"] = list(s.rezolva.values())
         stare.pop("rezultat")
         stare.pop("motiv", None)
         stare.pop("reluare", None)
@@ -9176,6 +9333,9 @@ class Dirijor:
         faza = stare.get("faza")
         if faza == "publicat":
             return 0
+        if s.rezolva and stare.get("rezolva") != s.rezolva:
+            stare["rezolva"] = s.rezolva
+            self.salveaza(nr, stare)
         try:
             avertismente = self.verifica_antet(s)
         except ValueError as e:
