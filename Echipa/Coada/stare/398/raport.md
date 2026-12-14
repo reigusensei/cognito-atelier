@@ -1,0 +1,11 @@
+Sarcina 398: selecția nevăzutelor întâi, apoi amestecarea; rezumatul rundei corect.
+- Am reluat de la b097306. Stash-ul s-a aplicat curat (prin SHA, apoi l-am șters).
+- `runde.js` / `alegeGrile`: treptele se iau pe rând. Întâi toate nevăzutele din întindere, cu amestecarea pe cote doar între ele, apoi cele văzute, după dată (greșitele recente la urmă). Copiat identic în `Aplicatia/runde.js`.
+- `nou.html`: rezumatul spune „Cele greșite revin la «Doar greșelile» și, din altă zi, în rundele obișnuite.”
+- Probe: `test_nou.cjs` (textul) și `Aplicatia/test_grile.cjs`, în `probeSelectie390`, punctul 4 (cazul din 392: 9 + 1 nevăzute, în 30 de rulări). Proba pică pe codul vechi, cu 5 + 5.
+- De știut: `Tyto-nou/test_grile.cjs` e o copie veche și nu mai pornește (nu găsește registru.py și se oprește la r. 105). De aceea proba stă în cel din Aplicatia, cel oficial. Am lăsat copia veche neschimbată.
+- Teste: test_nou 252/252, test_grile 109/109, test_paritate 3/3, test_registru, test_neclar, test_incercari și test_reluare trec toate. `./construieste-nou.sh --fara-instalare` a construit aplicația.
+- test_tyto: 3 FAIL despre lectura lotului („Continuă de unde ai rămas”). Apar la fel și cu runde.js de dinainte, deci nu vin din schimbarea aceasta. Sunt de verificat separat, probabil de la lectura pe materii.
+- Commituri: Tyto-nou `interfata-noua` f527bb1 (nou.html, runde.js, test_nou.cjs); Aplicatia `main` 68badf3 (runde.js, test_grile.cjs).
+- `Tyto-nou/lectura.js`, nesalvat în git, nu e al meu și nu l-am atins.
+- Instalarea rămâne după 399. Protocoalele nu trebuie schimbate.
