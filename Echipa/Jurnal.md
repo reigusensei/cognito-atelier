@@ -3450,3 +3450,4 @@ Ciorna e blocată pentru a doua sesiune Octopus. Preluarea și expirarea funcți
 Sistem: 95/95. Echipa: 389 trecute, un eșec de aserțiune, o eroare pentru _comun.md (trece cu fișierul) și trei omiteri. Am rulat separat mutarea cu istoricul cerut.
 Mutarea se oprește la lista MCP, care include acum jurnal_scrie. Proba de mutare și revenire trece pe părinte și pică pe candidat. Detalii în Echipa/Coada/stare/319/raport.md.
 se poate aplica: nu, din cauza omiterii mesajelor noi după rotirea jurnalului și a opririi mutării atelierului la verificarea MCP.
+
